@@ -1,6 +1,6 @@
 # VBR assessment pack implementation plan
 
-**Status: APPROVED for offline implementation.** On 2026-11-26 the user explicitly approved and authorized the build of published revision `3a1bc37`. The next explicit approval is required **before provisioning any Azure resources**. No cloud spend, account configuration, live deployment, or production mutation is authorized by this implementation approval.
+**Status: APPROVED for implementation and a subsequently authorized bounded private lab.** Published plan revision `3a1bc37` was approved on 2026-11-26. Later user instructions authorize a two-VM lab in a new West US 3 VNet, a four-hour operating window, retained deallocated VMs, lab EULA acceptance and temporary source-restricted, key-only SCP access. These are lab-only permissions, not production mutation authority or approval for additional operating windows.
 
 ## 1. Purpose and scope
 
@@ -14,7 +14,7 @@ Hypervisor support is not a prerequisite of the actual Veeam posture checks. Age
 
 VMware and Hyper-V adapters, like the Agent adapter, are limited in v0.1 to mapping the common protection model. Hypervisor-only product features are outside v0.1 unless separately approved and are recorded as scope limitations; their presence does not require broader checks than the Agent scenario.
 
-The user's subsequent approval authorizes offline code, tests, and documentation within this project. It does not authorize spend, Azure provisioning, elevated access, account configuration, production changes, or destructive live testing. Those require separate approval and preflight. Preserve package identity and report implemented and validated functionality separately from planned functionality.
+The subsequent lab approval authorizes only the declared lab resources and lab-owned configuration/testing. Preserve package identity, unrelated resources and production state. Report implemented functionality, private live evidence and release qualification separately.
 
 ## 2. Repository invariants and current state
 
@@ -261,6 +261,8 @@ The SSH management contract is:
 Proposed future layout (not created by this document): offline unit/contract and private integration/E2E fixtures outside pack test suites; Azure Bicep under `lab/azure`; scripts/runbooks under `lab/scripts`. Common workflow responsibilities: provision, seed scenario, assess, collect, cleanup, and cost-check. A nonsecret run manifest should capture exact run ID, owner, expiry, resource IDs, endpoints, media hash, and Key Vault references (not secret values).
 
 Before any spend, require a separately approved maximum-duration (initial recommendation: four hours) and explicit currency budget cap; verify region, quota, current SKU/image pricing, licenses, media, storage, egress, controller/janitor and network costs. No cost quotes are asserted here. Limit to one expensive lab at a time; reuse a run-owned job across serialized scenarios rather than creating one VM per test. Add runtime cost guard and Azure budget alerts, but do not rely on alerts as hard stops because billing data lags. Reconcile actual spend afterward. Spot availability is not a test-gating assumption.
+
+Per-run exceptions must be explicit and privately recorded. The user subsequently waived a fixed currency cap for the previously discussed resource-bounded lab, requested indefinite deallocated retention, and declined an independent timer in favor of an open supervised deallocation task. That mode **does not guarantee cleanup after an uncatchable crash or loss of the controller/session**; it must not be inferred for any future run. User-authorized temporary public TCP 22 is restricted to the controller's outbound `/32`, key-only and Azure-verified host keys, and is removed after transfers. Public REST/RDP/WinRM remains prohibited.
 
 The expiry janitor must be independently scheduled and verified before VM creation. Tag resources with project, run ID, owner, and expiry. In `finally`, attempt cleanup on every outcome; enforce a deadline, then independently verify and remove only that run's VMs, disks, snapshots, network resources, and ephemeral storage. Deallocation does not stop all disk charges. Explicitly budget retained media/cache and document manual stop/cleanup. Do not delete resources belonging to other runs or users.
 

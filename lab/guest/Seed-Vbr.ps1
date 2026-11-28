@@ -1,0 +1,499 @@
+# Functions only. This module is intended solely for the owned, temporary lab guest.
+function Assert-MpvbrSeedOwner {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RunId)
+    if ($RunId -notmatch '^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$' -or
+        $env:COMPUTERNAME -notmatch '^mpvbr-s') { throw 'Seed owner validation failed.' }
+    try {
+        $owner = Get-Content -LiteralPath 'C:\mpvbrlab\owner.json' -Raw -ErrorAction Stop |
+            ConvertFrom-Json -ErrorAction Stop
+        if ($owner.RunId -cne $RunId -or $owner.Purpose -cne 'Vbr') { throw 'owner mismatch' }
+    } catch { throw 'Seed owner validation failed.' }
+}
+
+function Assert-MpvbrSeedDeadline {
+    param([Parameter(Mandatory)][datetime]$DeadlineUtc)
+    if ([datetime]::UtcNow -ge $DeadlineUtc.ToUniversalTime()) { throw 'Seed deadline exceeded.' }
+}
+
+function Get-MpvbrLabProperty {
+    param([Parameter(Mandatory)]$Object, [Parameter(Mandatory)][string]$Name)
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value -or
+        ($property.Value -is [string] -and [string]::IsNullOrWhiteSpace($property.Value))) {
+        throw ('Required schema field missing: {0}.' -f $Name)
+    }
+    return $property.Value
+}
+
+function Invoke-MpvbrLabRest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$Origin,
+        [Parameter(Mandatory)][ValidateSet('GET', 'POST', 'PUT')][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Token,
+        [string]$Form,
+        $Body
+    )
+    if ($Origin -notmatch '^https://localhost:(?:443|9419)$' -or
+        $Path -notmatch '^/api/(?:v1/|oauth2/)[a-zA-Z0-9/?=&._%-]*$' -or
+        $Path.Contains('..')) { throw 'REST endpoint outside approved lab scope.' }
+    $request = $null
+    $response = $null
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new(
+            [System.Net.Http.HttpMethod]::new($Method), [uri]($Origin + $Path))
+        $request.Headers.TryAddWithoutValidation('x-api-version', '1.3-rev2') | Out-Null
+        if ($Token) { $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token) }
+        if ($PSBoundParameters.ContainsKey('Form')) {
+            $request.Content = [System.Net.Http.StringContent]::new($Form, [System.Text.Encoding]::UTF8, 'application/x-www-form-urlencoded')
+        } elseif ($PSBoundParameters.ContainsKey('Body')) {
+            $json = ConvertTo-Json -InputObject $Body -Depth 16 -Compress -ErrorAction Stop
+            $request.Content = [System.Net.Http.StringContent]::new($json, [System.Text.Encoding]::UTF8, 'application/json')
+        }
+        $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        if (-not $response.IsSuccessStatusCode) {
+            throw ('Lab REST request failed with HTTP {0}.' -f [int]$response.StatusCode)
+        }
+        $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+        return ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    } catch {
+        # HttpClient exceptions and response bodies may contain URLs or credentials.
+        throw 'Lab REST request failed; no response body or request details are exposed.'
+    } finally {
+        if ($null -ne $response) { $response.Dispose() }
+        if ($null -ne $request) { $request.Dispose() }
+    }
+}
+
+function Get-MpvbrLabRestPageItems {
+    param([Parameter(Mandatory)]$Response)
+    $field = $Response.PSObject.Properties['data']
+    if ($null -eq $field) { throw 'REST page data is missing.' }
+    $data = $field.Value
+    if ($data -isnot [array]) { throw 'REST page data is not an array.' }
+    return $data
+}
+
+function Get-MpvbrLabRestCollection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$Origin,
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][datetime]$DeadlineUtc
+    )
+    $items = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    for ($page = 0; $page -lt 256; $page++) {
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        $separator = if ($Path.Contains('?')) { '&' } else { '?' }
+        $response = Invoke-MpvbrLabRest -Client $Client -Origin $Origin -Method GET `
+            -Path ('{0}{1}skip={2}&limit=100' -f $Path, $separator, ($page * 100)) -Token $Token
+        $batch = @(Get-MpvbrLabRestPageItems -Response $response)
+        $pagination = Get-MpvbrLabProperty -Object $response -Name 'pagination'
+        $total = Get-MpvbrLabProperty -Object $pagination -Name 'total'
+        if ($total -isnot [int] -and $total -isnot [long]) { throw 'REST pagination total is invalid.' }
+        if ($total -lt 0 -or $total -gt 25600 -or $batch.Count -gt 100) { throw 'REST pagination bound exceeded.' }
+        foreach ($item in $batch) {
+            $id = [string](Get-MpvbrLabProperty -Object $item -Name 'id')
+            $guid = [guid]::Empty
+            if (-not [guid]::TryParse($id, [ref]$guid) -or -not $seen.Add($id)) {
+                throw 'REST pagination contains invalid or duplicate IDs.'
+            }
+            $items.Add($item)
+        }
+        if ($items.Count -ge $total) {
+            if ($items.Count -ne $total) { throw 'REST pagination total changed.' }
+            return $items.ToArray()
+        }
+        if ($batch.Count -eq 0) { throw 'REST pagination ended before total.' }
+    }
+    throw 'REST pagination exceeded 256 pages.'
+}
+
+function New-MpvbrLabRestClient {
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    # OS trust only; no custom ServerCertificateValidationCallback or certificate bypass.
+    $client = [System.Net.Http.HttpClient]::new($handler, $true)
+    $client.Timeout = [timespan]::FromSeconds(30)
+    return $client
+}
+
+function Assert-MpvbrLabApiTls {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$Origin
+    )
+    if ($Origin -notmatch '^https://localhost:(?:443|9419)$') { throw 'REST endpoint outside approved lab scope.' }
+    $request = $null
+    $response = $null
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new(
+            [System.Net.Http.HttpMethod]::Get, [uri]($Origin + '/api/v1/jobs?skip=0&limit=1'))
+        $request.Headers.TryAddWithoutValidation('x-api-version', '1.3-rev2') | Out-Null
+        # TLS and the known API route must respond before any password is sent.
+        $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        if ([int]$response.StatusCode -ne 401) { throw 'Unauthenticated API probe was not challenged.' }
+        if ($response.Headers.Contains('x-api-version') -and
+            '1.3-rev2' -notin @($response.Headers.GetValues('x-api-version'))) {
+            throw 'API version challenge header contradicts the requested revision.'
+        }
+    } catch {
+        throw 'Trusted unauthenticated localhost API probe failed.'
+    } finally {
+        if ($null -ne $response) { $response.Dispose() }
+        if ($null -ne $request) { $request.Dispose() }
+    }
+}
+
+function New-MpvbrLabCertificate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RunId)
+    $friendlyName = 'mpvbr-rest-{0}' -f $RunId
+    $existing = @(Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction Stop |
+        Where-Object { $_.FriendlyName -ceq $friendlyName })
+    if ($existing.Count -gt 1) { throw 'Ambiguous lab REST certificate.' }
+    if ($existing.Count -eq 0) {
+        $rootName = 'mpvbr-ca-{0}' -f $RunId
+        $roots = @(Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction Stop |
+            Where-Object { $_.FriendlyName -ceq $rootName })
+        if ($roots.Count -gt 1) { throw 'Ambiguous lab CA certificate.' }
+        if ($roots.Count -eq 0) {
+            $root = New-SelfSignedCertificate -Type Custom -Subject ('CN={0}' -f $rootName) `
+                -FriendlyName $rootName -CertStoreLocation 'Cert:\LocalMachine\My' `
+                -KeyExportPolicy NonExportable -KeyUsage CertSign,CRLSign `
+                -TextExtension @('2.5.29.19={critical}{text}CA=true&pathlength=0') `
+                -NotAfter ([datetime]::UtcNow.AddDays(30)) -ErrorAction Stop
+        } else { $root = $roots[0] }
+        if (-not $root.HasPrivateKey) { throw 'Lab CA private key missing.' }
+        $leaf = New-SelfSignedCertificate -Type SSLServerAuthentication `
+            -Subject ('CN={0}' -f $env:COMPUTERNAME) -DnsName @('localhost', $env:COMPUTERNAME) `
+            -Signer $root -FriendlyName $friendlyName -CertStoreLocation 'Cert:\LocalMachine\My' `
+            -KeyExportPolicy NonExportable -KeyUsage DigitalSignature,KeyEncipherment `
+            -NotAfter ([datetime]::UtcNow.AddDays(14)) -ErrorAction Stop
+    } else { $leaf = $existing[0] }
+    if (-not $leaf.HasPrivateKey) { throw 'Lab REST private key missing.' }
+    $ca = @(Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction Stop |
+        Where-Object { $_.FriendlyName -ceq ('mpvbr-ca-{0}' -f $RunId) })
+    if ($ca.Count -ne 1) { throw 'Lab CA certificate missing.' }
+    $publicPath = 'C:\mpvbrlab\rest-ca.cer'
+    Export-Certificate -Cert $ca[0] -FilePath $publicPath -Force -ErrorAction Stop | Out-Null
+    Import-Certificate -FilePath $publicPath -CertStoreLocation 'Cert:\LocalMachine\Root' -ErrorAction Stop | Out-Null
+    $storeCertificates = @(Get-VBRBackupServerCertificate -FromStore -ErrorAction Stop |
+        Where-Object { $_.FriendlyName -ceq $friendlyName })
+    if ($storeCertificates.Count -ne 1) { throw 'VBR REST certificate not found in store.' }
+    Add-VBRBackupServerCertificate -Certificate $storeCertificates[0] -ErrorAction Stop | Out-Null
+}
+
+function Get-MpvbrLabRestSession {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$ServerPassword
+    )
+    foreach ($port in @(443, 9419)) {
+        $origin = 'https://localhost:{0}' -f $port
+        try {
+            Assert-MpvbrLabApiTls -Client $Client -Origin $origin
+            # The password is submitted only after a strict-TLS API challenge.
+            $form = 'grant_type=password&username={0}&password={1}' -f `
+                [uri]::EscapeDataString(('{0}\opvbradmin' -f $env:COMPUTERNAME)),
+                [uri]::EscapeDataString($ServerPassword)
+            $auth = Invoke-MpvbrLabRest -Client $Client -Origin $origin -Method POST `
+                -Path '/api/oauth2/token' -Form $form
+            $token = [string](Get-MpvbrLabProperty -Object $auth -Name 'access_token')
+            $null = Invoke-MpvbrLabRest -Client $Client -Origin $origin -Method GET `
+                -Path '/api/v1/jobs?skip=0&limit=1' -Token $token
+            return [pscustomobject]@{ Origin = $origin; Token = $token }
+        } catch {
+            # Port fallback is permitted only after a fresh strict-TLS + API check.
+        }
+    }
+    throw 'No trusted localhost VBR REST API is available.'
+}
+
+function Add-MpvbrLabLocalRole {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateSet('BackupAdmin', 'BackupViewer')][string]$Role)
+    $identity = '{0}\{1}' -f $env:COMPUTERNAME, $Name
+    $roles = @(Get-VBRUserRoleAssignment -ErrorAction Stop |
+        Where-Object { $_.Name -ieq $identity })
+    if ($roles.Count -gt 0) {
+        if ($roles.Count -ne 1 -or [string]$roles[0].Role -ine $Role) { throw 'Unexpected existing VBR role assignment.' }
+        return
+    }
+    Add-VBRUserRoleAssignment -Name $identity -Role $Role -ErrorAction Stop | Out-Null
+}
+
+function Ensure-MpvbrLabLocalAccount {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Password,
+        [Parameter(Mandatory)][string]$RunId
+    )
+    $journalPath = 'C:\mpvbrlab\accounts.json'
+    $journal = if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+        Get-Content -LiteralPath $journalPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } else { [pscustomobject]@{ RunId = $RunId; Accounts = @() } }
+    if ($journal.RunId -cne $RunId) { throw 'Account journal owner mismatch.' }
+    $prior = @($journal.Accounts | Where-Object { $_.Name -ceq $Name })
+    $current = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
+    if ($null -ne $current) {
+        if ($prior.Count -ne 1 -or [string]$current.SID -cne [string]$prior[0].SID) {
+            throw 'Existing local account is not owned by this run.'
+        }
+    } else {
+        if ($prior.Count -ne 0) { throw 'Journaled account is missing.' }
+        $secret = ConvertTo-SecureString -String $Password -AsPlainText -Force
+        $current = New-LocalUser -Name $Name -Password $secret -AccountNeverExpires `
+            -PasswordNeverExpires -Description ('mpvbr run {0}' -f $RunId) -ErrorAction Stop
+        # Journal the SID immediately; an unjournaled account must never be adopted on retry.
+        $journal.Accounts = @($journal.Accounts) + @([pscustomobject]@{ Name = $Name; SID = [string]$current.SID })
+        $journal | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $journalPath -Encoding UTF8 -ErrorAction Stop
+    }
+    $admins = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction Stop |
+        Where-Object { [string]$_.SID -ceq [string]$current.SID })
+    if ($admins.Count -ne 0) { throw 'Lab-only VBR account must not be a local administrator.' }
+    $users = @(Get-LocalGroupMember -Group 'Users' -ErrorAction Stop |
+        Where-Object { [string]$_.SID -ceq [string]$current.SID })
+    if ($users.Count -eq 0) { Add-LocalGroupMember -Group 'Users' -Member $Name -ErrorAction Stop }
+    return $current
+}
+
+function Set-MpvbrLabServiceAccountMode {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$Origin,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][datetime]$DeadlineUtc
+    )
+    $identity = '{0}\{1}' -f $env:COMPUTERNAME, $Name
+    $users = @(Get-MpvbrLabRestCollection -Client $Client -Origin $Origin -Token $Token `
+        -Path '/api/v1/security/users' -DeadlineUtc $DeadlineUtc)
+    $matches = @($users | Where-Object { $_.name -ieq $identity })
+    if ($matches.Count -ne 1) { throw 'VBR security user identity is ambiguous or missing.' }
+    $id = [string](Get-MpvbrLabProperty -Object $matches[0] -Name 'id')
+    $guid = [guid]::Empty
+    if (-not [guid]::TryParse($id, [ref]$guid)) { throw 'VBR security user ID is invalid.' }
+    Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+    $null = Invoke-MpvbrLabRest -Client $Client -Origin $Origin -Token $Token -Method POST `
+        -Path ('/api/v1/security/users/{0}/changeServiceAccountMode' -f $guid) `
+        -Body @{ isServiceAccountEnable = $true }
+}
+
+function Get-MpvbrLabBackupEvidence {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
+        [Parameter(Mandatory)][string]$Origin,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][string]$JobName,
+        [Parameter(Mandatory)][datetime]$DeadlineUtc
+    )
+    $jobs = @(Get-MpvbrLabRestCollection -Client $Client -Origin $Origin -Token $Token `
+        -Path '/api/v1/jobs' -DeadlineUtc $DeadlineUtc)
+    $found = @($jobs | Where-Object { $_.name -ceq $JobName })
+    if ($found.Count -ne 1) { throw 'Exact lab backup job not found.' }
+    $jobId = [string](Get-MpvbrLabProperty -Object $found[0] -Name 'id')
+    $job = Invoke-MpvbrLabRest -Client $Client -Origin $Origin -Token $Token -Method GET `
+        -Path ('/api/v1/jobs/{0}' -f $jobId)
+    if ([string](Get-MpvbrLabProperty -Object $job -Name 'id') -ine $jobId -or
+        [string](Get-MpvbrLabProperty -Object $job -Name 'name') -cne $JobName -or
+        [string](Get-MpvbrLabProperty -Object $job -Name 'type') -cne 'WindowsAgentBackup') {
+        throw 'Job detail does not match the Windows agent job.'
+    }
+    $storage = Get-MpvbrLabProperty -Object $job -Name 'storage'
+    $policy = Get-MpvbrLabProperty -Object $storage -Name 'retentionPolicy'
+    $unit = [string](Get-MpvbrLabProperty -Object $policy -Name 'type')
+    if ($unit -cnotin @('RestorePoints', 'Days')) { throw 'Unknown retention unit in live job schema.' }
+    $backups = @(Get-MpvbrLabRestCollection -Client $Client -Origin $Origin -Token $Token `
+        -Path '/api/v1/backups' -DeadlineUtc $DeadlineUtc)
+    $mine = @($backups | Where-Object { [string]$_.jobId -ieq $jobId })
+    if ($mine.Count -eq 0) { throw 'No backup exists for the exact lab job.' }
+    $objects = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $backupIds = [System.Collections.Generic.List[string]]::new()
+    foreach ($backup in $mine) {
+        $backupId = [string](Get-MpvbrLabProperty -Object $backup -Name 'id')
+        $backupIds.Add($backupId)
+        $entries = @(Get-MpvbrLabRestCollection -Client $Client -Origin $Origin -Token $Token `
+            -Path ('/api/v1/backups/{0}/objects' -f $backupId) -DeadlineUtc $DeadlineUtc)
+        foreach ($entry in $entries) {
+            $objectId = [string](Get-MpvbrLabProperty -Object $entry -Name 'id')
+            $null = $objects.Add($objectId)
+        }
+    }
+    if ($objects.Count -eq 0) { throw 'No actual backup object IDs exist yet.' }
+    return [pscustomobject]@{
+        JobId = $jobId
+        JobType = 'WindowsAgentBackup'
+        RetentionUnit = $unit
+        BackupIds = @($backupIds.ToArray())
+        BackupObjectIds = @($objects | ForEach-Object { [string]$_ })
+    }
+}
+
+function Seed-MpvbrLabVbr {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$AgentHostName,
+        [string]$AgentIp = '10.64.30.5',
+        [string]$ConfigPath = 'C:\mpvbrstage\credentials.json',
+        [Parameter(Mandatory)][datetime]$DeadlineUtc
+    )
+    Assert-MpvbrSeedOwner -RunId $RunId
+    Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+    if ($AgentHostName -notmatch '^mpvbr-a[a-z0-9-]*$' -or $AgentIp -cne '10.64.30.5' -or
+        -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath 'R:\VbrRepo' -PathType Container)) {
+        throw 'Seed inputs or owned data repository are missing.'
+    }
+    $client = $null
+    try {
+        $config = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $server = Get-MpvbrLabProperty -Object $config -Name 'server'
+        $agent = Get-MpvbrLabProperty -Object $config -Name 'agent'
+        $vbrService = Get-MpvbrLabProperty -Object $config -Name 'vbrService'
+        $vbrReader = Get-MpvbrLabProperty -Object $config -Name 'vbrReader'
+        $encryptionPassword = [string](Get-MpvbrLabProperty -Object $config -Name 'encryption')
+        $serverPassword = [string]$server
+        $agentPassword = [string]$agent
+        $servicePassword = [string]$vbrService
+        $readerPassword = [string]$vbrReader
+        if ($server.PSObject.Properties['username'] -and $server.username -cne 'opvbradmin') {
+            throw 'Bootstrap username does not match owned local administrator.'
+        }
+        $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath','Machine') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath','User')
+        Import-Module Veeam.Backup.PowerShell -ErrorAction Stop
+        Connect-VBRServer -Server localhost -ErrorAction Stop | Out-Null
+        $suffix = $RunId.Replace('-', '').Substring(0, 8).ToLowerInvariant()
+        $repositoryName = 'mpvbr-{0}-repo' -f $suffix
+        $jobName = 'mpvbr-{0}-job' -f $suffix
+        $pgName = 'mpvbr-{0}-pg' -f $suffix
+
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        # Bootstrap role is assigned explicitly before the first REST token request.
+        Add-MpvbrLabLocalRole -Name 'opvbradmin' -Role BackupAdmin
+        $null = Ensure-MpvbrLabLocalAccount -Name 'vbrsvc' -Password $servicePassword -RunId $RunId
+        $null = Ensure-MpvbrLabLocalAccount -Name 'vbrread' -Password $readerPassword -RunId $RunId
+        Add-MpvbrLabLocalRole -Name 'vbrsvc' -Role BackupAdmin
+        Add-MpvbrLabLocalRole -Name 'vbrread' -Role BackupViewer
+        New-MpvbrLabCertificate -RunId $RunId
+        $client = New-MpvbrLabRestClient
+        $session = Get-MpvbrLabRestSession -Client $client -ServerPassword $serverPassword
+        Set-MpvbrLabServiceAccountMode -Client $client -Origin $session.Origin -Token $session.Token `
+            -Name 'vbrsvc' -DeadlineUtc $DeadlineUtc
+        Set-MpvbrLabServiceAccountMode -Client $client -Origin $session.Origin -Token $session.Token `
+            -Name 'vbrread' -DeadlineUtc $DeadlineUtc
+
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        $repos = @(Get-VBRBackupRepository -ErrorAction Stop | Where-Object { $_.Name -ceq $repositoryName })
+        if ($repos.Count -gt 1) { throw 'Ambiguous lab repository.' }
+        if ($repos.Count -eq 0) {
+            $localServer = Get-VBRLocalhost -ErrorAction Stop
+            $repo = Add-VBRBackupRepository -Name $repositoryName -Server $localServer `
+                -Folder 'R:\VbrRepo' -Type WinLocal -ErrorAction Stop
+        } else { $repo = $repos[0] }
+        if (([string]$repo.Path).TrimEnd('\') -ine 'R:\VbrRepo') { throw 'Repository path does not match owned data disk.' }
+        $keys = @(Get-VBREncryptionKey -ErrorAction Stop |
+            Where-Object { $_.Description -ceq ('mpvbr-{0}-key' -f $suffix) })
+        if ($keys.Count -gt 1) { throw 'Ambiguous lab encryption key.' }
+        if ($keys.Count -eq 0) {
+            $key = Add-VBREncryptionKey -Password (ConvertTo-SecureString $encryptionPassword -AsPlainText -Force) `
+                -Description ('mpvbr-{0}-key' -f $suffix) -ErrorAction Stop
+        } else { $key = $keys[0] }
+        $credentials = @(Get-VBRCredentials -ErrorAction Stop |
+            Where-Object { $_.Username -ieq ('{0}\opagent' -f $AgentHostName) })
+        if ($credentials.Count -gt 1) { throw 'Ambiguous agent credentials.' }
+        if ($credentials.Count -eq 0) {
+            $agentCredential = [pscredential]::new(('{0}\opagent' -f $AgentHostName),
+                (ConvertTo-SecureString $agentPassword -AsPlainText -Force))
+            $windowsCredential = Add-VBRCredentials -Credential $agentCredential -Type Windows -ErrorAction Stop
+        } else { $windowsCredential = $credentials[0] }
+        $groups = @(Get-VBRProtectionGroup -ErrorAction Stop | Where-Object { $_.Name -ceq $pgName })
+        if ($groups.Count -gt 1) { throw 'Ambiguous agent protection group.' }
+        if ($groups.Count -eq 0) {
+            $computer = New-VBRIndividualComputerCustomCredentials -HostName $AgentIp `
+                -Credentials $windowsCredential -ErrorAction Stop
+            $container = New-VBRIndividualComputerContainer -CustomCredentials @($computer) -ErrorAction Stop
+            $group = Add-VBRProtectionGroup -Name $pgName -Container $container -ErrorAction Stop
+        } else { $group = $groups[0] }
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        Rescan-VBREntity -Entity $group -Wait -ErrorAction Stop | Out-Null
+        $jobs = @(Get-VBRComputerBackupJob -ErrorAction Stop | Where-Object { $_.Name -ceq $jobName })
+        if ($jobs.Count -gt 1) { throw 'Ambiguous lab agent job.' }
+        if ($jobs.Count -eq 0) {
+            $storage = New-VBRStorageOptions -EnableEncryption -EncryptionKey $key -ErrorAction Stop
+            $daily = New-VBRDailyOptions -Type Everyday -Period '02:00' -ErrorAction Stop
+            $schedule = New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily -ErrorAction Stop
+            $job = Add-VBRComputerBackupJob -OSPlatform Windows -Type Server -Mode ManagedByBackupServer `
+                -Name $jobName -BackupObject $group -BackupType EntireComputer -BackupRepository $repo `
+                -RetentionPolicy 14 -StorageOptions $storage -ScheduleOptions $schedule `
+                -EnableSchedule -ErrorAction Stop
+        } else { $job = $jobs[0] }
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        Start-VBRComputerBackupJob -Job $job -ErrorAction Stop | Out-Null
+        $configDaily = New-VBRDailyOptions -Type Everyday -Period '03:00' -ErrorAction Stop
+        $configSchedule = New-VBRConfigurationBackupScheduleOptions -Type Daily `
+            -DailyOptions $configDaily -ErrorAction Stop
+        Set-VBRConfigurationBackupJob -Enable $true -Repository $repo -ScheduleOptions $configSchedule `
+            -RestorePointsToKeep 14 -EnableEncryption -EncryptionKey $key -ErrorAction Stop | Out-Null
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        Start-VBRConfigurationBackupJob -ErrorAction Stop | Out-Null
+
+        $license = Get-VBRInstalledLicense -ErrorAction Stop
+        $instances = Get-VBRInstanceLicenseSummary -ErrorAction Stop
+        if ($null -eq $license -or $null -eq $instances) { throw 'Installed license evidence unavailable.' }
+        $licenseFields = @($license.PSObject.Properties.Name | Where-Object {
+            $_ -notmatch '(?i)key|serial|password|secret|token|content|data|file'
+        })
+        $instanceFields = @($instances.PSObject.Properties.Name | Where-Object {
+            $_ -notmatch '(?i)key|serial|password|secret|token|content|data|file'
+        })
+        # Long install/backup operations may outlive the initial 15-minute token.
+        $session = Get-MpvbrLabRestSession -Client $client -ServerPassword $serverPassword
+        $evidence = Get-MpvbrLabBackupEvidence -Client $client -Origin $session.Origin `
+            -Token $session.Token -JobName $jobName -DeadlineUtc $DeadlineUtc
+        $repositoryId = [string](Get-MpvbrLabProperty -Object $repo -Name 'Id')
+        $parsedRepositoryId = [guid]::Empty
+        if (-not [guid]::TryParse($repositoryId, [ref]$parsedRepositoryId)) {
+            throw 'Repository ID is invalid.'
+        }
+        $result = [pscustomobject]@{
+            RunId = $RunId
+            ServerUri = ($session.Origin + '/')
+            JobName = $jobName
+            JobId = $evidence.JobId
+            JobType = $evidence.JobType
+            RepositoryName = $repositoryName
+            RepositoryId = $repositoryId
+            RetentionUnit = $evidence.RetentionUnit
+            BackupIds = $evidence.BackupIds
+            BackupObjectIds = $evidence.BackupObjectIds
+            LicensePropertyNames = $licenseFields
+            InstanceSummaryPropertyNames = $instanceFields
+        }
+        $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath 'C:\mpvbrlab\seed.json' `
+            -Encoding UTF8 -ErrorAction Stop
+        return $result
+    } catch {
+        # PowerShell and REST failures can include credential arguments or server responses.
+        throw 'VBR seed failed; inspect only private, sanitized lab evidence.'
+    } finally {
+        if ($null -ne $client) { $client.Dispose() }
+        if (Get-Command Disconnect-VBRServer -ErrorAction SilentlyContinue) {
+            Disconnect-VBRServer -ErrorAction SilentlyContinue | Out-Null
+        }
+    }
+}

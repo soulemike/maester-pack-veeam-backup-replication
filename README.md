@@ -16,7 +16,7 @@ This is a [Maester Pack](https://maester.dev/docs/packs). Its page is [packs.mae
 
 ## Implementation status
 
-The [implementation plan](docs/implementation-plan.md), revision `3a1bc37`, was explicitly approved on 2026-11-26. Offline implementation is underway; **Azure provisioning requires the next explicit approval**.
+The [implementation plan](docs/implementation-plan.md), revision `3a1bc37`, was explicitly approved on 2026-11-26. Subsequent user authorization covers a bounded private lab. Further operating windows require explicit approval; no public live qualification is claimed.
 
 The first milestone supplies a GET-only transport, endpoint/adaptor extension contracts, scoped cache, and 17 native controls. It is not a completed release or live-qualified production assessment. [Current status and remaining work](docs/implementation-status.md).
 
@@ -25,5 +25,6 @@ The first milestone supplies a GET-only transport, endpoint/adaptor extension co
 - [Defaults and runtime overrides](docs/baseline.md)
 - [Transport and endpoint extensions](docs/api-client.md)
 - [Offline validation and live gates](docs/testing.md)
+- [Private lab harness and safety limits](lab/README.md)
 
 **Important:** the default reader profile does not elevate. Administrator-only checks require explicit opt-in, and noninteractive REST access may require a dedicated VBR service account with MFA disabled for that account only. Never disable human MFA globally. No Azure managed identity or Microsoft Graph credential authenticates to VBR.

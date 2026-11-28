@@ -1,4 +1,5 @@
 function Invoke-VbrCapabilityTests {
+Describe 'Capability contracts' {
 BeforeAll {
     . "$PSScriptRoot/../../helpers/20.Capabilities.ps1"
     . "$PSScriptRoot/../../helpers/30.Controls.ps1"
@@ -122,5 +123,6 @@ Describe 'Native error boundary' {
         $verdict.Status | Should -Be 'Investigate'
         ($verdict | ConvertTo-Json -Depth 6) | Should -Not -Match 'SENTINEL_UNTRUSTED_TEXT'
     }
+}
 }
 }

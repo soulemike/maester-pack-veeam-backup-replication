@@ -2,7 +2,7 @@
 
 ## Outcome
 
-The approved plan's first offline implementation milestone is built and locally validated. This is **not the full plan, a release, or Gate B/C/D acceptance**. No Azure resources were provisioned, no VBR account/settings were changed, and no live VBR assessment ran. Publication was subsequently authorized by the user's explicit commit-and-push request; consult Git history for the published revision.
+The approved plan's first offline implementation milestone is built and locally validated. This is **not the full plan, a release, or Gate B/C/D acceptance**. As of that milestone, no Azure resources were provisioned, no VBR account/settings were changed, and no live VBR assessment ran. Publication was subsequently authorized by the user's explicit commit-and-push request; consult Git history for the published revision.
 
 ## Validation evidence
 

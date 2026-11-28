@@ -22,8 +22,12 @@ function Invoke-VbrOfflineValidation {
     $container = New-PesterContainer -ScriptBlock {
         . "$root/qa/unit/Capabilities.Tests.ps1"
         . "$root/qa/unit/Transport.Tests.ps1"
+        . "$root/qa/unit/LabGuest.Tests.ps1"
+        . "$root/qa/unit/LabInstall.Tests.ps1"
         Invoke-VbrCapabilityTests
         Invoke-VbrTransportTests
+        Invoke-VbrLabGuestTests
+        InvokeVbrLabInstallTests
     } -Data @{ root = $root }
     $result = Invoke-Pester -Container $container -Output Detailed -PassThru
     if ($result.Result -ne 'Passed') { throw 'Offline unit/contract tests failed.' }

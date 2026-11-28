@@ -1,6 +1,6 @@
 # Implementation status
 
-Plan `3a1bc37` was explicitly approved on 2026-11-26. Offline build work is authorized. **The next approval is required before any Azure provisioning or spend.** No Azure resources, VBR accounts or production settings have been changed.
+Plan `3a1bc37` was explicitly approved on 2026-11-26. Offline build work and a subsequent bounded private lab are authorized. Additional operating windows require explicit approval. Live environment details and outcomes remain in Git-excluded local reports, not this public document.
 
 ## First offline milestone
 
@@ -13,7 +13,7 @@ Plan `3a1bc37` was explicitly approved on 2026-11-26. Offline build work is auth
 
 Verified so far: native pack validation, synthetic common/transport contracts, native six-outcome mapping, GlobalSettings/runtime precedence, cache sharing across selected tests, independent assessment runs and uncached direct native calls. Final review and follow-up validation results belong to the build report; this document does not assert complete acceptance.
 
-Latest combined local validation: `Test-MtPack` valid with 17 native tests; **27 Pester tests passed, zero failed**; installed native outcome/precedence/cache checks passed. See [the milestone build report](build-report.md). Public CI has been authored but has not been run on GitHub.
+First-milestone validation passed 27 Pester tests. The subsequent local source checks pass **40 Pester tests and 9 Python lab-safety tests**, plus `Test-MtPack` (17 native controls) and installed native outcome/precedence/cache checks. These are offline/source checks, not live qualification. See [the milestone build report](build-report.md). Public CI has been authored but has not been run on GitHub.
 
 Opus review returned PASS for this first offline milestone only, not release or Gate B/C/D. Connector lifecycle tests, a TLS positive-control test, repository-source installation and further edge-case qualification remain open. Controlled error codes are preserved; session collection uses the public-schema `jobIdFilter` per expected job, not an assumed `jobId` query.
 
@@ -23,4 +23,4 @@ Gate B remains partial: the official public `1.3-rev2` schema was recovered from
 
 Additional planned controls (MFA and service-account exception ownership/expiry, role approvals, malware/prerequisites/updates, notifications, analyzer freshness/findings/suppression and syslog) are not implemented in this milestone. Weekly health scheduling, complete per-job/object coverage mapping, broader outcome/overlay edge cases, full-stream secret redaction and real TLS/mock-server fault testing also need further offline work. Do not treat missing controls as compliant or claim the full plan is built.
 
-Azure IaC/orchestration, SSH bootstrap, independent janitor and cost/cleanup preflight remain preparation work; none has been provisioned or executed. Private live integration/E2E and optional restore qualification remain future, separately gated evidence.
+The private lab harness now includes a two-VM/new-VNet template, ownership-checked deallocation, key-pinned SCP bootstrap, installation/seed helpers, native assessment and negative-scenario orchestration, and bounded report retrieval. Its presence is not full release or live qualification. See `lab/README.md` for the explicit independent-timer waiver mode and failure limitations. Private run records are excluded from publication; optional restore qualification remains separately gated.
