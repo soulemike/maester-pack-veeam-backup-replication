@@ -353,6 +353,7 @@ function Seed-MpvbrLabVbr {
         [Parameter(Mandatory)][datetime]$DeadlineUtc
     )
     Assert-MpvbrSeedOwner -RunId $RunId
+    if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'Lab.SeedPowerShellVersionUnsupported' }
     Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
     if ($AgentHostName -notmatch '^mpvbr-a[a-z0-9-]*$' -or $AgentIp -cne '10.64.30.5' -or
         -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf) -or
@@ -489,6 +490,16 @@ function Seed-MpvbrLabVbr {
         return $result
     } catch {
         # PowerShell and REST failures can include credential arguments or server responses.
+        $message = [string]$_.Exception.Message
+        if ($config) {
+            foreach ($value in $config.PSObject.Properties.Value) {
+                if ($value -is [string] -and $value) { $message = $message.Replace($value,'[REDACTED]') }
+            }
+        }
+        $message = [regex]::Replace($message,'(?im)(password|token|secret|licensekey)\s*[:=]\s*[^\r\n]+','$1=[REDACTED]')
+        if ($message.Length -gt 4096) { $message = $message.Substring(0,4096) }
+        @{ Message=$message; Line=$_.InvocationInfo.ScriptLineNumber; Type=$_.Exception.GetType().FullName } |
+            ConvertTo-Json | Set-Content 'C:\mpvbrstage\seed-failure.json' -Encoding UTF8 -ErrorAction SilentlyContinue
         throw 'VBR seed failed; inspect only private, sanitized lab evidence.'
     } finally {
         if ($null -ne $client) { $client.Dispose() }

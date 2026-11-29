@@ -90,6 +90,33 @@ def key_pair(path):
     return key, public
 
 
+def prune_completed_bootstraps(path, vm_id):
+    plan = load_plan(path)
+    assert_owned(az(['vm','show','--ids',vm_id,'-o','json']),plan,vm_id)
+    base = 'https://management.azure.com' + vm_id + '/runCommands'
+    listing = az(['rest','--method','get','--url',base+'?api-version=2024-03-01','-o','json'])
+    commands = listing.get('value',[])
+    if listing.get('nextLink') or len(commands)>25:raise RuntimeError('Lab.CommandInventoryUnbounded')
+    if len(commands)<20:return
+    hostname = vm_id.rsplit('/',1)[-1]
+    binding = "-RunId '"+plan['runId']+"' -ExpectedHostname '"+hostname+"'"
+    removed = 0
+    for command in commands:
+        name = command.get('name','')
+        expected_id = vm_id+'/runCommands/'+name
+        if not re.fullmatch(r'mpvbr-ssh-(agent|vbr)-[a-f0-9]{8}',name):continue
+        if command.get('id','').lower()!=expected_id.lower():continue
+        result = az(['rest','--method','get','--url',base+'/'+name+'?api-version=2024-03-01&$expand=instanceView','-o','json'])
+        if result.get('id','').lower()!=expected_id.lower():raise RuntimeError('Lab.CommandOwnershipMismatch')
+        properties = result.get('properties',{})
+        if binding not in properties.get('source',{}).get('script',''):continue
+        if properties.get('instanceView',{}).get('executionState') not in ('Succeeded','Failed','TimedOut','Canceled'):continue
+        private_json(Path(path).parent/('diagnostics/retired-'+name+'.json'),result)
+        az(['rest','--method','delete','--url',base+'/'+name+'?api-version=2024-03-01','-o','none'],timeout=120)
+        removed += 1
+        if removed>=5:break
+
+
 def bootstrap_ssh(path, vm_id, purpose, public):
     plan = load_plan(path)
     resource = az(["vm", "show", "--ids", vm_id, "-o", "json"])
@@ -103,10 +130,14 @@ def bootstrap_ssh(path, vm_id, purpose, public):
         time.sleep(20)
     else:
         raise RuntimeError('Lab.GuestAgentNotReady')
+    prune_completed_bootstraps(path,vm_id)
     hostname = vm_id.rsplit("/", 1)[-1]
     controller = " -ControllerIp '" + plan["controllerIp"] + "'" if purpose == "Vbr" else ""
     script = (ROOT / "lab/guest/Initialize-SshStage.ps1").read_text()
-    script += f"\nInitialize-MpvbrSshStage -RunId '{plan['runId']}' -ExpectedHostname '{hostname}' -Purpose '{purpose}' -PublicKey '{public}' -DeadlineUtc '{plan['deadlineUtc']}'{controller}\n"
+    prior=plan.get('previousOwnedPublicKey','')
+    if prior and not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?",prior):raise RuntimeError('Lab.InvalidPriorPublicKey')
+    prior_arg=" -PreviousOwnedPublicKey '"+prior+"'" if prior else ''
+    script += f"\nInitialize-MpvbrSshStage -RunId '{plan['runId']}' -ExpectedHostname '{hostname}' -Purpose '{purpose}' -PublicKey '{public}' -DeadlineUtc '{plan['deadlineUtc']}'{controller}{prior_arg}\n"
     filename = Path(path).parent / ("bootstrap-" + purpose + ".ps1")
     filename.write_text(script)
     os.chmod(filename, 0o600)
@@ -180,9 +211,10 @@ def cleanup_guest_credentials(path, vm_id):
     view=az(['vm','get-instance-view','--ids',vm_id,'-o','json'])
     if 'PowerState/running' not in [x['code'] for x in view.get('instanceView',{}).get('statuses',[])]:
         return False  # Never allocate a VM implicitly for cleanup.
+    prune_completed_bootstraps(path,vm_id)
     public=(Path(path).parent/'controller_ed25519.pub').read_text().strip()
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?",public):raise RuntimeError('Lab.InvalidCleanupPublicKey')
-    script=f"$ErrorActionPreference='Stop'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '{plan['runId']}'){{throw 'Lab.CleanupOwnerMismatch'}}; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json')){{if(Test-Path $p){{Remove-Item $p -Force}};if(Test-Path $p){{throw 'Lab.SecretRemovalFailed'}}}}; $f='C:/ProgramData/ssh/administrators_authorized_keys'; if(Test-Path $f){{$remaining=@(Get-Content $f|Where-Object{{$_ -cne '{public}'}});Set-Content $f -Value $remaining -Encoding ascii;if(@(Get-Content $f|Where-Object{{$_ -ceq '{public}'}}).Count){{throw 'Lab.KeyAuthorizationRemovalFailed'}}}}; Write-Output CLEANUP_OK"
+    script=f"$ErrorActionPreference='Stop'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '{plan['runId']}'){{throw 'Lab.CleanupOwnerMismatch'}}; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json','C:/mpvbrstage/agent-config.json')){{if(Test-Path $p){{Remove-Item $p -Force}};if(Test-Path $p){{throw 'Lab.SecretRemovalFailed'}}}}; $f='C:/ProgramData/ssh/administrators_authorized_keys'; if(Test-Path $f){{$remaining=@(Get-Content $f|Where-Object{{$_ -cne '{public}'}});Set-Content $f -Value $remaining -Encoding ascii;if(@(Get-Content $f|Where-Object{{$_ -ceq '{public}'}}).Count){{throw 'Lab.KeyAuthorizationRemovalFailed'}}}}; Write-Output CLEANUP_OK"
     name='mpvbr-secret-cleanup-'+uuid.uuid4().hex[:8]
     az(['vm','run-command','create','-g',plan['resourceGroup'],'--vm-name',vm_id.rsplit('/',1)[-1],
         '--name',name,'--location',plan['location'],'--script',script,'--timeout-in-seconds','60','-o','none'],timeout=120)
@@ -191,6 +223,22 @@ def cleanup_guest_credentials(path, vm_id):
     if instance.get('exitCode')!=0 or 'CLEANUP_OK' not in instance.get('output',''):
         raise RuntimeError('Lab.GuestCredentialCleanupUnverified')
     return True
+
+
+def cleanup_running_guests(path):
+    def cleanup_expired(signum, frame):
+        raise TimeoutError('Lab.GuestCleanupBudgetExpired')
+    previous = signal.signal(signal.SIGALRM,cleanup_expired)
+    results = []
+    signal.alarm(360)  # Shared six-minute guest budget, not six minutes per VM.
+    try:
+        for vm in load_plan(path)['vmIds']:
+            try:results.append({'id':vm,'removed':cleanup_guest_credentials(path,vm)})
+            except RuntimeError:results.append({'id':vm,'removed':False})
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM,previous)
+        private_json(Path(path).parent/'guest-secret-cleanup.json',{'vms':results,'complete':len(results)==len(load_plan(path)['vmIds'])})
 
 
 def run(path, resume=False):
@@ -205,7 +253,8 @@ def run(path, resume=False):
         window=hashlib.sha256((plan['runId']+'|'+plan['computeWindowStartedUtc']+'|'+plan['deadlineUtc']).encode()).hexdigest()
         if plan['approval'].get('restartDeallocatedWindow')!=window:raise RuntimeError('Lab.RepairRestartApprovalMissing')
         if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?",public):raise RuntimeError('Lab.InvalidRepairPublicKey')
-        if budget_timeout(plan,14400)<3600:raise RuntimeError('Lab.InsufficientRepairWindow')
+        minimum = 1800 if plan.get('installationVerified') is True else 3600
+        if budget_timeout(plan,14400)<minimum:raise RuntimeError('Lab.InsufficientRepairWindow')
     else:
         key, public = key_pair(path)
     license_files = list(ROOT.glob("*.lic"))
@@ -295,11 +344,7 @@ def run(path, resume=False):
                     cancel_and_settle(path)
                 finally:
                     try:
-                        results=[]
-                        for vm in load_plan(path)['vmIds']:
-                            try:results.append({'id':vm,'removed':cleanup_guest_credentials(path,vm)})
-                            except RuntimeError:results.append({'id':vm,'removed':False})
-                        private_json(Path(path).parent/'guest-secret-cleanup.json',{'vms':results})
+                        cleanup_running_guests(path)
                     finally:
                         close_scp(path)
             finally:

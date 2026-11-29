@@ -3,7 +3,8 @@ function New-MpvbrInstallAnswerXml {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$LicensePath,
-        [Parameter(Mandatory)][bool]$EulaAccepted
+        [Parameter(Mandatory)][bool]$EulaAccepted,
+        [ValidateSet('1.1')][string]$SchemaVersion = '1.1'
     )
     if (-not $EulaAccepted) { throw 'Explicit EULA acceptance is required.' }
     if ([string]::IsNullOrWhiteSpace($LicensePath)) { throw 'A local license path is required.' }
@@ -13,7 +14,7 @@ function New-MpvbrInstallAnswerXml {
     $root = $document.CreateElement('unattendedInstallationConfiguration')
     $root.SetAttribute('bundle','Vbr')
     $root.SetAttribute('mode','install')
-    $root.SetAttribute('version','1.0')
+    $root.SetAttribute('version',$SchemaVersion)
     $document.AppendChild($root) | Out-Null
     $products = $document.CreateElement('properties')
     $root.AppendChild($products) | Out-Null
@@ -92,11 +93,17 @@ function Install-MpvbrLabVbr {
         if ($volumes.Count -ne 1 -or -not $volumes[0].DriveLetter) { throw 'ISO volume discovery failed.' }
         $installer = '{0}:\Setup\Silent\Veeam.Silent.Install.exe' -f $volumes[0].DriveLetter
         if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Bundled silent installer not found.' }
+        $templatePath = '{0}:\Setup\Silent\AnswerFiles\VBR\VbrAnswerFile_install.xml' -f $volumes[0].DriveLetter
+        [xml]$template = Get-Content -LiteralPath $templatePath -Raw -ErrorAction Stop
+        $templateRoot = $template.DocumentElement
+        if ($templateRoot.Name -cne 'unattendedInstallationConfiguration' -or
+            $templateRoot.GetAttribute('bundle') -cne 'Vbr' -or
+            $templateRoot.GetAttribute('mode') -cne 'install' -or
+            $templateRoot.GetAttribute('version') -cne '1.1') { throw 'Bundled answer-file schema is unsupported.' }
         $answerPath = 'C:\mpvbrstage\vbr-answer.xml'
-        (New-MpvbrInstallAnswerXml -LicensePath $LicensePath -EulaAccepted $EulaAccepted).Save($answerPath)
+        (New-MpvbrInstallAnswerXml -LicensePath $LicensePath -EulaAccepted $EulaAccepted -SchemaVersion $templateRoot.GetAttribute('version')).Save($answerPath)
         if ([datetime]::UtcNow -ge $DeadlineUtc.ToUniversalTime()) { throw 'Install deadline exceeded.' }
-        $answerArgument = '/AnswerFile:"{0}"' -f $answerPath
-        $process = Start-Process -FilePath $installer -ArgumentList @($answerArgument, '/SkipNetworkLogonErrors') -Wait -PassThru -ErrorAction Stop
+        $process = Start-Process -FilePath $installer -ArgumentList @('/AnswerFile', ('"{0}"' -f $answerPath), '/SkipNetworkLogonErrors') -Wait -PassThru -ErrorAction Stop
         $state = switch ($process.ExitCode) {
             0 { 'Success'; break }
             3010 { 'RestartRequired'; break }

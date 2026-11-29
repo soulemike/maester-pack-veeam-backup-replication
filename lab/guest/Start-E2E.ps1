@@ -55,9 +55,12 @@ if((Get-FileHash C:/mpvbrstage/powershell.zip -Algorithm SHA256).Hash -ine $conf
 if(-not(Test-Path C:/mpvbrstage/pwsh/pwsh.exe)){Expand-Archive C:/mpvbrstage/powershell.zip C:/mpvbrstage/pwsh}
 . C:/mpvbrstage/Initialize-Windows.ps1
 Initialize-OwnedWindowsServer -RunId $config.runId -Purpose Agent -ExpectedHostname $config.host -VbrPrivateIp 10.64.30.4 -AgentPublicKey $config.key -PrivateSourceCidr 10.64.30.4/32 -PowerShellExePath C:/mpvbrstage/pwsh/pwsh.exe|Out-Null
+if($config.adminPassword){Set-LocalUser -Name opagent -Password (ConvertTo-SecureString $config.adminPassword -AsPlainText -Force)}
+Remove-Item C:/mpvbrstage/agent-config.json -Force
 '@
     $script | Set-Content 'C:\mpvbrstage\Agent-Init.ps1' -Encoding UTF8
-    @{ runId=$Config.runId; host=$Config.agentHostname; key=$Config.publicKey; hash=$pins.PowerShellWindows.Sha256 } | ConvertTo-Json | Set-Content 'C:\mpvbrstage\agent-config.json' -Encoding UTF8
+    $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
+    @{ runId=$Config.runId; host=$Config.agentHostname; key=$Config.publicKey; hash=$pins.PowerShellWindows.Sha256; adminPassword=$secrets.agent } | ConvertTo-Json | Set-Content 'C:\mpvbrstage\agent-config.json' -Encoding UTF8
     & scp.exe @options 'C:/mpvbrstage/Agent-Init.ps1' 'C:/mpvbrstage/agent-config.json' $remote
     if ($LASTEXITCODE -ne 0) { throw 'Lab.AgentInitializerScpFailed' }
     & ssh.exe @options opagent@10.64.30.5 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/mpvbrstage/Agent-Init.ps1'
@@ -156,14 +159,26 @@ function Invoke-MpvbrE2EEntry {
     if ((Get-Content 'C:\mpvbrstage\owner.json' -Raw | ConvertFrom-Json).RunId -cne $config.runId) { throw 'Lab.InvalidEntryOwner' }
     $state = 'Failed'
     if(Test-Path 'C:\mpvbrstage\failure.json'){Remove-Item 'C:\mpvbrstage\failure.json' -Force}
+    if(Test-Path 'C:\mpvbrstage\seed-failure.json'){Remove-Item 'C:\mpvbrstage\seed-failure.json' -Force}
     try {
         Initialize-MpvbrRuntime $config
+        $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
+        Set-LocalUser -Name opvbradmin -Password (ConvertTo-SecureString $secrets.server -AsPlainText -Force)
         . 'C:\mpvbrstage\bundle\guest\Install-Vbr.ps1'
         . 'C:\mpvbrstage\bundle\guest\Seed-Vbr.ps1'
         $install = Install-MpvbrLabVbr -RunId $config.runId -DeadlineUtc ([datetime]$config.deadlineUtc) -EulaAccepted $true
         if ($install.State -in @('RestartRequired','LogoffRequired')) { $install | ConvertTo-Json -Compress; return }
         Initialize-MpvbrProtectedWindows $config
-        $seed = Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.deadlineUtc)
+        # VBR 13.1's installed SDK requires PowerShell 7.6+, not the bootstrap's 5.1.
+        $seedCommand = @'
+$ErrorActionPreference='Stop'
+$config=Get-Content C:/mpvbrstage/guest-config.json -Raw|ConvertFrom-Json
+. C:/mpvbrstage/bundle/guest/Seed-Vbr.ps1
+Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.deadlineUtc)|Out-Null
+'@
+        & 'C:\mpvbrstage\pwsh\pwsh.exe' -NoProfile -NonInteractive -Command $seedCommand | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Lab.SeedFailed' }
+        $seed = Get-Content 'C:\mpvbrlab\seed.json' -Raw | ConvertFrom-Json
         $baseline = Invoke-MpvbrNativeScenario $config baseline
         if ($baseline.Status -ne 'Passed') { throw 'Lab.BaselineDidNotPass' }
         Test-MpvbrReaderPermissions $seed
@@ -173,13 +188,20 @@ function Invoke-MpvbrE2EEntry {
         $state = 'Complete'
     } catch {
         # Keep private diagnostic evidence; never propagate credential-bearing exceptions.
-        @{ State='Failed'; Code=if($_.Exception.Message -match '^Lab\.[A-Za-z0-9.]+$'){$_.Exception.Message}else{'Lab.GuestFailure'} } | ConvertTo-Json | Set-Content 'C:\mpvbrstage\failure.json' -Encoding UTF8
+        $message=[string]$_.Exception.Message
+        if(Test-Path 'C:\mpvbrstage\credentials.json'){
+            $known=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
+            foreach($value in $known.PSObject.Properties.Value){if($value -is [string] -and $value){$message=$message.Replace($value,'[REDACTED]')}}
+        }
+        @{ State='Failed'; Code=if($_.Exception.Message -match '^Lab\.[A-Za-z0-9.]+$'){$_.Exception.Message}else{'Lab.GuestFailure'};
+           Message=$message; Script=$_.InvocationInfo.ScriptName; Line=$_.InvocationInfo.ScriptLineNumber; Type=$_.Exception.GetType().FullName } | ConvertTo-Json | Set-Content 'C:\mpvbrstage\failure.json' -Encoding UTF8
     } finally {
         $export = 'C:\mpvbrstage\report-export'
         if(Test-Path $export){Remove-Item $export -Recurse -Force}
         New-Item $export -ItemType Directory -Force | Out-Null
         if (Test-Path 'C:\mpvbrlab\reports') { Copy-Item 'C:\mpvbrlab\reports' $export -Recurse -Force }
         if (Test-Path 'C:\mpvbrstage\failure.json') { Copy-Item 'C:\mpvbrstage\failure.json' $export -Force }
+        if (Test-Path 'C:\mpvbrstage\seed-failure.json') { Copy-Item 'C:\mpvbrstage\seed-failure.json' $export -Force }
         @{ State=$state; RunId=$config.runId; AttemptId=$config.attemptId; BundleSha256=$config.bundleSha256; CompletedUtc=[DateTimeOffset]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $export 'run-status.json') -Encoding UTF8
         if ((Get-ChildItem $export -Recurse -File | Measure-Object Length -Sum).Sum -gt 33554432) {
             throw 'Lab.ReportExportLimit'

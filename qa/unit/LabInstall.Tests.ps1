@@ -13,6 +13,10 @@ function InvokeVbrLabInstallTests {
             Test-MpvbrBundleRefresh -Previous same -Expected same -FolderPresent $true | Should -BeFalse
         }
 
+        It 'rejects answer-file schema versions not supported by the pinned media' {
+            { New-MpvbrInstallAnswerXml -LicensePath 'C:\mpvbrstage\license.lic' -EulaAccepted $true -SchemaVersion '1.0' } | Should -Throw
+        }
+
         It 'builds the Vbr bundle answer as XML with explicit acceptance and bundled PostgreSQL' {
             $xml = New-MpvbrInstallAnswerXml -LicensePath 'C:\mpvbrstage\license.lic' -EulaAccepted $true
             $xml | Should -BeOfType ([System.Xml.XmlDocument])
@@ -20,7 +24,7 @@ function InvokeVbrLabInstallTests {
             $vbr = $xml.SelectSingleNode('/unattendedInstallationConfiguration')
             $vbr.GetAttribute('bundle') | Should -Be 'Vbr'
             $vbr.GetAttribute('mode') | Should -Be 'install'
-            $vbr.GetAttribute('version') | Should -Be '1.0'
+            $vbr.GetAttribute('version') | Should -Be '1.1'
             $values = @{}
             foreach ($node in $vbr.SelectNodes('properties/property')) { $values[$node.GetAttribute('name')] = $node.GetAttribute('value') }
             foreach ($name in @('ACCEPT_EULA', 'ACCEPT_LICENSING_POLICY',

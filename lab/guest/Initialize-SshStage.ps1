@@ -5,6 +5,7 @@ function Initialize-MpvbrSshStage {
           [Parameter(Mandatory)][ValidatePattern('^mpvbr-[sa][a-f0-9]{8}$')][string]$ExpectedHostname,
           [Parameter(Mandatory)][ValidateSet('Vbr','Agent')][string]$Purpose,
           [Parameter(Mandatory)][ValidatePattern('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?$')][string]$PublicKey,
+          [ValidatePattern('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?$')][string]$PreviousOwnedPublicKey,
           [string]$ControllerIp,
           [Parameter(Mandatory)][DateTimeOffset]$DeadlineUtc)
     $ErrorActionPreference = 'Stop'
@@ -52,8 +53,8 @@ function Initialize-MpvbrSshStage {
     Set-Content $configPath -Value $config -Encoding ascii
     $authorized = 'C:\ProgramData\ssh\administrators_authorized_keys'
     if (Test-Path $authorized) {
-        $existing = @(Get-Content $authorized | Where-Object { $_.Trim() })
-        if ($existing.Count -gt 0 -and ($existing.Count -ne 1 -or $existing[0] -cne $PublicKey)) { throw 'Lab.UnownedSshKey' }
+        $existing = @(Get-Content $authorized | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+        if ($existing.Count -gt 0 -and ($existing.Count -ne 1 -or $existing[0] -cnotin @($PublicKey,$PreviousOwnedPublicKey))) { throw 'Lab.UnownedSshKey' }
     }
     Set-Content $authorized -Value $PublicKey -Encoding ascii
     'key-acl' | Set-Content (Join-Path $stage 'bootstrap-progress.txt')

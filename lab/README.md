@@ -37,10 +37,31 @@ Repairing a deallocated VM additionally requires explicit approval bound to that
 run's unchanged operating window. A repair does not reset or extend the deadline.
 Extracted guest source and pack locks are keyed by the verified bundle hash;
 scenario reports include an attempt ID rather than reusing old output directories.
+VBR 13.1 installation validates answer-file schema `1.1` against the template on
+the hash-verified ISO. SDK seeding runs under the pinned PowerShell 7.7 runtime;
+Windows PowerShell 5.1 is bootstrap-only. The SDK connection also requires a
+trusted backup-server TLS certificate before subsequent certificate configuration
+can run. A TLS handshake failure stops the seed; do not force-accept a certificate
+or bypass validation to qualify the lab.
+Completed bootstrap commands may be retired to stay within Azure's managed
+Run Command limit. Retirement requires exact VM ID, run/hostname script binding
+and a terminal execution state; the command evidence is archived privately first.
 Remove the copied guest SSH private key and plaintext credential file on every
 terminal run path. A later approved operating window must generate fresh keys and
-credentials rather than reuse retained guest secrets. Cleanup failures must be
-recorded privately and must not delay VM deallocation.
+credentials rather than reuse retained guest secrets. Fresh key/credential
+generation is an operator prerequisite, not automatically enforced by `--resume`.
+Guest-secret cleanup has one shared six-minute budget, followed by two NSG
+requests of up to two minutes each, before attempting deallocation. Cleanup failures
+are recorded privately and deallocation is always attempted in `finally`.
+The staged license and ISO remain on retained disks; a deallocated VM is not
+started implicitly for secret removal, and unsuccessful removal is reported.
+
+Known seed-repair limitation: after a run creates journaled `vbrsvc`/`vbrread`
+accounts or VBR Agent credentials, a later window's fresh passwords are not yet
+synchronized into those retained objects. Do not treat a cross-window seed as
+qualified until ownership-checked account/credential rotation is implemented and
+tested. The SDK's initial trusted-certificate provisioning is also a prerequisite,
+not something the later certificate-configuration helper can bootstrap.
 
 An explicit per-run user waiver can select active-task-only deallocation instead
 of the independent timer. That mode has cleanup on completion and graceful
