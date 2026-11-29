@@ -10,6 +10,10 @@ BeforeAll {
     function Initialize-Disk { param($Number,$PartitionStyle) throw 'initialization must be mocked' }
     function Format-Volume { param($Partition,$FileSystem,$NewFileSystemLabel) throw 'format must be mocked' }
     function Connect-Maester { param($Service,$ServiceSetting) throw 'connection must be mocked' }
+    function Get-NetFirewallRule {param($Name) throw 'firewall must be mocked'}
+    function New-NetFirewallRule {param($Name) throw 'firewall must be mocked'}
+    function Set-NetFirewallRule {param($Name) throw 'firewall must be mocked'}
+    function Get-Content {[CmdletBinding()]param($LiteralPath,[switch]$Raw) throw 'content must be mocked'}
 }
 Describe 'Lab assessment fails closed on native outcomes' {
     It 'cannot pass when a required core control is missing' {
@@ -81,6 +85,25 @@ Describe 'Owned data disk must be an explicitly attested LUN 0 data disk' {
     }
 }
 Describe 'Guest purpose guard' {
+    It 'does not write firewall rules when hostname or owner mismatches' {
+        Mock Get-MpvbrWindowsBuild {20348}
+        Mock Get-NetFirewallRule {}
+        Mock New-NetFirewallRule {}
+        Mock Set-NetFirewallRule {}
+        Mock Test-Path {$true}
+        Mock Get-Content { '{"RunId":"foreign","Purpose":"Vbr"}' }
+        $old=$env:COMPUTERNAME
+        try {
+            $initParams=@{RunId=$script:runId;Purpose='Vbr';ExpectedHostname='mpvbr-s11111111';DataDiskNumber=1;ExpectedDataDiskUniqueId='disk';AgentPublicKey='ssh-ed25519 AAAABBBB lab';PrivateSourceCidr='10.64.30.5/32';PowerShellExePath='C:\pwsh.exe'}
+            $env:COMPUTERNAME='foreign'
+            {Initialize-OwnedWindowsServer @initParams}|Should -Throw 'Lab.NotOwnedWindowsServer2022'
+            $env:COMPUTERNAME='mpvbr-s11111111'
+            {Initialize-OwnedWindowsServer @initParams}|Should -Throw 'Lab.InvalidOwner'
+            Should -Invoke New-NetFirewallRule -Times 0
+            Should -Invoke Set-NetFirewallRule -Times 0
+            Should -Invoke Get-NetFirewallRule -Times 0
+        } finally { $env:COMPUTERNAME=$old }
+    }
     It 'accepts Windows normalized host scope but rejects widened firewall scope' {
         { Assert-MpvbrSingleHostFirewall -Actual @('10.64.30.5') -Expected '10.64.30.5/32' } | Should -Not -Throw
         { Assert-MpvbrSingleHostFirewall -Actual @('10.64.30.5/32') -Expected '10.64.30.5/32' } | Should -Not -Throw

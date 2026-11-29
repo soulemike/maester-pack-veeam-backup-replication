@@ -61,6 +61,8 @@ function Assert-MpvbrSingleHostFirewall {
     if ($Actual.Count -ne 1 -or $Actual[0] -notin @($hostAddress,($hostAddress+'/32'))) { throw 'Lab.FirewallScopeMismatch' }
 }
 
+function Get-MpvbrWindowsBuild { [Environment]::OSVersion.Version.Build }
+
 function Initialize-OwnedWindowsServer {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidatePattern('^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12})$')][string]$RunId,
@@ -74,7 +76,7 @@ function Initialize-OwnedWindowsServer {
           [Parameter(Mandatory)][string]$PowerShellExePath)
     Assert-MpvbrLabPurpose -Purpose $Purpose -DataDiskNumber $DataDiskNumber -ExpectedDataDiskUniqueId $ExpectedDataDiskUniqueId -VbrPrivateIp $VbrPrivateIp
     if ($env:COMPUTERNAME -ine $ExpectedHostname -or
-        [Environment]::OSVersion.Version.Build -lt 20348) { throw 'Lab.NotOwnedWindowsServer2022' }
+        (Get-MpvbrWindowsBuild) -lt 20348) { throw 'Lab.NotOwnedWindowsServer2022' }
     $ownerFile = 'C:\mpvbrlab\owner.json'
     if ((Test-Path -LiteralPath 'C:\mpvbrlab') -and -not (Test-Path -LiteralPath $ownerFile -PathType Leaf)) {
         throw 'Lab.UnownedWorkspace'
@@ -141,6 +143,17 @@ function Initialize-OwnedWindowsServer {
         New-NetFirewallRule -Name $name -DisplayName $name -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $PrivateSourceCidr -Profile Any | Out-Null
     } else {
         Assert-MpvbrSingleHostFirewall -Actual @((Get-NetFirewallRule -Name $name | Get-NetFirewallAddressFilter).RemoteAddress) -Expected $PrivateSourceCidr
+    }
+    if ($Purpose -eq 'Vbr') {
+        $returnRule = "mpvbrlab-$RunId-agent-return"
+        $returnPorts = @('10005','10006','6162','2500-3300')
+        $priorReturn = Get-NetFirewallRule -Name $returnRule -ErrorAction SilentlyContinue
+        if ($priorReturn) {
+            Assert-MpvbrSingleHostFirewall -Actual @(($priorReturn|Get-NetFirewallAddressFilter).RemoteAddress) -Expected '10.64.30.5/32'
+            Set-NetFirewallRule -Name $returnRule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $returnPorts -RemoteAddress '10.64.30.5/32' -Profile Private -ErrorAction Stop | Out-Null
+        } else {
+            New-NetFirewallRule -Name $returnRule -DisplayName $returnRule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $returnPorts -RemoteAddress '10.64.30.5/32' -Profile Private -ErrorAction Stop | Out-Null
+        }
     }
     if ($Purpose -eq 'Agent') {
         # Lab workgroup Agent push only. This relaxes remote UAC for local administrators;

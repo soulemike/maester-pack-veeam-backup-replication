@@ -305,6 +305,8 @@ def run(path, resume=False):
         (folder / "agent_known_hosts").write_text("10.64.30.5 " + agent_key + "\n")
         config = {"runId": plan["runId"], "deadlineUtc": plan["deadlineUtc"], "suffix": plan["suffix"],
                   "bundleSha256": load_plan(path)["sourceBundleSha256"], "attemptId":uuid.uuid4().hex[:8], "agentHostname": plan["vmIds"][1].rsplit("/",1)[-1], "publicKey": public}
+        import datetime as dt
+        config['testDeadlineUtc'] = (dt.datetime.fromisoformat(plan['deadlineUtc'].replace('Z','+00:00'))-dt.timedelta(seconds=plan.get('cleanupReserveSeconds',900))).isoformat().replace('+00:00','Z')
         pin = plan.get('sdkCertificateSha256','')
         if pin and not re.fullmatch(r'[a-f0-9]{64}',pin):raise RuntimeError('Lab.InvalidSdkCertificatePin')
         if pin and plan['approval'].get('retainedSelfSignedSdkCertificate',{}).get('sha256') != pin:

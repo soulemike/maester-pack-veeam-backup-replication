@@ -79,11 +79,16 @@ are recorded privately and deallocation is always attempted in `finally`.
 The staged license and ISO remain on retained disks; a deallocated VM is not
 started implicitly for secret removal, and unsuccessful removal is reported.
 
-Known seed-repair limitation: after a run creates journaled `vbrsvc`/`vbrread`
-accounts or VBR Agent credentials, a later window's fresh passwords are not yet
-synchronized into those retained objects. Do not treat a cross-window seed as
-qualified until ownership-checked account/credential rotation is implemented and
-tested.
+Fresh window passwords are synchronized only into the exact journaled, non-admin
+`vbrsvc`/`vbrread` SIDs and the GUID-verified Agent credential. Existing credentials
+require an exact run-named protection-group/target/reference binding or a full-RunId
+creation marker; username matching alone is never ownership proof. Journals are
+written atomically and invalid/foreign/ambiguous state fails closed. Credential
+rotation preserves IDs, usernames, types and job references. After rescan, the
+single expected computer must be freshly connected, Online and Agent Installed,
+and its private control listener must be reachable before backup starts.
+The existing encryption key is retained; its original creation-window password,
+not a later fresh window's unused encryption value, is needed for optional restore.
 
 Self-signed trust retention requires explicit approval and is journaled under
 `C:\mpvbrlab\sdk-trust.json`. Only the public certificate is imported; its private

@@ -34,6 +34,17 @@ function InvokeVbrLabInstallTests {
             $session.Result='Success';$session.CreationTime=$start.AddMinutes(-1)
             {Assert-MpvbrBackupSession -Session $session -ExpectedJobId $id -StartedUtc $start}|Should -Throw 'Lab.AgentBackupSessionUnverified'
         }
+        It 'rejects offline, uninstalled or stale rescan state before backup' {
+            $scan=[datetime]::UtcNow
+            $computer=[pscustomobject]@{ObjectID=[guid]::NewGuid();IPAddress=@('10.64.30.5');State='Online';AgentStatus='Installed';LastConnected=$scan}
+            {Assert-MpvbrDiscoveredAgent -Computer $computer -RescanStartedUtc $scan}|Should -Not -Throw
+            $computer.State='Offline'
+            {Assert-MpvbrDiscoveredAgent -Computer $computer -RescanStartedUtc $scan}|Should -Throw 'Lab.AgentRescanNotVerified'
+            $computer.State='Online';$computer.AgentStatus='Failed'
+            {Assert-MpvbrDiscoveredAgent -Computer $computer -RescanStartedUtc $scan}|Should -Throw 'Lab.AgentRescanNotVerified'
+            $computer.AgentStatus='Installed';$computer.LastConnected=$scan.AddMinutes(-1)
+            {Assert-MpvbrDiscoveredAgent -Computer $computer -RescanStartedUtc $scan}|Should -Throw 'Lab.AgentRescanNotVerified'
+        }
 
         Context 'SDK service readiness' {
             It 'starts only required stopped services and closes every controller' {
@@ -57,6 +68,46 @@ function InvokeVbrLabInstallTests {
                 Mock Get-MpvbrSdkService {throw 'must not discover'}
                 {Wait-MpvbrSdkServices -RunId $script:runId -DeadlineUtc ([datetime]::UtcNow.AddMinutes(-1))}|Should -Throw 'Seed deadline exceeded.'
                 Should -Invoke Get-MpvbrSdkService -Times 0
+            }
+        }
+
+        Context 'Owned local account password synchronization' {
+            BeforeAll {
+                function Get-Content {[CmdletBinding()]param($LiteralPath,[switch]$Raw) throw 'must be mocked'}
+                function Get-LocalUser {[CmdletBinding()]param($Name) throw 'must be mocked'}
+                function Set-LocalUser {[CmdletBinding()]param($Name,$Password) throw 'must be mocked'}
+                function Get-LocalGroupMember {[CmdletBinding()]param($Group) throw 'must be mocked'}
+                function Add-LocalGroupMember {[CmdletBinding()]param($Group,$Member) throw 'must be mocked'}
+            }
+            BeforeEach {
+                $script:local=[pscustomobject]@{Name='vbrsvc';SID='S-1-5-21-1-2-3-1001'}
+                $script:localJournal=@{RunId=$script:runId;Accounts=@(@{Name='vbrsvc';SID='S-1-5-21-1-2-3-1001'})}
+                Mock Assert-MpvbrSeedOwner {}
+                Mock Test-Path {$true}
+                Mock Get-Content {$script:localJournal|ConvertTo-Json -Depth 4}
+                Mock Get-LocalUser {$script:local}
+                Mock Get-LocalGroupMember {param($Group) if($Group -eq 'Users'){$script:local}}
+                Mock Set-LocalUser {}
+                Mock Add-LocalGroupMember {}
+            }
+            It 'updates only the password of the exact journaled non-admin SID' {
+                Ensure-MpvbrLabLocalAccount -Name vbrsvc -Password synthetic -RunId $script:runId|Out-Null
+                Should -Invoke Set-LocalUser -Times 1 -ParameterFilter {$Name -eq 'vbrsvc' -and $Password -is [securestring]}
+            }
+            It 'rejects a foreign SID without changing its password' {
+                $script:local.SID='S-1-5-21-1-2-3-9999'
+                {Ensure-MpvbrLabLocalAccount -Name vbrsvc -Password synthetic -RunId $script:runId}|Should -Throw 'Existing local account is not owned by this run.'
+                Should -Invoke Set-LocalUser -Times 0
+            }
+            It 'rejects an unexpectedly privileged owned account' {
+                Mock Get-LocalGroupMember {$script:local}
+                {Ensure-MpvbrLabLocalAccount -Name vbrsvc -Password synthetic -RunId $script:runId}|Should -Throw 'Lab-only VBR account must not be a local administrator.'
+                Should -Invoke Set-LocalUser -Times 0
+            }
+            It 'rejects case-variant or undeclared account names before mutation' {
+                {Ensure-MpvbrLabLocalAccount -Name VBRSVC -Password synthetic -RunId $script:runId}|Should -Throw
+                {Ensure-MpvbrLabLocalAccount -Name other -Password synthetic -RunId $script:runId}|Should -Throw
+                Should -Invoke Set-LocalUser -Times 0
             }
         }
 

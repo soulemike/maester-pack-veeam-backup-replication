@@ -50,21 +50,27 @@ function Initialize-MpvbrProtectedWindows {
     $pins = Get-Content 'C:\mpvbrstage\bundle\runtime-pins.json' -Raw | ConvertFrom-Json
     $script = @'
 $ErrorActionPreference='Stop'
+try {
 $config=Get-Content C:/mpvbrstage/agent-config.json -Raw|ConvertFrom-Json
 if((Get-FileHash C:/mpvbrstage/powershell.zip -Algorithm SHA256).Hash -ine $config.hash){throw 'Lab.AgentRuntimeIntegrity'}
 if(-not(Test-Path C:/mpvbrstage/pwsh/pwsh.exe)){Expand-Archive C:/mpvbrstage/powershell.zip C:/mpvbrstage/pwsh}
 . C:/mpvbrstage/Initialize-Windows.ps1
 Initialize-OwnedWindowsServer -RunId $config.runId -Purpose Agent -ExpectedHostname $config.host -VbrPrivateIp 10.64.30.4 -AgentPublicKey $config.key -PrivateSourceCidr 10.64.30.4/32 -PowerShellExePath C:/mpvbrstage/pwsh/pwsh.exe|Out-Null
 if($config.adminPassword){Set-LocalUser -Name opagent -Password (ConvertTo-SecureString $config.adminPassword -AsPlainText -Force)}
-Remove-Item C:/mpvbrstage/agent-config.json -Force
+$tcp=[Net.Sockets.TcpClient]::new()
+try { if(-not $tcp.ConnectAsync('10.64.30.4',10005).Wait(5000) -or -not $tcp.Connected){throw 'Lab.AgentReturnChannelBlocked'} }
+finally { $tcp.Dispose() }
+} finally { if(Test-Path C:/mpvbrstage/agent-config.json){Remove-Item C:/mpvbrstage/agent-config.json -Force} }
 '@
     $script | Set-Content 'C:\mpvbrstage\Agent-Init.ps1' -Encoding UTF8
     $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
     @{ runId=$Config.runId; host=$Config.agentHostname; key=$Config.publicKey; hash=$pins.PowerShellWindows.Sha256; adminPassword=$secrets.agent } | ConvertTo-Json | Set-Content 'C:\mpvbrstage\agent-config.json' -Encoding UTF8
-    & scp.exe @options 'C:/mpvbrstage/Agent-Init.ps1' 'C:/mpvbrstage/agent-config.json' $remote
-    if ($LASTEXITCODE -ne 0) { throw 'Lab.AgentInitializerScpFailed' }
-    & ssh.exe @options opagent@10.64.30.5 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/mpvbrstage/Agent-Init.ps1'
-    if ($LASTEXITCODE -ne 0) { throw 'Lab.AgentInitializerFailed' }
+    try {
+        & scp.exe @options 'C:/mpvbrstage/Agent-Init.ps1' 'C:/mpvbrstage/agent-config.json' $remote
+        if ($LASTEXITCODE -ne 0) { throw 'Lab.AgentInitializerScpFailed' }
+        & ssh.exe @options opagent@10.64.30.5 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/mpvbrstage/Agent-Init.ps1'
+        if ($LASTEXITCODE -ne 0) { throw 'Lab.AgentInitializerFailed' }
+    } finally { if(Test-Path 'C:\mpvbrstage\agent-config.json'){Remove-Item 'C:\mpvbrstage\agent-config.json' -Force} }
 }
 
 function Invoke-MpvbrNativeScenario {
@@ -161,29 +167,34 @@ function Invoke-MpvbrE2EEntry {
     if(Test-Path 'C:\mpvbrstage\failure.json'){Remove-Item 'C:\mpvbrstage\failure.json' -Force}
     if(Test-Path 'C:\mpvbrstage\seed-failure.json'){Remove-Item 'C:\mpvbrstage\seed-failure.json' -Force}
     if(Test-Path 'C:\mpvbrstage\backup-execution.json'){Remove-Item 'C:\mpvbrstage\backup-execution.json' -Force}
+    if(Test-Path 'C:\mpvbrstage\agent-readiness.json'){Remove-Item 'C:\mpvbrstage\agent-readiness.json' -Force}
+    if(Test-Path 'C:\mpvbrstage\agent-discovery.json'){Remove-Item 'C:\mpvbrstage\agent-discovery.json' -Force}
     try {
         Initialize-MpvbrRuntime $config
         $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
         Set-LocalUser -Name opvbradmin -Password (ConvertTo-SecureString $secrets.server -AsPlainText -Force)
         . 'C:\mpvbrstage\bundle\guest\Install-Vbr.ps1'
         . 'C:\mpvbrstage\bundle\guest\Seed-Vbr.ps1'
-        $install = Install-MpvbrLabVbr -RunId $config.runId -DeadlineUtc ([datetime]$config.deadlineUtc) -EulaAccepted $true
+        $install = Install-MpvbrLabVbr -RunId $config.runId -DeadlineUtc ([datetime]$config.testDeadlineUtc) -EulaAccepted $true
         if ($install.State -in @('RestartRequired','LogoffRequired')) { $install | ConvertTo-Json -Compress; return }
+        Wait-MpvbrSdkServices -RunId $config.runId -DeadlineUtc ([datetime]$config.testDeadlineUtc)
         Initialize-MpvbrProtectedWindows $config
         # VBR 13.1's installed SDK requires PowerShell 7.6+, not the bootstrap's 5.1.
         $seedCommand = @'
 $ErrorActionPreference='Stop'
 $config=Get-Content C:/mpvbrstage/guest-config.json -Raw|ConvertFrom-Json
 . C:/mpvbrstage/bundle/guest/Seed-Vbr.ps1
-Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.deadlineUtc) -SdkCertificateSha256 $config.sdkCertificateSha256|Out-Null
+Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.testDeadlineUtc) -SdkCertificateSha256 $config.sdkCertificateSha256|Out-Null
 '@
         & 'C:\mpvbrstage\pwsh\pwsh.exe' -NoProfile -NonInteractive -Command $seedCommand | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Lab.SeedFailed' }
         $seed = Get-Content 'C:\mpvbrlab\seed.json' -Raw | ConvertFrom-Json
+        Assert-MpvbrSeedDeadline -DeadlineUtc ([datetime]$config.testDeadlineUtc)
         $baseline = Invoke-MpvbrNativeScenario $config baseline
         if ($baseline.Status -ne 'Passed') { throw 'Lab.BaselineDidNotPass' }
         Test-MpvbrReaderPermissions $seed
         Invoke-MpvbrNegativeScenarios $config $seed
+        Assert-MpvbrSeedDeadline -DeadlineUtc ([datetime]$config.testDeadlineUtc)
         $restored = Invoke-MpvbrNativeScenario $config restored
         if ($restored.Status -ne 'Passed') { throw 'Lab.RestoredBaselineDidNotPass' }
         $state = 'Complete'
@@ -204,6 +215,8 @@ Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -Dead
         if (Test-Path 'C:\mpvbrstage\failure.json') { Copy-Item 'C:\mpvbrstage\failure.json' $export -Force }
         if (Test-Path 'C:\mpvbrstage\seed-failure.json') { Copy-Item 'C:\mpvbrstage\seed-failure.json' $export -Force }
         if (Test-Path 'C:\mpvbrstage\backup-execution.json') { Copy-Item 'C:\mpvbrstage\backup-execution.json' $export -Force }
+        if (Test-Path 'C:\mpvbrstage\agent-readiness.json') { Copy-Item 'C:\mpvbrstage\agent-readiness.json' $export -Force }
+        if (Test-Path 'C:\mpvbrstage\agent-discovery.json') { Copy-Item 'C:\mpvbrstage\agent-discovery.json' $export -Force }
         @{ State=$state; RunId=$config.runId; AttemptId=$config.attemptId; BundleSha256=$config.bundleSha256; CompletedUtc=[DateTimeOffset]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $export 'run-status.json') -Encoding UTF8
         if ((Get-ChildItem $export -Recurse -File | Measure-Object Length -Sum).Sum -gt 33554432) {
             throw 'Lab.ReportExportLimit'

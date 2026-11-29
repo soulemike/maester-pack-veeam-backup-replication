@@ -399,10 +399,11 @@ function Add-MpvbrLabLocalRole {
 function Ensure-MpvbrLabLocalAccount {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('vbrsvc','vbrread',IgnoreCase=$false)][string]$Name,
         [Parameter(Mandatory)][string]$Password,
         [Parameter(Mandatory)][string]$RunId
     )
+    Assert-MpvbrSeedOwner -RunId $RunId
     $journalPath = 'C:\mpvbrlab\accounts.json'
     $journal = if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
         Get-Content -LiteralPath $journalPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -410,6 +411,7 @@ function Ensure-MpvbrLabLocalAccount {
     if ($journal.RunId -cne $RunId) { throw 'Account journal owner mismatch.' }
     $prior = @($journal.Accounts | Where-Object { $_.Name -ceq $Name })
     $current = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
+    $existingOwned = $null -ne $current
     if ($null -ne $current) {
         if ($prior.Count -ne 1 -or [string]$current.SID -cne [string]$prior[0].SID) {
             throw 'Existing local account is not owned by this run.'
@@ -429,6 +431,9 @@ function Ensure-MpvbrLabLocalAccount {
     $users = @(Get-LocalGroupMember -Group 'Users' -ErrorAction Stop |
         Where-Object { [string]$_.SID -ceq [string]$current.SID })
     if ($users.Count -eq 0) { Add-LocalGroupMember -Group 'Users' -Member $Name -ErrorAction Stop }
+    if ($existingOwned) {
+        Set-LocalUser -Name $Name -Password (ConvertTo-SecureString $Password -AsPlainText -Force) -ErrorAction Stop
+    }
     return $current
 }
 
@@ -506,6 +511,184 @@ function Get-MpvbrLabBackupEvidence {
     }
 }
 
+function Get-MpvbrLabGuid {
+    param([Parameter(Mandatory)]$Object,[Parameter(Mandatory)][string]$Name)
+    $value = Get-MpvbrLabProperty -Object $Object -Name $Name
+    $parsed = [guid]::Empty
+    if (-not [guid]::TryParse([string]$value,[ref]$parsed) -or $parsed -eq [guid]::Empty) {
+        throw ('Lab.AgentCredentialInvalid{0}' -f $Name)
+    }
+    return $parsed
+}
+
+function Get-MpvbrLabAgentJournal {
+    param([Parameter(Mandatory)][string]$RunId,[Parameter(Mandatory)][string]$Username,
+          [Parameter(Mandatory)][string]$AgentIp)
+    $path = 'C:\mpvbrlab\agent-credential.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try {
+        $journal = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($journal -isnot [pscustomobject] -or
+            [string](Get-MpvbrLabProperty $journal 'RunId') -cne $RunId -or
+            [string](Get-MpvbrLabProperty $journal 'Username') -cne $Username -or
+            [string](Get-MpvbrLabProperty $journal 'AgentIp') -cne $AgentIp -or
+            [string](Get-MpvbrLabProperty $journal 'AdoptionProof') -cnotin @('Created','MarkedOrphan','GroupBinding') -or
+            $null -eq $journal.PSObject.Properties['ProtectionGroupId']) { throw 'Invalid journal schema.' }
+        $null = Get-MpvbrLabGuid $journal 'CredentialId'
+        if ($null -ne $journal.ProtectionGroupId) { $null = Get-MpvbrLabGuid $journal 'ProtectionGroupId' }
+        return $journal
+    } catch { throw 'Lab.AgentCredentialJournalInvalid' }
+}
+
+function Save-MpvbrLabAgentJournal {
+    param([Parameter(Mandatory)]$Journal)
+    Assert-MpvbrSeedOwner -RunId ([string](Get-MpvbrLabProperty $Journal 'RunId'))
+    $path = 'C:\mpvbrlab\agent-credential.json'
+    $temporary = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        ConvertTo-Json -InputObject $Journal -Depth 5 -ErrorAction Stop |
+            Set-Content -LiteralPath $temporary -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $temporary -Destination $path -Force -ErrorAction Stop
+    } finally {
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Assert-MpvbrLabAgentGroupBinding {
+    param([Parameter(Mandatory)]$Group,[Parameter(Mandatory)][string]$GroupName,
+          [Parameter(Mandatory)][guid]$CredentialId,[Parameter(Mandatory)][string]$Username,
+          [Parameter(Mandatory)][string]$AgentIp)
+    if ([string](Get-MpvbrLabProperty $Group 'Name') -cne $GroupName) { throw 'Lab.AgentGroupNameMismatch' }
+    $groupId = Get-MpvbrLabGuid $Group 'Id'
+    $container = Get-MpvbrLabProperty $Group 'Container'
+    $entries = @(Get-MpvbrLabProperty $container 'CustomCredentials')
+    if ($entries.Count -ne 1 -or
+        [string](Get-MpvbrLabProperty $entries[0] 'HostName') -cne $AgentIp) {
+        throw 'Lab.AgentGroupBindingMismatch'
+    }
+    $attached = Get-MpvbrLabProperty $entries[0] 'Credentials'
+    if ((Get-MpvbrLabGuid $attached 'Id') -ne $CredentialId -or
+        [string](Get-MpvbrLabProperty $attached 'Username') -ine $Username) {
+        throw 'Lab.AgentGroupBindingMismatch'
+    }
+    return $groupId
+}
+
+function Get-MpvbrLabAgentCredential {
+    param([Parameter(Mandatory)][string]$RunId,[Parameter(Mandatory)][string]$AgentHostName,
+          [Parameter(Mandatory)][string]$AgentIp,[Parameter(Mandatory)][string]$Password,
+          [Parameter(Mandatory)][string]$GroupName,$Group)
+    Assert-MpvbrSeedOwner -RunId $RunId
+    $expectedHost = 'mpvbr-a' + $RunId.Replace('-','').Substring(0,8).ToLowerInvariant()
+    if ($AgentHostName -cne $expectedHost -or $AgentIp -cne '10.64.30.5' -or
+        $GroupName -cne ('mpvbr-' + $RunId.Replace('-','').Substring(0,8).ToLowerInvariant() + '-pg')) {
+        throw 'Lab.AgentCredentialTargetMismatch'
+    }
+    $setter = Get-Command Set-VBRCredentials -ErrorAction Stop
+    if ($null -eq $setter.Parameters['Credential'] -or
+        $null -eq $setter.Parameters['Password'] -or
+        $setter.Parameters['Password'].ParameterType -ne [string]) {
+        throw 'Lab.AgentCredentialSetterSchemaUnsupported'
+    }
+    $username = $AgentHostName + '\opagent'
+    $description = 'mpvbr run ' + $RunId
+    $journal = Get-MpvbrLabAgentJournal -RunId $RunId -Username $username -AgentIp $AgentIp
+    $matches = @(Get-VBRCredentials -ErrorAction Stop | Where-Object { [string]$_.Username -ieq $username })
+    if ($matches.Count -gt 1) { throw 'Lab.AgentCredentialAmbiguous' }
+    $selected = if ($matches.Count -eq 1) { $matches[0] } else { $null }
+    $credentialId = if ($null -ne $selected) { Get-MpvbrLabGuid $selected 'Id' } else { $null }
+    if ($journal) {
+        if ($null -eq $selected -or $credentialId -ne (Get-MpvbrLabGuid $journal 'CredentialId')) {
+            throw 'Lab.AgentCredentialJournalMismatch'
+        }
+    } elseif ($selected) {
+        # An old unjournaled record can only be adopted via its exact group reference,
+        # or via the full-run marker left by Add-VBRCredentials before journal creation.
+        $proof = if ($null -ne $Group) { 'GroupBinding' } elseif (
+            [string](Get-MpvbrLabProperty $selected 'Description') -ceq $description) { 'MarkedOrphan' }
+        else { throw 'Lab.AgentCredentialUnowned' }
+        if ($null -ne $Group) {
+            $null = Assert-MpvbrLabAgentGroupBinding -Group $Group -GroupName $GroupName `
+                -CredentialId $credentialId -Username $username -AgentIp $AgentIp
+        }
+        $journal = [pscustomobject]@{ RunId=$RunId; CredentialId=$credentialId.ToString(); Username=$username
+            AgentIp=$AgentIp; ProtectionGroupId=$null; AdoptionProof=$proof }
+        Save-MpvbrLabAgentJournal -Journal $journal
+    } else {
+        if ($null -ne $Group) { throw 'Lab.AgentGroupWithoutCredential' }
+        $newCredential = [pscredential]::new($username,(ConvertTo-SecureString $Password -AsPlainText -Force))
+        $selected = Add-VBRCredentials -Credential $newCredential -Type Windows -Description $description -ErrorAction Stop
+        $credentialId = Get-MpvbrLabGuid $selected 'Id'
+        if ([string](Get-MpvbrLabProperty $selected 'Username') -ine $username -or
+            [string](Get-MpvbrLabProperty $selected 'Description') -cne $description) {
+            throw 'Lab.AgentCredentialCreatedMismatch'
+        }
+        $journal = [pscustomobject]@{ RunId=$RunId; CredentialId=$credentialId.ToString(); Username=$username
+            AgentIp=$AgentIp; ProtectionGroupId=$null; AdoptionProof='Created' }
+        Save-MpvbrLabAgentJournal -Journal $journal
+    }
+    if ($null -ne $journal.ProtectionGroupId -and $null -eq $Group) { throw 'Lab.AgentGroupMissing' }
+    if ($null -ne $Group) {
+        $groupId = Assert-MpvbrLabAgentGroupBinding -Group $Group -GroupName $GroupName `
+            -CredentialId $credentialId -Username $username -AgentIp $AgentIp
+        if ($null -ne $journal.ProtectionGroupId -and $groupId -ne (Get-MpvbrLabGuid $journal 'ProtectionGroupId')) {
+            throw 'Lab.AgentGroupJournalMismatch'
+        }
+        if ($null -eq $journal.ProtectionGroupId) {
+            $journal.ProtectionGroupId = $groupId.ToString()
+            Save-MpvbrLabAgentJournal -Journal $journal
+        }
+    }
+    # Do not rename, replace or delete: SDK references must retain this exact ID.
+    Set-VBRCredentials -Credential $selected -Password $Password -ErrorAction Stop | Out-Null
+    $after = @(Get-VBRCredentials -ErrorAction Stop | Where-Object { [string]$_.Username -ieq $username })
+    if ($after.Count -ne 1 -or (Get-MpvbrLabGuid $after[0] 'Id') -ne $credentialId) {
+        throw 'Lab.AgentCredentialChangedDuringRotation'
+    }
+    return $after[0]
+}
+
+function Bind-MpvbrLabAgentGroupJournal {
+    param([Parameter(Mandatory)][string]$RunId,[Parameter(Mandatory)][string]$AgentHostName,
+          [Parameter(Mandatory)][string]$AgentIp,[Parameter(Mandatory)][string]$GroupName,
+          [Parameter(Mandatory)]$Group,[Parameter(Mandatory)]$Credential)
+    Assert-MpvbrSeedOwner -RunId $RunId
+    $username = $AgentHostName + '\opagent'
+    $journal = Get-MpvbrLabAgentJournal -RunId $RunId -Username $username -AgentIp $AgentIp
+    if ($null -eq $journal -or $AgentHostName -cne ('mpvbr-a' + $RunId.Replace('-','').Substring(0,8).ToLowerInvariant()) -or
+        $AgentIp -cne '10.64.30.5' -or $GroupName -cne ('mpvbr-' + $RunId.Replace('-','').Substring(0,8).ToLowerInvariant() + '-pg') -or
+        (Get-MpvbrLabGuid $Credential 'Id') -ne (Get-MpvbrLabGuid $journal 'CredentialId') -or
+        [string](Get-MpvbrLabProperty $Credential 'Username') -ine $username) { throw 'Lab.AgentGroupJournalMismatch' }
+    $id = Assert-MpvbrLabAgentGroupBinding -Group $Group -GroupName $GroupName `
+        -CredentialId (Get-MpvbrLabGuid $journal 'CredentialId') -Username $username -AgentIp $AgentIp
+    if ($null -ne $journal.ProtectionGroupId -and $id -ne (Get-MpvbrLabGuid $journal 'ProtectionGroupId')) {
+        throw 'Lab.AgentGroupJournalMismatch'
+    }
+    $journal.ProtectionGroupId = $id.ToString()
+    Save-MpvbrLabAgentJournal -Journal $journal
+}
+
+function Assert-MpvbrDiscoveredAgent {
+    param([Parameter(Mandatory)]$Computer,[Parameter(Mandatory)][datetime]$RescanStartedUtc)
+    if (@($Computer.IPAddress) -notcontains '10.64.30.5' -or
+        [string]$Computer.State -cne 'Online' -or [string]$Computer.AgentStatus -cne 'Installed' -or
+        $Computer.LastConnected -isnot [datetime] -or
+        $Computer.LastConnected.ToUniversalTime() -lt $RescanStartedUtc.AddSeconds(-2)) {
+        throw 'Lab.AgentRescanNotVerified'
+    }
+    $null=Get-MpvbrLabGuid -Object $Computer -Name ObjectID
+}
+
+function Test-MpvbrAgentControlPort {
+    param([Parameter(Mandatory)][ValidateRange(6184,6195)][int]$Port)
+    $tcp=[Net.Sockets.TcpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+    try {
+        $tcp.ConnectAsync('10.64.30.5',$Port).WaitAsync([timespan]::FromSeconds(3)).GetAwaiter().GetResult()
+        return $tcp.Connected
+    } catch { return $false }
+    finally { $tcp.Dispose() }
+}
+
 function Seed-MpvbrLabVbr {
     [CmdletBinding()]
     param(
@@ -521,7 +704,7 @@ function Seed-MpvbrLabVbr {
     Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
     if (-not $SdkCertificateSha256) { throw 'Lab.SdkBootstrapPinMissing' }
     if ($SdkCertificateSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Lab.SdkBootstrapPinInvalid' }
-    if ($AgentHostName -notmatch '^mpvbr-a[a-z0-9-]*$' -or $AgentIp -cne '10.64.30.5' -or
+    if ($AgentHostName -cne ('mpvbr-a' + $RunId.Replace('-','').Substring(0,8).ToLowerInvariant()) -or $AgentIp -cne '10.64.30.5' -or
         -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'R:\VbrRepo' -PathType Container)) {
         throw 'Seed inputs or owned data repository are missing.'
@@ -585,24 +768,36 @@ function Seed-MpvbrLabVbr {
             $key = Add-VBREncryptionKey -Password (ConvertTo-SecureString $encryptionPassword -AsPlainText -Force) `
                 -Description ('mpvbr-{0}-key' -f $suffix) -ErrorAction Stop
         } else { $key = $keys[0] }
-        $credentials = @(Get-VBRCredentials -ErrorAction Stop |
-            Where-Object { $_.Username -ieq ('{0}\opagent' -f $AgentHostName) })
-        if ($credentials.Count -gt 1) { throw 'Ambiguous agent credentials.' }
-        if ($credentials.Count -eq 0) {
-            $agentCredential = [pscredential]::new(('{0}\opagent' -f $AgentHostName),
-                (ConvertTo-SecureString $agentPassword -AsPlainText -Force))
-            $windowsCredential = Add-VBRCredentials -Credential $agentCredential -Type Windows -ErrorAction Stop
-        } else { $windowsCredential = $credentials[0] }
         $groups = @(Get-VBRProtectionGroup -ErrorAction Stop | Where-Object { $_.Name -ceq $pgName })
         if ($groups.Count -gt 1) { throw 'Ambiguous agent protection group.' }
+        $existingGroup = if ($groups.Count -eq 1) { $groups[0] } else { $null }
+        $windowsCredential = Get-MpvbrLabAgentCredential -RunId $RunId -AgentHostName $AgentHostName `
+            -AgentIp $AgentIp -Password $agentPassword -GroupName $pgName -Group $existingGroup
         if ($groups.Count -eq 0) {
             $computer = New-VBRIndividualComputerCustomCredentials -HostName $AgentIp `
                 -Credentials $windowsCredential -ErrorAction Stop
             $container = New-VBRIndividualComputerContainer -CustomCredentials @($computer) -ErrorAction Stop
             $group = Add-VBRProtectionGroup -Name $pgName -Container $container -ErrorAction Stop
+            Bind-MpvbrLabAgentGroupJournal -RunId $RunId -AgentHostName $AgentHostName `
+                -AgentIp $AgentIp -GroupName $pgName -Group $group -Credential $windowsCredential
         } else { $group = $groups[0] }
         Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        $rescanStartedUtc=[datetime]::UtcNow
         Rescan-VBREntity -Entity $group -Wait -ErrorAction Stop | Out-Null
+        Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        $discovered=@(Get-VBRDiscoveredComputer -ProtectionGroup $group -ErrorAction Stop | Where-Object { @($_.IPAddress) -contains $AgentIp })
+        @{RunId=$RunId;MatchingComputerCount=$discovered.Count;Computers=@($discovered|Select-Object -First 8|ForEach-Object{@{Fields=@($_.PSObject.Properties.Name);ObjectId=[string]$_.ObjectID;ObjectIdType=if($null -ne $_.ObjectID){$_.ObjectID.GetType().FullName}else{$null};IPAddress=@($_.IPAddress);State=[string]$_.State;AgentStatus=[string]$_.AgentStatus;LastConnected=[string]$_.LastConnected;LastConnectedType=if($null -ne $_.LastConnected){$_.LastConnected.GetType().FullName}else{$null}}})} |
+            ConvertTo-Json -Depth 6 | Set-Content C:\mpvbrstage\agent-discovery.json -Encoding UTF8
+        if ($discovered.Count -ne 1) { throw 'Lab.AgentDiscoveryAmbiguous' }
+        Assert-MpvbrDiscoveredAgent -Computer $discovered[0] -RescanStartedUtc $rescanStartedUtc
+        $controlPort=$null
+        foreach($port in 6184..6195) {
+            Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+            if(Test-MpvbrAgentControlPort -Port $port){$controlPort=$port;break}
+        }
+        if(-not $controlPort){throw 'Lab.AgentControlChannelBlocked'}
+        @{RunId=$RunId;ObjectId=[string]$discovered[0].ObjectID;State=[string]$discovered[0].State;AgentStatus=[string]$discovered[0].AgentStatus;AgentVersion=[string]$discovered[0].AgentVersion;LastConnectedUtc=$discovered[0].LastConnected.ToUniversalTime().ToString('o');ControlPort=$controlPort} |
+            ConvertTo-Json | Set-Content C:\mpvbrstage\agent-readiness.json -Encoding UTF8
         $jobs = @(Get-VBRComputerBackupJob -ErrorAction Stop | Where-Object { $_.Name -ceq $jobName })
         if ($jobs.Count -gt 1) { throw 'Ambiguous lab agent job.' }
         if ($jobs.Count -eq 0) {
