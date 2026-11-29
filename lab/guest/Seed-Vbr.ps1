@@ -16,6 +16,30 @@ function Assert-MpvbrSeedDeadline {
     if ([datetime]::UtcNow -ge $DeadlineUtc.ToUniversalTime()) { throw 'Seed deadline exceeded.' }
 }
 
+function Get-MpvbrSdkService {
+    param([Parameter(Mandatory)][ValidateSet('VeeamBackupSvc','VeeamBackupRESTSvc','VeeamBackupUpdateSvc','VeeamUpdaterSvc')][string]$Name)
+    Get-Service -Name $Name -ErrorAction Stop
+}
+
+function Wait-MpvbrSdkServices {
+    param([Parameter(Mandatory)][string]$RunId,[Parameter(Mandatory)][datetime]$DeadlineUtc)
+    Assert-MpvbrSeedOwner -RunId $RunId
+    Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+    $end=[datetime]::UtcNow.AddMinutes(10)
+    if ($DeadlineUtc.ToUniversalTime() -lt $end) { $end=$DeadlineUtc.ToUniversalTime() }
+    foreach ($name in @('VeeamBackupSvc','VeeamBackupRESTSvc','VeeamBackupUpdateSvc','VeeamUpdaterSvc')) {
+        $service=$null
+        try {
+            $remaining=$end-[datetime]::UtcNow
+            if ($remaining -le [timespan]::Zero) { throw 'Lab.SdkServiceReadinessDeadline' }
+            $service=Get-MpvbrSdkService -Name $name
+            if ($service.StartType -eq 'Disabled') { throw 'Lab.SdkRequiredServiceDisabled' }
+            if ($service.Status -eq 'Stopped') { $service.Start() }
+            $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running,$remaining)
+        } finally { if ($service) { $service.Dispose() } }
+    }
+}
+
 function Get-MpvbrLabProperty {
     param([Parameter(Mandatory)]$Object, [Parameter(Mandatory)][string]$Name)
     $property = $Object.PSObject.Properties[$Name]
@@ -24,6 +48,136 @@ function Get-MpvbrLabProperty {
         throw ('Required schema field missing: {0}.' -f $Name)
     }
     return $property.Value
+}
+
+function Assert-MpvbrBackupSession {
+    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][guid]$ExpectedJobId,[Parameter(Mandatory)][datetime]$StartedUtc)
+    if ([string]$Session.JobId -ine $ExpectedJobId.ToString() -or
+        $Session.CreationTime -isnot [datetime] -or $Session.CreationTime.ToUniversalTime() -lt $StartedUtc.AddSeconds(-2)) {
+        throw 'Lab.AgentBackupSessionUnverified'
+    }
+    if ([string]$Session.State -cne 'Stopped' -or [string]$Session.Result -cne 'Success') { throw 'Lab.AgentBackupSessionFailed' }
+}
+
+function Assert-MpvbrLabOrigin {
+    param([Parameter(Mandatory)][string]$Origin)
+    $guestOrigins = @(('https://' + $env:COMPUTERNAME + ':443'),('https://' + $env:COMPUTERNAME + ':9419'))
+    if ($Origin -notmatch '^https://localhost:(?:443|9419)$' -and $guestOrigins -inotcontains $Origin) {
+        throw 'Lab.RestOriginOutsideOwnedGuest'
+    }
+    if ($env:COMPUTERNAME -notmatch '^mpvbr-s[a-f0-9]{8}$') { throw 'Lab.RestOriginOutsideOwnedGuest' }
+}
+
+function Assert-MpvbrSdkPeer {
+    param([Parameter(Mandatory)][Net.IPAddress]$Address)
+    if ($Address.IsIPv4MappedToIPv6) { $Address=$Address.MapToIPv4() }
+    if ($Address.ToString() -notin @('10.64.30.4','127.0.0.1','::1')) { throw 'Lab.SdkTlsEndpointMismatch' }
+}
+
+function Assert-MpvbrSdkTls {
+    param([Parameter(Mandatory)][string]$Hostname,
+          [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedCertificateSha256)
+    if ($Hostname -ine $env:COMPUTERNAME -or $Hostname -notmatch '^mpvbr-s[a-f0-9]{8}$') { throw 'Lab.SdkTlsEndpointMismatch' }
+    $tcp = [Net.Sockets.TcpClient]::new(); $ssl=$null; $certificate=$null
+    try {
+        # Direct loopback socket; authenticate using the real SAN hostname below.
+        $tcp.ConnectAsync('127.0.0.1',443).WaitAsync([timespan]::FromSeconds(10)).GetAwaiter().GetResult()
+        Assert-MpvbrSdkPeer -Address $tcp.Client.RemoteEndPoint.Address
+        # No validation callback: SslStream performs ordinary OS trust and SAN validation.
+        $ssl = [Net.Security.SslStream]::new($tcp.GetStream(),$false)
+        $ssl.AuthenticateAsClientAsync($Hostname).WaitAsync([timespan]::FromSeconds(30)).GetAwaiter().GetResult()
+        if (-not $ssl.IsAuthenticated) { throw 'Lab.SdkTlsUnauthenticated' }
+        $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($ssl.RemoteCertificate)
+        $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData)).ToLowerInvariant()
+        if ($actual -cne $ExpectedCertificateSha256) { throw 'Lab.SdkTlsCertificatePinMismatch' }
+    } finally {
+        if ($certificate) { $certificate.Dispose() }; if ($ssl) { $ssl.Dispose() }; $tcp.Dispose()
+    }
+}
+
+function Assert-MpvbrSdkCertificate {
+    param([Parameter(Mandatory)][Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
+          [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedSha256,
+          [Parameter(Mandatory)][string]$ExpectedHostname,
+          [switch]$AllowPinnedVeeamAuthority)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($sha.ComputeHash($Certificate.RawData))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    if ($actual -cne $ExpectedSha256 -or -not $Certificate.HasPrivateKey -or
+        $Certificate.Subject -cne $Certificate.Issuer -or
+        $Certificate.NotBefore.ToUniversalTime() -gt [datetime]::UtcNow -or
+        $Certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow) { throw 'Lab.SdkCertificateIdentityMismatch' }
+    $san = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' })
+    if ($san.Count -ne 1) { throw 'Lab.SdkCertificateHostnameMismatch' }
+    $dns = [Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension]::new($san[0].RawData,$san[0].Critical)
+    if (@($dns.EnumerateDnsNames()) -inotcontains $ExpectedHostname) { throw 'Lab.SdkCertificateHostnameMismatch' }
+    $constraints = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' })
+    if ($constraints.Count -gt 1) { throw 'Lab.SdkCertificateNotServerLeaf' }
+    if ($constraints.Count -eq 1 -and $constraints[0].CertificateAuthority) {
+        $marker = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.31023.1.1.9000.2' })
+        if (-not $AllowPinnedVeeamAuthority -or -not $constraints[0].Critical -or
+            -not $constraints[0].HasPathLengthConstraint -or $constraints[0].PathLengthConstraint -ne 0 -or
+            $marker.Count -ne 1) { throw 'Lab.SdkCertificateNotServerLeaf' }
+        $markerReader = [System.Formats.Asn1.AsnReader]::new([ReadOnlyMemory[byte]]::new($marker[0].RawData),[System.Formats.Asn1.AsnEncodingRules]::DER)
+        if ($markerReader.ReadCharacterString([System.Formats.Asn1.UniversalTagNumber]::UTF8String) -cne 'Veeam Backup Server Certificate' -or $markerReader.HasData) {
+            throw 'Lab.SdkCertificateNotVeeamAuthority'
+        }
+    }
+    $eku = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+    if ($eku.Count -ne 1 -or @($eku[0].EnhancedKeyUsages | ForEach-Object { $_.Value }) -notcontains '1.3.6.1.5.5.7.3.1') { throw 'Lab.SdkCertificateNotServerLeaf' }
+    if ($AllowPinnedVeeamAuthority -and @($eku[0].EnhancedKeyUsages).Count -ne 1) { throw 'Lab.SdkCertificateNotServerLeaf' }
+    $reader = [System.Formats.Asn1.AsnReader]::new([ReadOnlyMemory[byte]]::new($Certificate.RawData),[System.Formats.Asn1.AsnEncodingRules]::DER)
+    $sequence = $reader.ReadSequence()
+    $tbs = $sequence.ReadEncodedValue().ToArray()
+    $algorithm = $sequence.ReadSequence().ReadObjectIdentifier()
+    $unused = 0; $signature = $sequence.ReadBitString([ref]$unused)
+    if ($reader.HasData -or $sequence.HasData -or $unused -ne 0) { throw 'Lab.SdkCertificateSignatureInvalid' }
+    $digest = switch ($algorithm) {
+        '1.2.840.113549.1.1.11' { [Security.Cryptography.HashAlgorithmName]::SHA256 }
+        '1.2.840.113549.1.1.12' { [Security.Cryptography.HashAlgorithmName]::SHA384 }
+        '1.2.840.113549.1.1.13' { [Security.Cryptography.HashAlgorithmName]::SHA512 }
+        default { throw 'Lab.SdkCertificateSignatureUnsupported' }
+    }
+    $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($Certificate)
+    try {
+        if (-not $key -or -not $key.VerifyData($tbs,$signature,$digest,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Lab.SdkCertificateSignatureInvalid' }
+    } finally { if ($key) { $key.Dispose() } }
+}
+
+function Initialize-MpvbrSdkTrust {
+    param([Parameter(Mandatory)][string]$RunId,
+          [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedCertificateSha256)
+    Assert-MpvbrSeedOwner -RunId $RunId
+    $hostname = 'mpvbr-s' + $RunId.Replace('-','').Substring(0,8)
+    if ($env:COMPUTERNAME -ine $hostname) { throw 'Lab.SdkCertificateOwnerMismatch' }
+    $matches = @(Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { ([BitConverter]::ToString($sha.ComputeHash($_.RawData))).Replace('-','').ToLowerInvariant() -ceq $ExpectedCertificateSha256 }
+        finally { $sha.Dispose() }
+    })
+    if ($matches.Count -ne 1) { throw 'Lab.SdkBootstrapCertificateMissing' }
+    $certificate = $matches[0]
+    Assert-MpvbrSdkCertificate -Certificate $certificate -ExpectedSha256 $ExpectedCertificateSha256 -ExpectedHostname $hostname -AllowPinnedVeeamAuthority
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
+    $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate.RawData)
+    $added = $false
+    try {
+        $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        $existing = @($store.Certificates | Where-Object { $_.Thumbprint -ceq $certificate.Thumbprint })
+        if (-not $existing.Count) { $store.Add($public); $added=$true }
+        Assert-MpvbrSdkTls -Hostname $hostname -ExpectedCertificateSha256 $ExpectedCertificateSha256
+        @{ RunId=$RunId; CertificateSha256=$ExpectedCertificateSha256; Thumbprint=$certificate.Thumbprint; Hostname=$hostname; Retention='Explicitly user-approved self-signed trust on owned guest; Veeam CA path length 0, serverAuth only' } |
+            ConvertTo-Json | Set-Content C:\mpvbrlab\sdk-trust.json -Encoding UTF8
+    } catch {
+        if ($added) { $store.Remove($public) }
+        $cause=$_.Exception.GetBaseException();$message=[string]$cause.Message
+        if ($message.Length -gt 2048) { $message=$message.Substring(0,2048) }
+        @{ Type=$cause.GetType().FullName; Message=$message; Line=$_.InvocationInfo.ScriptLineNumber } |
+            ConvertTo-Json | Set-Content C:\mpvbrstage\sdk-bootstrap-failure.json -Encoding UTF8 -ErrorAction SilentlyContinue
+        throw 'Lab.SdkBootstrapTrustedProbeFailed'
+    } finally {
+        $public.Dispose(); $store.Close(); $store.Dispose()
+    }
 }
 
 function Invoke-MpvbrLabRest {
@@ -37,8 +191,8 @@ function Invoke-MpvbrLabRest {
         [string]$Form,
         $Body
     )
-    if ($Origin -notmatch '^https://localhost:(?:443|9419)$' -or
-        $Path -notmatch '^/api/(?:v1/|oauth2/)[a-zA-Z0-9/?=&._%-]*$' -or
+    Assert-MpvbrLabOrigin -Origin $Origin
+    if ($Path -notmatch '^/api/(?:v1/|oauth2/)[a-zA-Z0-9/?=&._%-]*$' -or
         $Path.Contains('..')) { throw 'REST endpoint outside approved lab scope.' }
     $request = $null
     $response = $null
@@ -132,21 +286,31 @@ function Assert-MpvbrLabApiTls {
         [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
         [Parameter(Mandatory)][string]$Origin
     )
-    if ($Origin -notmatch '^https://localhost:(?:443|9419)$') { throw 'REST endpoint outside approved lab scope.' }
+    Assert-MpvbrLabOrigin -Origin $Origin
     $request = $null
     $response = $null
+    $probeStage = 'Send'; $status = $null
     try {
         $request = [System.Net.Http.HttpRequestMessage]::new(
             [System.Net.Http.HttpMethod]::Get, [uri]($Origin + '/api/v1/jobs?skip=0&limit=1'))
         $request.Headers.TryAddWithoutValidation('x-api-version', '1.3-rev2') | Out-Null
         # TLS and the known API route must respond before any password is sent.
         $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        $status = [int]$response.StatusCode; $probeStage = 'Challenge'
         if ([int]$response.StatusCode -ne 401) { throw 'Unauthenticated API probe was not challenged.' }
+        $probeStage = 'Revision'
         if ($response.Headers.Contains('x-api-version') -and
             '1.3-rev2' -notin @($response.Headers.GetValues('x-api-version'))) {
             throw 'API version challenge header contradicts the requested revision.'
         }
     } catch {
+        # This request is credential-free; retain bounded transport metadata only.
+        $cause = $_.Exception
+        while ($cause.InnerException) { $cause = $cause.InnerException }
+        $message = [string]$cause.Message
+        if ($message.Length -gt 2048) { $message=$message.Substring(0,2048) }
+        @{ Stage=$probeStage; HttpStatus=$status; Type=$cause.GetType().FullName; Message=$message } |
+            ConvertTo-Json | Set-Content C:\mpvbrstage\api-tls-probe.json -Encoding UTF8 -ErrorAction SilentlyContinue
         throw 'Trusted unauthenticated localhost API probe failed.'
     } finally {
         if ($null -ne $response) { $response.Dispose() }
@@ -199,8 +363,7 @@ function Get-MpvbrLabRestSession {
         [Parameter(Mandatory)][System.Net.Http.HttpClient]$Client,
         [Parameter(Mandatory)][string]$ServerPassword
     )
-    foreach ($port in @(443, 9419)) {
-        $origin = 'https://localhost:{0}' -f $port
+    foreach ($origin in @(('https://' + $env:COMPUTERNAME + ':9419'),('https://' + $env:COMPUTERNAME + ':443'),'https://localhost:443','https://localhost:9419')) {
         try {
             Assert-MpvbrLabApiTls -Client $Client -Origin $origin
             # The password is submitted only after a strict-TLS API challenge.
@@ -350,11 +513,14 @@ function Seed-MpvbrLabVbr {
         [Parameter(Mandatory)][string]$AgentHostName,
         [string]$AgentIp = '10.64.30.5',
         [string]$ConfigPath = 'C:\mpvbrstage\credentials.json',
+        [string]$SdkCertificateSha256,
         [Parameter(Mandatory)][datetime]$DeadlineUtc
     )
     Assert-MpvbrSeedOwner -RunId $RunId
     if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'Lab.SeedPowerShellVersionUnsupported' }
     Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+    if (-not $SdkCertificateSha256) { throw 'Lab.SdkBootstrapPinMissing' }
+    if ($SdkCertificateSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Lab.SdkBootstrapPinInvalid' }
     if ($AgentHostName -notmatch '^mpvbr-a[a-z0-9-]*$' -or $AgentIp -cne '10.64.30.5' -or
         -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'R:\VbrRepo' -PathType Container)) {
@@ -377,7 +543,12 @@ function Seed-MpvbrLabVbr {
         }
         $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath','Machine') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath','User')
         Import-Module Veeam.Backup.PowerShell -ErrorAction Stop
-        Connect-VBRServer -Server localhost -ErrorAction Stop | Out-Null
+        Wait-MpvbrSdkServices -RunId $RunId -DeadlineUtc $DeadlineUtc
+        Initialize-MpvbrSdkTrust -RunId $RunId -ExpectedCertificateSha256 $SdkCertificateSha256
+        $sdkCredential = [pscredential]::new(($env:COMPUTERNAME+'\opvbradmin'),(ConvertTo-SecureString $serverPassword -AsPlainText -Force))
+        Connect-VBRServer -Server $env:COMPUTERNAME -Port 443 -Credential $sdkCredential -ErrorAction Stop | Out-Null
+        Get-VBRUserRoleAssignment -ErrorAction Stop | Out-Null
+        Get-VBRSecurityOptions -ErrorAction Stop | Out-Null
         $suffix = $RunId.Replace('-', '').Substring(0, 8).ToLowerInvariant()
         $repositoryName = 'mpvbr-{0}-repo' -f $suffix
         $jobName = 'mpvbr-{0}-job' -f $suffix
@@ -390,7 +561,7 @@ function Seed-MpvbrLabVbr {
         $null = Ensure-MpvbrLabLocalAccount -Name 'vbrread' -Password $readerPassword -RunId $RunId
         Add-MpvbrLabLocalRole -Name 'vbrsvc' -Role BackupAdmin
         Add-MpvbrLabLocalRole -Name 'vbrread' -Role BackupViewer
-        New-MpvbrLabCertificate -RunId $RunId
+        # Retain the exact out-of-band verified self-signed server certificate.
         $client = New-MpvbrLabRestClient
         $session = Get-MpvbrLabRestSession -Client $client -ServerPassword $serverPassword
         Set-MpvbrLabServiceAccountMode -Client $client -Origin $session.Origin -Token $session.Token `
@@ -435,7 +606,7 @@ function Seed-MpvbrLabVbr {
         $jobs = @(Get-VBRComputerBackupJob -ErrorAction Stop | Where-Object { $_.Name -ceq $jobName })
         if ($jobs.Count -gt 1) { throw 'Ambiguous lab agent job.' }
         if ($jobs.Count -eq 0) {
-            $storage = New-VBRStorageOptions -EnableEncryption -EncryptionKey $key -ErrorAction Stop
+            $storage = New-VBRStorageOptions -CompressionLevel Optimal -StorageOptimizationType LocalTarget -EnableEncryption -EncryptionKey $key -ErrorAction Stop
             $daily = New-VBRDailyOptions -Type Everyday -Period '02:00' -ErrorAction Stop
             $schedule = New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily -ErrorAction Stop
             $job = Add-VBRComputerBackupJob -OSPlatform Windows -Type Server -Mode ManagedByBackupServer `
@@ -444,17 +615,23 @@ function Seed-MpvbrLabVbr {
                 -EnableSchedule -ErrorAction Stop
         } else { $job = $jobs[0] }
         Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
+        $backupStartedUtc=[datetime]::UtcNow
         Start-VBRComputerBackupJob -Job $job -ErrorAction Stop | Out-Null
+        $latest=@(Get-VBRComputerBackupJobSession -Name $jobName -ErrorAction Stop | Sort-Object CreationTime -Descending | Select-Object -First 1)
+        if ($latest.Count -ne 1) { throw 'Lab.AgentBackupSessionUnverified' }
+        @{RunId=$RunId;JobId=[string]$latest[0].JobId;SessionId=[string]$latest[0].Id;Result=[string]$latest[0].Result;State=[string]$latest[0].State} |
+            ConvertTo-Json | Set-Content C:\mpvbrstage\backup-execution.json -Encoding UTF8
+        Assert-MpvbrBackupSession -Session $latest[0] -ExpectedJobId $job.Id -StartedUtc $backupStartedUtc
         $configDaily = New-VBRDailyOptions -Type Everyday -Period '03:00' -ErrorAction Stop
         $configSchedule = New-VBRConfigurationBackupScheduleOptions -Type Daily `
             -DailyOptions $configDaily -ErrorAction Stop
-        Set-VBRConfigurationBackupJob -Enable $true -Repository $repo -ScheduleOptions $configSchedule `
+        Set-VBRConfigurationBackupJob -Enable -Repository $repo -ScheduleOptions $configSchedule `
             -RestorePointsToKeep 14 -EnableEncryption -EncryptionKey $key -ErrorAction Stop | Out-Null
         Assert-MpvbrSeedDeadline -DeadlineUtc $DeadlineUtc
         Start-VBRConfigurationBackupJob -ErrorAction Stop | Out-Null
 
         $license = Get-VBRInstalledLicense -ErrorAction Stop
-        $instances = Get-VBRInstanceLicenseSummary -ErrorAction Stop
+        $instances = Get-VBRInstanceLicenseSummary -License $license -ErrorAction Stop
         if ($null -eq $license -or $null -eq $instances) { throw 'Installed license evidence unavailable.' }
         $licenseFields = @($license.PSObject.Properties.Name | Where-Object {
             $_ -notmatch '(?i)key|serial|password|secret|token|content|data|file'

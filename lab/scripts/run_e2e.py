@@ -38,7 +38,10 @@ def local(args, timeout):
 def budget_timeout(plan, requested):
     import datetime as dt
     deadline = dt.datetime.fromisoformat(plan['deadlineUtc'].replace('Z','+00:00'))
-    available = int((deadline - now()).total_seconds()) - 900
+    reserve = plan.get('cleanupReserveSeconds',900)
+    if not isinstance(reserve,int) or isinstance(reserve,bool) or reserve < 900 or reserve > 3600:
+        raise RuntimeError('Lab.InvalidCleanupReserve')
+    available = int((deadline - now()).total_seconds()) - reserve
     if available <= 0:
         raise RuntimeError('Lab.OperatingDeadlineReached')
     return min(requested, available)
@@ -90,7 +93,7 @@ def key_pair(path):
     return key, public
 
 
-def prune_completed_bootstraps(path, vm_id):
+def prune_completed_lab_commands(path, vm_id):
     plan = load_plan(path)
     assert_owned(az(['vm','show','--ids',vm_id,'-o','json']),plan,vm_id)
     base = 'https://management.azure.com' + vm_id + '/runCommands'
@@ -104,12 +107,18 @@ def prune_completed_bootstraps(path, vm_id):
     for command in commands:
         name = command.get('name','')
         expected_id = vm_id+'/runCommands/'+name
-        if not re.fullmatch(r'mpvbr-ssh-(agent|vbr)-[a-f0-9]{8}',name):continue
+        bootstrap = bool(re.fullmatch(r'mpvbr-ssh-(agent|vbr)-[a-f0-9]{8}',name))
+        cleanup = bool(re.fullmatch(r'mpvbr-secret-cleanup-[a-f0-9]{8}',name))
+        if not bootstrap and not cleanup:continue
         if command.get('id','').lower()!=expected_id.lower():continue
         result = az(['rest','--method','get','--url',base+'/'+name+'?api-version=2024-03-01&$expand=instanceView','-o','json'])
         if result.get('id','').lower()!=expected_id.lower():raise RuntimeError('Lab.CommandOwnershipMismatch')
         properties = result.get('properties',{})
-        if binding not in properties.get('source',{}).get('script',''):continue
+        script = properties.get('source',{}).get('script','')
+        if bootstrap and binding not in script:continue
+        if cleanup:
+            cleanup_binding = "$o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '"+plan['runId']+"')"
+            if cleanup_binding not in script or 'Lab.CleanupOwnerMismatch' not in script or 'Write-Output CLEANUP_OK' not in script:continue
         if properties.get('instanceView',{}).get('executionState') not in ('Succeeded','Failed','TimedOut','Canceled'):continue
         private_json(Path(path).parent/('diagnostics/retired-'+name+'.json'),result)
         az(['rest','--method','delete','--url',base+'/'+name+'?api-version=2024-03-01','-o','none'],timeout=120)
@@ -130,7 +139,7 @@ def bootstrap_ssh(path, vm_id, purpose, public):
         time.sleep(20)
     else:
         raise RuntimeError('Lab.GuestAgentNotReady')
-    prune_completed_bootstraps(path,vm_id)
+    prune_completed_lab_commands(path,vm_id)
     hostname = vm_id.rsplit("/", 1)[-1]
     controller = " -ControllerIp '" + plan["controllerIp"] + "'" if purpose == "Vbr" else ""
     script = (ROOT / "lab/guest/Initialize-SshStage.ps1").read_text()
@@ -184,6 +193,13 @@ def ssh_options(folder):
             "-o", "UserKnownHostsFile=" + str(folder / "known_hosts"), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 
 
+def owned_install_receipt_matches(plan, evidence):
+    return (evidence.get('Host','').lower()==plan['vmIds'][0].rsplit('/',1)[-1].lower()
+            and evidence.get('Owner')==plan['runId']
+            and evidence.get('ReceiptOwner')==plan['runId']
+            and evidence.get('State')=='Success' and evidence.get('ServicePresent') is True)
+
+
 def close_scp(path):
     plan = load_plan(path)
     name = "mpvbr-" + plan["suffix"] + "-server-nsg"
@@ -211,7 +227,7 @@ def cleanup_guest_credentials(path, vm_id):
     view=az(['vm','get-instance-view','--ids',vm_id,'-o','json'])
     if 'PowerState/running' not in [x['code'] for x in view.get('instanceView',{}).get('statuses',[])]:
         return False  # Never allocate a VM implicitly for cleanup.
-    prune_completed_bootstraps(path,vm_id)
+    prune_completed_lab_commands(path,vm_id)
     public=(Path(path).parent/'controller_ed25519.pub').read_text().strip()
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?",public):raise RuntimeError('Lab.InvalidCleanupPublicKey')
     script=f"$ErrorActionPreference='Stop'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '{plan['runId']}'){{throw 'Lab.CleanupOwnerMismatch'}}; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json','C:/mpvbrstage/agent-config.json')){{if(Test-Path $p){{Remove-Item $p -Force}};if(Test-Path $p){{throw 'Lab.SecretRemovalFailed'}}}}; $f='C:/ProgramData/ssh/administrators_authorized_keys'; if(Test-Path $f){{$remaining=@(Get-Content $f|Where-Object{{$_ -cne '{public}'}});Set-Content $f -Value $remaining -Encoding ascii;if(@(Get-Content $f|Where-Object{{$_ -ceq '{public}'}}).Count){{throw 'Lab.KeyAuthorizationRemovalFailed'}}}}; Write-Output CLEANUP_OK"
@@ -289,11 +305,26 @@ def run(path, resume=False):
         (folder / "agent_known_hosts").write_text("10.64.30.5 " + agent_key + "\n")
         config = {"runId": plan["runId"], "deadlineUtc": plan["deadlineUtc"], "suffix": plan["suffix"],
                   "bundleSha256": load_plan(path)["sourceBundleSha256"], "attemptId":uuid.uuid4().hex[:8], "agentHostname": plan["vmIds"][1].rsplit("/",1)[-1], "publicKey": public}
+        pin = plan.get('sdkCertificateSha256','')
+        if pin and not re.fullmatch(r'[a-f0-9]{64}',pin):raise RuntimeError('Lab.InvalidSdkCertificatePin')
+        if pin and plan['approval'].get('retainedSelfSignedSdkCertificate',{}).get('sha256') != pin:
+            raise RuntimeError('Lab.SdkCertificateTrustApprovalMissing')
+        config['sdkCertificateSha256'] = pin
         private_json(folder / "guest-config.json", config)
         destination = "opvbradmin@" + address + ":C:/mpvbrstage/"
         options = ssh_options(folder)
-        # Integrity is independently rechecked on the guest before installation.
-        local(["scp", "-B", *options, str(verify_local_media()), destination + "vbr.iso"], budget_timeout(plan,1800))
+        reuse_installed = False
+        if resume and plan.get('installationVerified') is True:
+            command = 'powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference=\'Stop\'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; $r=Get-Content C:/mpvbrstage/install-status.json -Raw|ConvertFrom-Json; [pscustomobject]@{Host=[string]$env:COMPUTERNAME;Owner=[string]$o.RunId;ReceiptOwner=[string]$r.RunId;State=[string]$r.State;ServicePresent=[bool](Get-Service VeeamBackupSvc -ErrorAction SilentlyContinue)}|ConvertTo-Json -Compress"'
+            try:
+                evidence = json.loads(local(['ssh',*options,'opvbradmin@'+address,command],120))
+                reuse_installed = owned_install_receipt_matches(plan,evidence)
+                private_json(folder/'installed-repair-evidence.json',evidence)
+            except (RuntimeError,ValueError):
+                reuse_installed = False
+        # Installed repairs do not consume installer media. Otherwise verify both ends.
+        if not reuse_installed:
+            local(["scp", "-B", *options, str(verify_local_media()), destination + "vbr.iso"], budget_timeout(plan,1800))
         local(["scp", "-B", *options, str(license_files[0]), destination + "license.lic"], 120)
         for source, target in ((bundle,"bundle.zip"),(folder / "credentials.json","credentials.json"),
                                (folder / "guest-config.json","guest-config.json"),(key,"control_key"),

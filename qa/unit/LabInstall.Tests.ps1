@@ -16,6 +16,130 @@ function InvokeVbrLabInstallTests {
         It 'rejects answer-file schema versions not supported by the pinned media' {
             { New-MpvbrInstallAnswerXml -LicensePath 'C:\mpvbrstage\license.lic' -EulaAccepted $true -SchemaVersion '1.0' } | Should -Throw
         }
+        It 'supplies mandatory storage defaults and uses the configuration enable switch correctly' {
+            $source=Get-Content (Join-Path $PSScriptRoot '../../lab/guest/Seed-Vbr.ps1') -Raw
+            $source|Should -Match 'New-VBRStorageOptions\s+-CompressionLevel Optimal\s+-StorageOptimizationType LocalTarget\s+-EnableEncryption'
+            $source|Should -Match 'Set-VBRConfigurationBackupJob\s+-Enable\s+-Repository'
+            $source|Should -Not -Match 'Set-VBRConfigurationBackupJob\s+-Enable\s+\$true'
+            $source|Should -Match 'Get-VBRInstanceLicenseSummary\s+-License\s+\$license'
+        }
+        It 'requires the exact newly completed successful backup session, not a returned command' {
+            $id=[guid]'11111111-1111-1111-1111-111111111111';$start=[datetime]::UtcNow
+            $session=[pscustomobject]@{JobId=$id;CreationTime=$start;State='Stopped';Result='Success'}
+            {Assert-MpvbrBackupSession -Session $session -ExpectedJobId $id -StartedUtc $start}|Should -Not -Throw
+            foreach($result in @('Failed','Warning','None')){
+                $session.Result=$result
+                {Assert-MpvbrBackupSession -Session $session -ExpectedJobId $id -StartedUtc $start}|Should -Throw 'Lab.AgentBackupSessionFailed'
+            }
+            $session.Result='Success';$session.CreationTime=$start.AddMinutes(-1)
+            {Assert-MpvbrBackupSession -Session $session -ExpectedJobId $id -StartedUtc $start}|Should -Throw 'Lab.AgentBackupSessionUnverified'
+        }
+
+        Context 'SDK service readiness' {
+            It 'starts only required stopped services and closes every controller' {
+                Mock Assert-MpvbrSeedOwner {}
+                $script:started=[Collections.Generic.List[string]]::new();$script:disposed=[Collections.Generic.List[string]]::new()
+                Mock Get-MpvbrSdkService {
+                    param($Name)
+                    $service=[pscustomobject]@{Name=$Name;Status='Stopped';StartType='Automatic'}
+                    $service|Add-Member ScriptMethod Start {$script:started.Add($this.Name)}
+                    $service|Add-Member ScriptMethod WaitForStatus {param($status,$timeout) if($timeout.TotalSeconds -gt 600){throw 'unbounded'};$this.Status='Running'}
+                    $service|Add-Member ScriptMethod Dispose {$script:disposed.Add($this.Name)}
+                    $service
+                }
+                Wait-MpvbrSdkServices -RunId $script:runId -DeadlineUtc ([datetime]::UtcNow.AddHours(1))
+                $script:started.Count|Should -Be 4
+                $script:started|Should -Contain 'VeeamUpdaterSvc'
+                $script:disposed.Count|Should -Be 4
+            }
+            It 'rejects an expired deadline before service discovery' {
+                Mock Assert-MpvbrSeedOwner {}
+                Mock Get-MpvbrSdkService {throw 'must not discover'}
+                {Wait-MpvbrSdkServices -RunId $script:runId -DeadlineUtc ([datetime]::UtcNow.AddMinutes(-1))}|Should -Throw 'Seed deadline exceeded.'
+                Should -Invoke Get-MpvbrSdkService -Times 0
+            }
+        }
+
+        Context 'Pinned SDK certificate identity' {
+            BeforeAll {
+                $script:sdkKey = [Security.Cryptography.RSA]::Create(2048)
+                $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=mpvbr-s01234567',$script:sdkKey,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+                $san.AddDnsName('mpvbr-s01234567'); $request.CertificateExtensions.Add($san.Build())
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false,$false,0,$true))
+                $eku = [Security.Cryptography.OidCollection]::new(); $null=$eku.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku,$false))
+                $script:sdkCert = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1),[DateTimeOffset]::UtcNow.AddDays(1))
+                $script:sdkPin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($script:sdkCert.RawData)).ToLowerInvariant()
+            }
+            AfterAll { $script:sdkCert.Dispose(); $script:sdkKey.Dispose() }
+            It 'accepts only a valid self-signed server certificate with exact pin and SAN' {
+                { Assert-MpvbrSdkCertificate -Certificate $script:sdkCert -ExpectedSha256 $script:sdkPin -ExpectedHostname 'mpvbr-s01234567' } | Should -Not -Throw
+                { Assert-MpvbrSdkCertificate -Certificate $script:sdkCert -ExpectedSha256 ('0'*64) -ExpectedHostname 'mpvbr-s01234567' } | Should -Throw 'Lab.SdkCertificateIdentityMismatch'
+                { Assert-MpvbrSdkCertificate -Certificate $script:sdkCert -ExpectedSha256 $script:sdkPin -ExpectedHostname 'localhost' } | Should -Throw 'Lab.SdkCertificateHostnameMismatch'
+            }
+            It 'allows only the exact guest hostname or localhost on declared lab ports' {
+                $old=$env:COMPUTERNAME
+                try {
+                    $env:COMPUTERNAME='mpvbr-s01234567'
+                    { Assert-MpvbrLabOrigin 'https://mpvbr-s01234567:443' } | Should -Not -Throw
+                    { Assert-MpvbrLabOrigin 'https://localhost:9419' } | Should -Not -Throw
+                    { Assert-MpvbrLabOrigin 'https://mpvbr-s01234567:9419' } | Should -Not -Throw
+                    foreach($origin in @('https://other:443','https://mpvbr-s01234567:9418','https://user@mpvbr-s01234567:443','https://mpvbr-s01234567:443/path')) {
+                        { Assert-MpvbrLabOrigin $origin } | Should -Throw 'Lab.RestOriginOutsideOwnedGuest'
+                    }
+                } finally { $env:COMPUTERNAME=$old }
+            }
+            It 'rejects a missing out-of-band pin before SDK import or seed mutation' {
+                Mock Assert-MpvbrSeedOwner {}
+                Mock Import-Module {}
+                { Seed-MpvbrLabVbr -RunId $script:runId -AgentHostName 'mpvbr-a01234567' -DeadlineUtc ([datetime]::UtcNow.AddHours(1)) } | Should -Throw 'Lab.SdkBootstrapPinMissing'
+                { Seed-MpvbrLabVbr -RunId $script:runId -AgentHostName 'mpvbr-a01234567' -DeadlineUtc ([datetime]::UtcNow.AddHours(1)) -SdkCertificateSha256 '' } | Should -Throw 'Lab.SdkBootstrapPinMissing'
+                Should -Invoke Import-Module -Times 0
+            }
+            It 'normalizes only equivalent IPv4-mapped SDK peer addresses' {
+                { Assert-MpvbrSdkPeer -Address '127.0.0.1' } | Should -Not -Throw
+                { Assert-MpvbrSdkPeer -Address '::ffff:127.0.0.1' } | Should -Not -Throw
+                { Assert-MpvbrSdkPeer -Address '::ffff:10.64.30.4' } | Should -Not -Throw
+                { Assert-MpvbrSdkPeer -Address '::ffff:203.0.113.1' } | Should -Throw 'Lab.SdkTlsEndpointMismatch'
+            }
+            It 'rejects a CA certificate even when its pin and SAN match' {
+                $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=mpvbr-s01234567',$script:sdkKey,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $san=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new();$san.AddDnsName('mpvbr-s01234567');$request.CertificateExtensions.Add($san.Build())
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true,$false,0,$true))
+                $cert=$request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1),[DateTimeOffset]::UtcNow.AddDays(1))
+                try {
+                    $pin=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cert.RawData)).ToLowerInvariant()
+                    { Assert-MpvbrSdkCertificate -Certificate $cert -ExpectedSha256 $pin -ExpectedHostname 'mpvbr-s01234567' } | Should -Throw 'Lab.SdkCertificateNotServerLeaf'
+                } finally { $cert.Dispose() }
+            }
+            It 'rejects a tampered self-signature even when the raw-data pin matches' {
+                $bytes=$script:sdkCert.RawData;$bytes[$bytes.Length-1]=$bytes[$bytes.Length-1] -bxor 1
+                $public=[Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+                $cert=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($public,$script:sdkKey)
+                try {
+                    $pin=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cert.RawData)).ToLowerInvariant()
+                    { Assert-MpvbrSdkCertificate -Certificate $cert -ExpectedSha256 $pin -ExpectedHostname 'mpvbr-s01234567' } | Should -Throw 'Lab.SdkCertificateSignatureInvalid'
+                } finally { $cert.Dispose();$public.Dispose() }
+            }
+            It 'allows only the pinned marked path-length-zero Veeam server authority with explicit opt-in' {
+                $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=mpvbr-s01234567',$script:sdkKey,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $san=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new();$san.AddDnsName('mpvbr-s01234567');$request.CertificateExtensions.Add($san.Build())
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true,$true,0,$true))
+                $eku=[Security.Cryptography.OidCollection]::new();$null=$eku.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku,$false))
+                $marker=[System.Formats.Asn1.AsnWriter]::new([System.Formats.Asn1.AsnEncodingRules]::DER)
+                $marker.WriteCharacterString([System.Formats.Asn1.UniversalTagNumber]::UTF8String,'Veeam Backup Server Certificate')
+                $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509Extension]::new('1.3.6.1.4.1.31023.1.1.9000.2',$marker.Encode(),$false))
+                $cert=$request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1),[DateTimeOffset]::UtcNow.AddDays(1))
+                try {
+                    $pin=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cert.RawData)).ToLowerInvariant()
+                    { Assert-MpvbrSdkCertificate -Certificate $cert -ExpectedSha256 $pin -ExpectedHostname 'mpvbr-s01234567' } | Should -Throw 'Lab.SdkCertificateNotServerLeaf'
+                    { Assert-MpvbrSdkCertificate -Certificate $cert -ExpectedSha256 $pin -ExpectedHostname 'mpvbr-s01234567' -AllowPinnedVeeamAuthority } | Should -Not -Throw
+                    { Assert-MpvbrSdkCertificate -Certificate $cert -ExpectedSha256 ('0'*64) -ExpectedHostname 'mpvbr-s01234567' -AllowPinnedVeeamAuthority } | Should -Throw 'Lab.SdkCertificateIdentityMismatch'
+                } finally { $cert.Dispose() }
+            }
+        }
 
         It 'builds the Vbr bundle answer as XML with explicit acceptance and bundled PostgreSQL' {
             $xml = New-MpvbrInstallAnswerXml -LicensePath 'C:\mpvbrstage\license.lic' -EulaAccepted $true

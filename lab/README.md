@@ -39,13 +39,36 @@ Extracted guest source and pack locks are keyed by the verified bundle hash;
 scenario reports include an attempt ID rather than reusing old output directories.
 VBR 13.1 installation validates answer-file schema `1.1` against the template on
 the hash-verified ISO. SDK seeding runs under the pinned PowerShell 7.7 runtime;
-Windows PowerShell 5.1 is bootstrap-only. The SDK connection also requires a
-trusted backup-server TLS certificate before subsequent certificate configuration
-can run. A TLS handshake failure stops the seed; do not force-accept a certificate
-or bypass validation to qualify the lab.
-Completed bootstrap commands may be retired to stay within Azure's managed
-Run Command limit. Retirement requires exact VM ID, run/hostname script binding
-and a terminal execution state; the command evidence is archived privately first.
+Windows PowerShell 5.1 is bootstrap-only. For an explicitly approved self-signed
+deployment, capture the server certificate's exact SHA-256 identity out of band
+through Azure-authenticated inspection and Azure-pinned SSH. Seeding validates its
+pin, SAN, validity, server-auth EKU, constraints and RSA self-signature before
+adding only its public certificate to the owned guest's LocalMachine Root store.
+Veeam's generated authority certificate is allowed only with the exact pin,
+critical CA path length 0, Veeam's certificate marker and server-auth-only EKU;
+unrelated or unconstrained CAs are rejected.
+A strict credential-free TLS handshake with the SDK's exact guest hostname and
+certificate pin must pass before SDK credentials are sent. REST separately needs
+a strict TLS/API challenge on its declared endpoint before a REST password is sent.
+The same certificate is retained, not swapped on
+retry. Missing pins fail closed; fresh installs need a separate two-phase pin
+capture before seed. Never force-accept a certificate or bypass TLS validation.
+SDK readiness waits for the installed backup, REST, backup-update and distinct
+`VeeamUpdaterSvc` services within one bounded ten-minute budget. Disabled services
+fail closed; no update installation or service-startup-policy change is requested.
+An installed repair may reuse staging without retransferring the ISO only when
+the pinned-SSH response proves the exact guest, stage owner, successful install
+receipt owner and installed service. Any unverified receipt uses normal media
+transfer/hash validation. This is not evidence of backup or E2E qualification.
+For Windows Agent 13, private control traffic requires VBR-to-Agent TCP 6184–6195
+and Agent-to-VBR TCP 10005, in addition to installer/data ports. These rules are
+restricted to the declared private peer `/32`, never public access. A synchronous
+backup command returning is not success: the exact job's new session must be
+stopped with result `Success`, followed by actual backup/object evidence.
+Completed bootstrap and credential-cleanup commands may be retired to stay within
+Azure's managed Run Command limit. Retirement requires exact VM ID, run/hostname
+binding for bootstraps or the exact run-owner check for cleanup scripts, and a
+terminal state. The command evidence is archived privately before removal.
 Remove the copied guest SSH private key and plaintext credential file on every
 terminal run path. A later approved operating window must generate fresh keys and
 credentials rather than reuse retained guest secrets. Fresh key/credential
@@ -60,8 +83,15 @@ Known seed-repair limitation: after a run creates journaled `vbrsvc`/`vbrread`
 accounts or VBR Agent credentials, a later window's fresh passwords are not yet
 synchronized into those retained objects. Do not treat a cross-window seed as
 qualified until ownership-checked account/credential rotation is implemented and
-tested. The SDK's initial trusted-certificate provisioning is also a prerequisite,
-not something the later certificate-configuration helper can bootstrap.
+tested.
+
+Self-signed trust retention requires explicit approval and is journaled under
+`C:\mpvbrlab\sdk-trust.json`. Only the public certificate is imported; its private
+key remains in the guest's original store. The root entry persists on the retained
+guest until removed. Expired/replaced certificates require renewed out-of-band
+validation. To remove it on that guest, first verify the journal's RunId and exact
+fingerprint, then remove only `Cert:\LocalMachine\Root\<journaled-thumbprint>`.
+Never remove unrelated roots.
 
 An explicit per-run user waiver can select active-task-only deallocation instead
 of the independent timer. That mode has cleanup on completion and graceful

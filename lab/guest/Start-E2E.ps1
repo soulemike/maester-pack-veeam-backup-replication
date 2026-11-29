@@ -160,6 +160,7 @@ function Invoke-MpvbrE2EEntry {
     $state = 'Failed'
     if(Test-Path 'C:\mpvbrstage\failure.json'){Remove-Item 'C:\mpvbrstage\failure.json' -Force}
     if(Test-Path 'C:\mpvbrstage\seed-failure.json'){Remove-Item 'C:\mpvbrstage\seed-failure.json' -Force}
+    if(Test-Path 'C:\mpvbrstage\backup-execution.json'){Remove-Item 'C:\mpvbrstage\backup-execution.json' -Force}
     try {
         Initialize-MpvbrRuntime $config
         $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
@@ -174,7 +175,7 @@ function Invoke-MpvbrE2EEntry {
 $ErrorActionPreference='Stop'
 $config=Get-Content C:/mpvbrstage/guest-config.json -Raw|ConvertFrom-Json
 . C:/mpvbrstage/bundle/guest/Seed-Vbr.ps1
-Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.deadlineUtc)|Out-Null
+Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -DeadlineUtc ([datetime]$config.deadlineUtc) -SdkCertificateSha256 $config.sdkCertificateSha256|Out-Null
 '@
         & 'C:\mpvbrstage\pwsh\pwsh.exe' -NoProfile -NonInteractive -Command $seedCommand | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Lab.SeedFailed' }
@@ -202,6 +203,7 @@ Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -Dead
         if (Test-Path 'C:\mpvbrlab\reports') { Copy-Item 'C:\mpvbrlab\reports' $export -Recurse -Force }
         if (Test-Path 'C:\mpvbrstage\failure.json') { Copy-Item 'C:\mpvbrstage\failure.json' $export -Force }
         if (Test-Path 'C:\mpvbrstage\seed-failure.json') { Copy-Item 'C:\mpvbrstage\seed-failure.json' $export -Force }
+        if (Test-Path 'C:\mpvbrstage\backup-execution.json') { Copy-Item 'C:\mpvbrstage\backup-execution.json' $export -Force }
         @{ State=$state; RunId=$config.runId; AttemptId=$config.attemptId; BundleSha256=$config.bundleSha256; CompletedUtc=[DateTimeOffset]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $export 'run-status.json') -Encoding UTF8
         if ((Get-ChildItem $export -Recurse -File | Measure-Object Length -Sum).Sum -gt 33554432) {
             throw 'Lab.ReportExportLimit'

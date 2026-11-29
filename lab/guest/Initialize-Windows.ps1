@@ -153,8 +153,11 @@ function Initialize-OwnedWindowsServer {
         $agentRule = "mpvbrlab-$RunId-agent-management"
         $priorRule = Get-NetFirewallRule -Name $agentRule -ErrorAction SilentlyContinue
         $firewall = @{ Name = $agentRule; DisplayName = $agentRule; Direction = 'Inbound'; Action = 'Allow'; Protocol = 'TCP'
-            LocalPort = @('135','139','445','49152-65535'); RemoteAddress = $VbrPrivateIp; Profile = 'Private' }
-        if ($priorRule) { Assert-MpvbrSingleHostFirewall -Actual @(($priorRule|Get-NetFirewallAddressFilter).RemoteAddress) -Expected ($VbrPrivateIp+'/32') }
+            LocalPort = @('135','139','445','6160','6162','6184-6195','49152-65535'); RemoteAddress = $VbrPrivateIp; Profile = 'Private' }
+        if ($priorRule) {
+            Assert-MpvbrSingleHostFirewall -Actual @(($priorRule|Get-NetFirewallAddressFilter).RemoteAddress) -Expected ($VbrPrivateIp+'/32')
+            Set-NetFirewallRule -Name $agentRule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $firewall.LocalPort -RemoteAddress $VbrPrivateIp -Profile Private -ErrorAction Stop | Out-Null
+        }
         else { New-NetFirewallRule @firewall -ErrorAction Stop | Out-Null }
     }
     [pscustomobject]@{ RunId = $RunId; Purpose = $Purpose; Ready = $true }
