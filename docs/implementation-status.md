@@ -13,7 +13,17 @@ Plan `3a1bc37` was explicitly approved on 2026-11-26. Offline build work and a s
 
 Verified so far: native pack validation, synthetic common/transport contracts, native six-outcome mapping, GlobalSettings/runtime precedence, cache sharing across selected tests, independent assessment runs and uncached direct native calls. Final review and follow-up validation results belong to the build report; this document does not assert complete acceptance.
 
-First-milestone validation passed 27 Pester tests. The subsequent local source checks pass **71 Pester tests and 13 Python lab-safety tests**, plus `Test-MtPack` (17 native controls) and installed native outcome/precedence/cache checks. These are offline/source checks, not live qualification. See [the milestone build report](build-report.md). Public CI has been authored but has not been run on GitHub.
+First-milestone validation passed 27 Pester tests. Current local source checks pass
+**221 Pester tests and 24 Python tests**, plus `Test-MtPack` (17 native controls),
+51 installed-native control scenarios, configurable-schedule precedence checks,
+and native outcome/cache checks. A synthetic full-pack HTML report contrasts
+current and required states and includes verified names, Markdown references, and
+the architecture icon. Normal and known-failure previews passed Chromium checks
+for all 17 rendered findings. The build-refresh generator was also tested on a simulated
+newer baseline through the full offline/native suite. These are offline/source
+and browser checks, not full release qualification. See
+[the milestone build report](build-report.md). GitHub workflows have been
+authored but not run on GitHub.
 
 Opus review returned PASS for this first offline milestone only, not release or Gate B/C/D. Connector lifecycle tests, a TLS positive-control test, repository-source installation and further edge-case qualification remain open. Controlled error codes are preserved; session collection uses the public-schema `jobIdFilter` per expected job, not an assumed `jobId` query.
 

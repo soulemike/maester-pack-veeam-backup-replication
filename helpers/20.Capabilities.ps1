@@ -49,6 +49,30 @@ function Get-VbrTimestamp {
     return $null
 }
 
+function Get-VbrScheduleDays {
+    param($DailyModel)
+    $unknown = [pscustomobject]@{ State = 'Unknown'; Days = @() }
+    $kind = Get-VbrField $DailyModel @('dailyKind')
+    $week = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+    if ($kind -ceq 'Everyday') { return [pscustomobject]@{ State = 'Supported'; Days = $week } }
+    if ($kind -ceq 'WeekDays') { return [pscustomobject]@{ State = 'Supported'; Days = @($week[0..4]) } }
+    if ($kind -cne 'SelectedDays') { return $unknown }
+    # Read the collection without pipeline enumeration: a valid single selected day
+    # must remain distinguishable from a malformed scalar string.
+    $selected = $null
+    if ($DailyModel -is [System.Collections.IDictionary]) {
+        $selected = $DailyModel['days']
+    } elseif ($null -ne $DailyModel -and $null -ne $DailyModel.PSObject.Properties['days']) {
+        $selected = $DailyModel.PSObject.Properties['days'].Value
+    }
+    if ($selected -isnot [array] -or $selected.Count -eq 0 -or $selected.Count -gt 7) { return $unknown }
+    $seen = [collections.generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($day in $selected) {
+        if ($day -isnot [string] -or $day -cnotin $week -or -not $seen.Add($day)) { return $unknown }
+    }
+    return [pscustomobject]@{ State = 'Supported'; Days = @($week | Where-Object { $seen.Contains($_) }) }
+}
+
 function ConvertTo-VbrJobCapability {
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$AcquiredAt)
     $kind = Get-VbrField $Job @('type')
@@ -70,27 +94,20 @@ function ConvertTo-VbrJobCapability {
     $encryption = Get-VbrTypedBoolean (Get-VbrField $Job @('storage', 'advancedSettings', 'storageData', 'encryption', 'isEnabled'))
     $health = Get-VbrTypedBoolean (Get-VbrField $Job @('storage', 'advancedSettings', 'backupHealth', 'isEnabled'))
     $daily = Get-VbrTypedBoolean (Get-VbrField $Job @('schedule', 'daily', 'isEnabled'))
-    $dailyKind = Get-VbrField $Job @('schedule', 'daily', 'dailyKind')
-    if ($daily.State -eq 'Supported' -and $daily.Value) {
-        if ($dailyKind -ceq 'Everyday') { }
-        elseif ($dailyKind -ceq 'WeekDays') { $daily.Value = $false }
-        elseif ($dailyKind -ceq 'SelectedDays') {
-            $days = @(Get-VbrField $Job @('schedule', 'daily', 'days'))
-            $daily.Value = (@('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday') | Where-Object { $_ -notin $days }).Count -eq 0
-        } else { $daily.State = 'Unknown'; $daily.Value = $null }
-    }
+    $scheduleDays = Get-VbrScheduleDays (Get-VbrField $Job @('schedule', 'daily'))
     $auto = Get-VbrTypedBoolean (Get-VbrField $Job @('schedule', 'runAutomatically'))
     $disabled = Get-VbrTypedBoolean (Get-VbrField $Job @('isDisabled'))
     # The four supported job discriminators reference distinct models with the same common paths.
     # Unsupported is reserved for documented non-applicability, never a missing property.
     return [pscustomobject]@{
         Id = $(Get-VbrField $Job @('id')); Family = $family; JobType = $kind
+        Name = $(Get-VbrField $Job @('name'))
         Schema = $(if ($family -eq 'Unknown') { 'Unknown' } else { 'JobModel/1.3-rev2' })
         SourceOperation = 'GetJob'; EvidenceType = 'DocSchemaContract'
         Qualification = 'SwaggerVerifiedPublicSchema;TargetBuildPending;LivePending'
         AcquiredAt = $AcquiredAt
         Retention = $r; Encryption = $encryption; Health = $health
-        Daily = $daily; Automatic = $auto; Disabled = $disabled
+        Daily = $daily; ScheduleDays = $scheduleDays; Automatic = $auto; Disabled = $disabled
         ApplicationAware = Get-VbrTypedBoolean (Get-VbrField $Job @('guestProcessing', 'appAwareProcessing', 'isEnabled'))
     }
 }

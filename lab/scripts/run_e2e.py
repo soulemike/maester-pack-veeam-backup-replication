@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shlex
 import signal
 import subprocess
 import time
@@ -193,6 +196,105 @@ def ssh_options(folder):
             "-o", "UserKnownHostsFile=" + str(folder / "known_hosts"), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 
 
+def legacy_cleanup_script(run_id, public):
+    if not re.fullmatch(r'[a-f0-9]{32}',run_id) or not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?',public):
+        raise RuntimeError('Lab.InvalidCleanupBinding')
+    return f"$ErrorActionPreference='Stop'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '{run_id}'){{throw 'Lab.CleanupOwnerMismatch'}}; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json','C:/mpvbrstage/agent-config.json')){{if(Test-Path $p){{Remove-Item $p -Force}};if(Test-Path $p){{throw 'Lab.SecretRemovalFailed'}}}}; $f='C:/ProgramData/ssh/administrators_authorized_keys'; if(Test-Path $f){{$remaining=@(Get-Content $f|Where-Object{{$_ -cne '{public}'}});Set-Content $f -Value $remaining -Encoding ascii;if(@(Get-Content $f|Where-Object{{$_ -ceq '{public}'}}).Count){{throw 'Lab.KeyAuthorizationRemovalFailed'}}}}; Write-Output CLEANUP_OK"
+
+
+def cleanup_script(plan, vm_id, public, nonce):
+    host=vm_id.rsplit('/',1)[-1]
+    if vm_id not in plan['vmIds'] or not re.fullmatch(r'mpvbr-[sa][a-f0-9]{8}',host) or not re.fullmatch(r'[a-f0-9]{32}',nonce):
+        raise RuntimeError('Lab.InvalidCleanupBinding')
+    legacy=legacy_cleanup_script(plan['runId'],public)
+    guard="; if($env:COMPUTERNAME -ine '"+host+"'){throw 'Lab.CleanupHostMismatch'}; if($o.Purpose -cne '"+('Vbr' if vm_id==plan['vmIds'][0] else 'Agent')+"'){throw 'Lab.CleanupPurposeMismatch'}"
+    prefix,rest=legacy.split('; foreach($p',1)
+    receipt="; [pscustomobject]@{Host=[string]$env:COMPUTERNAME;Purpose='"+('Vbr' if vm_id==plan['vmIds'][0] else 'Agent')+"';RunId='"+plan['runId']+"';Nonce='"+nonce+"';SecretsAbsent=$true;KeyAbsent=$true}|ConvertTo-Json -Compress; Write-Output CLEANUP_OK"
+    # Prove absence again after mutation; the receipt is emitted only at the end.
+    rest=rest.rsplit('; Write-Output CLEANUP_OK',1)[0]
+    verify="; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json','C:/mpvbrstage/agent-config.json')){if(Test-Path $p){throw 'Lab.SecretRemovalFailed'}}; if((Test-Path $f) -and @(Get-Content $f|Where-Object{$_ -ceq '"+public+"'}).Count){throw 'Lab.KeyAuthorizationRemovalFailed'}"
+    return prefix+guard+'; foreach($p'+rest+verify+receipt
+
+
+def cleanup_receipt(output, plan, vm_id, nonce):
+    rows=[]
+    for line in output.splitlines():
+        if line.strip().startswith('{'):
+            try: rows.append(json.loads(line))
+            except (ValueError,TypeError): raise RuntimeError('Lab.GuestCredentialCleanupUnverified') from None
+    host=vm_id.rsplit('/',1)[-1]
+    if len(rows)!=1 or not isinstance(rows[0],dict) or not isinstance(rows[0].get('Host'),str) or rows[0]['Host'].lower()!=host.lower() or rows[0].get('Purpose')!=('Vbr' if vm_id==plan['vmIds'][0] else 'Agent') or rows[0].get('RunId')!=plan['runId'] or rows[0].get('Nonce')!=nonce or rows[0].get('SecretsAbsent') is not True or rows[0].get('KeyAbsent') is not True or 'CLEANUP_OK' not in output.splitlines():
+        raise RuntimeError('Lab.GuestCredentialCleanupUnverified')
+    return rows[0]
+
+
+def settle_prior_cleanups(path):
+    plan=load_plan(path)
+    entries=plan.get('priorCleanupCommands',[])
+    if not isinstance(entries,list) or len(entries)>2 or any(not isinstance(e,dict) or set(e)!={'vmId','name','script'} for e in entries):
+        raise RuntimeError('Lab.InvalidPriorCleanupQueue')
+    if not entries:return
+    prior=plan.get('previousOwnedPublicKey','')
+    if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?',prior):raise RuntimeError('Lab.InvalidPriorPublicKey')
+    seen=set()
+    for entry in entries:
+        vm,name,script=entry['vmId'],entry['name'],entry['script']
+        match=re.match(r"^\$ErrorActionPreference='Stop'; \$o=Get-Content C:/mpvbrstage/owner.json -Raw\|ConvertFrom-Json; if\(\$o.RunId -cne '([a-f0-9]{32})'\)",script) if isinstance(script,str) else None
+        old_run=match.group(1) if match else ''
+        if (not isinstance(name,str) or not re.fullmatch(r'mpvbr-secret-cleanup-[a-f0-9]{8}',name) or
+            vm not in plan['vmIds'] or old_run!=plan['runId'] or
+            script!=legacy_cleanup_script(plan['runId'],prior) or (vm,name) in seen):
+            raise RuntimeError('Lab.InvalidPriorCleanupQueue')
+        seen.add((vm,name))
+        assert_owned(az(['vm','show','--ids',vm,'-o','json'],timeout=30),plan,vm)
+        ready_end=time.monotonic()+budget_timeout(plan,600)
+        while True:
+            view=az(['vm','get-instance-view','--ids',vm,'-o','json'],timeout=30).get('instanceView',{})
+            running=any(s.get('code')=='PowerState/running' for s in view.get('statuses',[]))
+            ready=any(s.get('code')=='ProvisioningState/succeeded' for s in view.get('vmAgent',{}).get('statuses',[]))
+            if running and ready:break
+            if time.monotonic()>=ready_end:raise RuntimeError('Lab.PriorCleanupGuestNotReady')
+            time.sleep(5)
+        # Azure returns default Pending views for retained commands while a VM
+        # is deallocated. Enforce the full inventory gate only after guest readiness.
+        listing=az(['rest','--method','get','--url','https://management.azure.com'+vm+'/runCommands?api-version=2024-03-01','-o','json'],timeout=30)
+        commands=listing.get('value',[])
+        if listing.get('nextLink') or len(commands)>25:raise RuntimeError('Lab.CommandInventoryUnbounded')
+        allowed={e['name'] for e in entries if e['vmId']==vm}
+        for command in commands:
+            other=command.get('name','')
+            if not other.startswith('mpvbr-') or other in allowed:continue
+            other_id=vm+'/runCommands/'+other
+            if command.get('id','').lower()!=other_id.lower():raise RuntimeError('Lab.CommandOwnershipMismatch')
+            status=az(['rest','--method','get','--url','https://management.azure.com'+other_id+'?api-version=2024-03-01&$expand=instanceView','-o','json'],timeout=30)
+            if status.get('id','').lower()!=other_id.lower() or status.get('properties',{}).get('instanceView',{}).get('executionState') not in ('Succeeded','Failed','TimedOut','Canceled'):
+                raise RuntimeError('Lab.UnlistedNonTerminalCommand')
+        expected=vm+'/runCommands/'+name
+        url='https://management.azure.com'+expected+'?api-version=2024-03-01&$expand=instanceView'
+        end=time.monotonic()+240
+        while True:
+            result=az(['rest','--method','get','--url',url,'-o','json'],timeout=30)
+            private_json(Path(path).parent/('diagnostics/prior-'+name+'.json'),result)
+            props=result.get('properties',{})
+            if result.get('id','').lower()!=expected.lower() or props.get('source',{}).get('script')!=script:raise RuntimeError('Lab.PriorCleanupOwnershipMismatch')
+            state=props.get('instanceView',{}).get('executionState')
+            if state in ('Succeeded','Failed','TimedOut','Canceled'):
+                instance=props['instanceView']
+                if state!='Succeeded' or instance.get('exitCode')!=0 or 'CLEANUP_OK' not in instance.get('output','').splitlines():raise RuntimeError('Lab.PriorCleanupUnverified')
+                break
+            if time.monotonic()>=end:raise RuntimeError('Lab.PriorCleanupDidNotFinish')
+            time.sleep(2)
+        az(['rest','--method','delete','--url',url.split('?',1)[0]+'?api-version=2024-03-01','-o','none'],timeout=60)
+        end=time.monotonic()+90
+        while True:
+            try:az(['rest','--method','get','--url',url,'-o','json'],timeout=30)
+            except RuntimeError as error:
+                if str(error) in ('Lab.AzureFailure.ResourceNotFound','Lab.AzureFailure.NotFound'):break
+                raise
+            if time.monotonic()>=end:raise RuntimeError('Lab.PriorCleanupDeleteUnverified')
+            time.sleep(2)
+
+
 def owned_install_receipt_matches(plan, evidence):
     return (evidence.get('Host','').lower()==plan['vmIds'][0].rsplit('/',1)[-1].lower()
             and evidence.get('Owner')==plan['runId']
@@ -223,21 +325,79 @@ def reopen_owned_scp(path):
 
 def cleanup_guest_credentials(path, vm_id):
     plan=load_plan(path)
-    record=az(['vm','show','--ids',vm_id,'-o','json']);assert_owned(record,plan,vm_id)
-    view=az(['vm','get-instance-view','--ids',vm_id,'-o','json'])
+    record=az(['vm','show','--ids',vm_id,'-o','json'],timeout=30);assert_owned(record,plan,vm_id)
+    view=az(['vm','get-instance-view','--ids',vm_id,'-o','json'],timeout=30)
     if 'PowerState/running' not in [x['code'] for x in view.get('instanceView',{}).get('statuses',[])]:
         return False  # Never allocate a VM implicitly for cleanup.
-    prune_completed_lab_commands(path,vm_id)
     public=(Path(path).parent/'controller_ed25519.pub').read_text().strip()
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]+)?",public):raise RuntimeError('Lab.InvalidCleanupPublicKey')
-    script=f"$ErrorActionPreference='Stop'; $o=Get-Content C:/mpvbrstage/owner.json -Raw|ConvertFrom-Json; if($o.RunId -cne '{plan['runId']}'){{throw 'Lab.CleanupOwnerMismatch'}}; foreach($p in @('C:/mpvbrstage/control_key','C:/mpvbrstage/credentials.json','C:/mpvbrstage/agent-config.json')){{if(Test-Path $p){{Remove-Item $p -Force}};if(Test-Path $p){{throw 'Lab.SecretRemovalFailed'}}}}; $f='C:/ProgramData/ssh/administrators_authorized_keys'; if(Test-Path $f){{$remaining=@(Get-Content $f|Where-Object{{$_ -cne '{public}'}});Set-Content $f -Value $remaining -Encoding ascii;if(@(Get-Content $f|Where-Object{{$_ -ceq '{public}'}}).Count){{throw 'Lab.KeyAuthorizationRemovalFailed'}}}}; Write-Output CLEANUP_OK"
+    nonce=secrets.token_hex(16)
+    script=cleanup_script(plan,vm_id,public,nonce)
     name='mpvbr-secret-cleanup-'+uuid.uuid4().hex[:8]
     az(['vm','run-command','create','-g',plan['resourceGroup'],'--vm-name',vm_id.rsplit('/',1)[-1],
-        '--name',name,'--location',plan['location'],'--script',script,'--timeout-in-seconds','60','-o','none'],timeout=120)
-    result=az(['rest','--method','get','--url','https://management.azure.com'+vm_id+'/runCommands/'+name+'?api-version=2024-03-01&$expand=instanceView','-o','json'])
-    instance=result.get('properties',{}).get('instanceView',{})
-    if instance.get('exitCode')!=0 or 'CLEANUP_OK' not in instance.get('output',''):
-        raise RuntimeError('Lab.GuestCredentialCleanupUnverified')
+        '--name',name,'--location',plan['location'],'--script',script,'--async-execution','true',
+        '--timeout-in-seconds','60','-o','none'],timeout=60)
+    expected_id=vm_id+'/runCommands/'+name
+    end=time.monotonic()+90  # Also bounded by cleanup_running_guests' shared alarm.
+    while True:
+        result=az(['rest','--method','get','--url','https://management.azure.com'+expected_id+'?api-version=2024-03-01&$expand=instanceView','-o','json'],timeout=30)
+        properties=result.get('properties',{})
+        if result.get('id','').lower()!=expected_id.lower() or properties.get('source',{}).get('script')!=script:
+            raise RuntimeError('Lab.CleanupCommandOwnershipMismatch')
+        instance=properties.get('instanceView',{})
+        private_json(Path(path).parent/('diagnostics/'+name+'.json'),result)
+        if instance.get('executionState') in ('Succeeded','Failed','TimedOut','Canceled'):
+            if instance.get('executionState')!='Succeeded' or instance.get('exitCode')!=0:
+                raise RuntimeError('Lab.GuestCredentialCleanupUnverified')
+            cleanup_receipt(instance.get('output',''),plan,vm_id,nonce)
+            return True
+        if time.monotonic()>=end:raise RuntimeError('Lab.GuestCleanupDidNotFinish')
+        time.sleep(2)
+
+
+def cleanup_guest_credentials_ssh(path,vm_id):
+    plan=load_plan(path)
+    assert_owned(az(['vm','show','--ids',vm_id,'-o','json'],timeout=30),plan,vm_id)
+    view=az(['vm','get-instance-view','--ids',vm_id,'-o','json'],timeout=30)
+    if 'PowerState/running' not in [x.get('code') for x in view.get('instanceView',{}).get('statuses',[])]:return False
+    folder=Path(path).parent
+    address,key,agent=plan.get('verifiedServerAddress'),plan.get('serverHostKey'),plan.get('agentHostKey')
+    if not isinstance(address,str) or not re.fullmatch(r'(?:[0-9]{1,3}\.){3}[0-9]{1,3}',address) or not isinstance(key,str) or not isinstance(agent,str):
+        raise RuntimeError('Lab.CleanupSshPinMissing')
+    import ipaddress
+    if not ipaddress.ip_address(address).is_global or any(not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}',k) for k in (key,agent)):
+        raise RuntimeError('Lab.CleanupSshPinInvalid')
+    known=address+' '+key+'\n'
+    agent_known='10.64.30.5 '+agent+'\n'
+    server_file=folder/'known_hosts';agent_file=folder/'agent_known_hosts'
+    if (not (folder/'controller_ed25519').is_file() or (folder/'controller_ed25519').is_symlink() or
+        not server_file.is_file() or server_file.is_symlink() or not agent_file.is_file() or agent_file.is_symlink() or
+        server_file.read_text()!=known or agent_file.read_text()!=agent_known):
+        raise RuntimeError('Lab.CleanupSshPinMismatch')
+    combined=folder/'cleanup_known_hosts'
+    expected=known+agent_known
+    if combined.exists() and (combined.is_symlink() or combined.read_text()!=expected):raise RuntimeError('Lab.CleanupSshPinMismatch')
+    if not combined.exists():
+        with combined.open('x') as stream:stream.write(expected)
+        os.chmod(combined,0o600)
+    keyfile=str(folder/'controller_ed25519')
+    def options(hostfile):
+        return ['-F','/dev/null','-o','IdentitiesOnly=yes','-i',keyfile,'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+                '-o','UserKnownHostsFile='+str(hostfile),'-o','ConnectTimeout=20','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=1']
+    public=(folder/'controller_ed25519.pub').read_text().strip()
+    nonce=secrets.token_hex(16)
+    script=cleanup_script(plan,vm_id,public,nonce)
+    encoded=base64.b64encode(script.encode('utf-16le')).decode('ascii')
+    command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+encoded
+    if len(command)>7500:raise RuntimeError('Lab.CleanupSshCommandTooLong')
+    args=['ssh',*options(combined)]
+    if vm_id==plan['vmIds'][1]:
+        proxy=shlex.join(['ssh',*options(server_file),'-W','%h:%p','opvbradmin@'+address])
+        args+=['-o','ProxyCommand='+proxy,'opagent@10.64.30.5',command]
+    else:args+=['opvbradmin@'+address,command]
+    output=local(args,40)
+    receipt=cleanup_receipt(output,plan,vm_id,nonce)
+    private_json(folder/('diagnostics/ssh-cleanup-'+vm_id.rsplit('/',1)[-1]+'.json'),{'receipt':receipt,'transport':'PinnedSsh','agentForwarding':'VbrProxy' if vm_id==plan['vmIds'][1] else None})
     return True
 
 
@@ -245,16 +405,25 @@ def cleanup_running_guests(path):
     def cleanup_expired(signum, frame):
         raise TimeoutError('Lab.GuestCleanupBudgetExpired')
     previous = signal.signal(signal.SIGALRM,cleanup_expired)
-    results = []
+    plan=load_plan(path)
+    results = {vm:{'id':vm,'removed':False,'transport':None} for vm in plan['vmIds']}
+    attempted=set()
     signal.alarm(360)  # Shared six-minute guest budget, not six minutes per VM.
     try:
-        for vm in load_plan(path)['vmIds']:
-            try:results.append({'id':vm,'removed':cleanup_guest_credentials(path,vm)})
-            except RuntimeError:results.append({'id':vm,'removed':False})
+        for vm in reversed(plan['vmIds']):
+            attempted.add(vm)
+            try:
+                if cleanup_guest_credentials_ssh(path,vm):results[vm].update(removed=True,transport='PinnedSsh')
+            except RuntimeError:pass
+        for vm in plan['vmIds']:
+            if results[vm]['removed']:continue
+            try:
+                if cleanup_guest_credentials(path,vm):results[vm].update(removed=True,transport='AzureRunCommand')
+            except RuntimeError:pass
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM,previous)
-        private_json(Path(path).parent/'guest-secret-cleanup.json',{'vms':results,'complete':len(results)==len(load_plan(path)['vmIds'])})
+        private_json(Path(path).parent/'guest-secret-cleanup.json',{'vms':list(results.values()),'complete':len(attempted)==len(results)})
 
 
 def run(path, resume=False):
@@ -288,6 +457,7 @@ def run(path, resume=False):
     signal.signal(signal.SIGALRM, operating_deadline)
     signal.alarm(budget_timeout(plan, 14400))
     started = False
+    staged = False
     try:
         started = True
         if resume:
@@ -298,11 +468,15 @@ def run(path, resume=False):
         else:
             create_compute(path)
         plan = load_plan(path)
+        settle_prior_cleanups(path)
+        staged = True
         agent_key = bootstrap_ssh(path, plan["vmIds"][1], "Agent", public)
         host_key = bootstrap_ssh(path, plan["vmIds"][0], "Vbr", public)
         address = server_address(plan)
         (folder / "known_hosts").write_text(address + " " + host_key + "\n")
         (folder / "agent_known_hosts").write_text("10.64.30.5 " + agent_key + "\n")
+        plan.update(verifiedServerAddress=address,serverHostKey=host_key,agentHostKey=agent_key)
+        private_json(path,plan)
         config = {"runId": plan["runId"], "deadlineUtc": plan["deadlineUtc"], "suffix": plan["suffix"],
                   "bundleSha256": load_plan(path)["sourceBundleSha256"], "attemptId":uuid.uuid4().hex[:8], "agentHostname": plan["vmIds"][1].rsplit("/",1)[-1], "publicKey": public}
         import datetime as dt
@@ -377,7 +551,7 @@ def run(path, resume=False):
                     cancel_and_settle(path)
                 finally:
                     try:
-                        cleanup_running_guests(path)
+                        if staged:cleanup_running_guests(path)
                     finally:
                         close_scp(path)
             finally:

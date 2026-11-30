@@ -7,6 +7,17 @@ function New-VbrVerdict {
         EvidenceType = 'DocSchemaContract'; Baseline = 'VBR.v0.1' }
 }
 
+function Test-VbrRequiredScheduleDays {
+    param([string[]]$Days)
+    $week = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+    if ($null -eq $Days -or $Days.Count -lt 1 -or $Days.Count -gt 7) { return $false }
+    $seen = [collections.generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($day in $Days) {
+        if ($day -cnotin $week -or -not $seen.Add($day)) { return $false }
+    }
+    return $true
+}
+
 function Test-VbrInventory {
     param([string[]]$ExpectedIds, [object[]]$Actual, [string]$IdProperty = 'Id')
     if (-not $ExpectedIds -or $ExpectedIds.Count -eq 0) { return (New-VbrVerdict Investigate 'Expected inventory is not configured.') }
@@ -22,13 +33,17 @@ function Test-VbrInventory {
 
 function Test-VbrJobPolicy {
     param([object[]]$Jobs, [string[]]$ExpectedJobIds, [ValidateSet('Days','RestorePoints','Encryption','Daily','Health','ApplicationAware')]$Check,
-        [int]$Minimum = 14, [string[]]$ClassifiedJobIds = @())
+        [int]$Minimum = 14, [string[]]$ClassifiedJobIds = @(),
+        [string[]]$RequiredDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'))
+    if ($Check -eq 'Daily' -and -not (Test-VbrRequiredScheduleDays $RequiredDays)) {
+        return (New-VbrVerdict Investigate 'Required job schedule days are invalid or duplicated.')
+    }
     $inventory = Test-VbrInventory $ExpectedJobIds $Jobs
     if ($inventory.Status -ne 'Pass') { return $inventory }
-    $fail = @(); $unknown = @(); $measured = @()
+    $fail = @(); $unknown = @(); $measured = @(); $unitMismatch = @(); $missingClassification = @(); $unknownCapability = @()
+    $target = if ($Check -in @('Days','RestorePoints')) { $Minimum } elseif ($Check -eq 'Daily') { @($RequiredDays) } else { $true }
     foreach ($id in $ExpectedJobIds) {
         $job = @($Jobs | Where-Object { $_.Id -eq $id })[0]
-        if ($job.Family -eq 'Unknown') { $unknown += $id; continue }
         switch ($Check) {
             'Days' { $value = $job.Retention; $needed = 'Days' }
             'RestorePoints' { $value = $job.Retention; $needed = 'RestorePoints' }
@@ -37,21 +52,58 @@ function Test-VbrJobPolicy {
             'Health' { $value = $job.Health }
             'ApplicationAware' { $value = $job.ApplicationAware }
         }
-        if ($Check -eq 'ApplicationAware' -and $id -notin $ClassifiedJobIds) { $unknown += $id; continue }
+        if ($Check -eq 'ApplicationAware') {
+            $classified = $id -in $ClassifiedJobIds
+            $measured += [pscustomobject]@{Id=$id;Value=$value.Value;Classified=$classified}
+            if ($job.Family -eq 'Unknown') { $unknown += $id; $unknownCapability += $id }
+            elseif ($value.State -eq 'Supported' -and $value.Value -eq $false) { $fail += $id }
+            elseif ($value.State -ne 'Supported') { $unknown += $id; $unknownCapability += $id }
+            elseif (-not $classified) { $unknown += $id; $missingClassification += $id }
+            continue
+        }
+        if ($job.Family -eq 'Unknown') { $unknown += $id; continue }
+        if ($Check -eq 'Daily') {
+            $scheduleDays = Get-VbrField $job @('ScheduleDays')
+            $actualDays = if ($null -ne $scheduleDays -and $scheduleDays.State -eq 'Supported') { @($scheduleDays.Days) } else { @() }
+            $measured += [pscustomobject]@{ Id = $id; Value = $value.Value; ScheduledDays = $actualDays
+                Automatic = $job.Automatic.Value; Disabled = $job.Disabled.Value }
+            if (($value.State -eq 'Supported' -and -not $value.Value) -or
+                ($job.Disabled.State -eq 'Supported' -and $job.Disabled.Value) -or
+                ($job.Automatic.State -eq 'Supported' -and -not $job.Automatic.Value)) { $fail += $id; continue }
+            if ($value.State -ne 'Supported' -or $job.Automatic.State -ne 'Supported' -or
+                $job.Disabled.State -ne 'Supported' -or $null -eq $scheduleDays -or
+                $scheduleDays.State -ne 'Supported') { $unknown += $id; continue }
+            if (@($RequiredDays | Where-Object { $_ -cnotin $actualDays }).Count) { $fail += $id }
+            continue
+        }
         if ($Check -in @('Days','RestorePoints')) {
-            if ($value.State -ne 'Supported' -or $value.Unit -cne $needed) { $unknown += $id; continue }
-            $measured += [pscustomobject]@{ Id = $id; Value = $value.Value; Unit = $needed }
+            if ($value.State -ne 'Supported') { $unknown += $id; continue }
+            $measured += [pscustomobject]@{ Id = $id; Value = $value.Value; Unit = $value.Unit }
+            if ($value.Unit -cne $needed) { $unknown += $id; $unitMismatch += $id; continue }
             if ($value.Value -lt $Minimum) { $fail += $id }
         } else {
             if ($value.State -ne 'Supported') { $unknown += $id; continue }
-            if ($Check -eq 'Daily' -and ($job.Automatic.State -ne 'Supported' -or $job.Disabled.State -ne 'Supported')) { $unknown += $id; continue }
-            $measured += [pscustomobject]@{ Id = $id; Value = $value.Value }
-            if (-not $value.Value -or ($Check -eq 'Daily' -and ($job.Disabled.Value -or -not $job.Automatic.Value))) { $fail += $id }
+            $measurement = [pscustomobject]@{ Id = $id; Value = $value.Value }
+            $measured += $measurement
+            if (-not $value.Value) { $fail += $id }
         }
     }
-    if ($fail.Count) { return (New-VbrVerdict Fail "Configured job protection is below policy; unresolved objects=$($unknown.Count)." $fail $measured $Minimum) }
-    if ($unknown.Count) { return (New-VbrVerdict Investigate 'Job capability or classification is unknown; no clean result is justified.' $unknown $measured $Minimum) }
-    return (New-VbrVerdict Pass 'Expected jobs meet the configured policy.' $ExpectedJobIds $measured $Minimum)
+    if ($fail.Count) {
+        $reason = if ($Check -eq 'ApplicationAware') { 'Application-aware processing is disabled for an expected job.' } else { 'Configured job protection is below policy.' }
+        if ($unitMismatch.Count) { $reason += ' Other jobs use a different retention unit from policy.' }
+        if ($missingClassification.Count) { $reason += ' Other jobs are missing application classification.' }
+        if ($unknownCapability.Count) { $reason += ' Other application-aware capabilities are unknown.' }
+        return (New-VbrVerdict Fail "$reason Unresolved objects=$($unknown.Count)." @($fail + $unknown) $measured $target)
+    }
+    if ($unknown.Count) {
+        $reason = if ($unitMismatch.Count) { 'Retention is reported in a different unit from policy; days and restore points cannot be equated.' }
+            elseif ($missingClassification.Count -and $unknownCapability.Count) { 'Application classification is missing and other application-aware capabilities are unknown.' }
+            elseif ($missingClassification.Count) { 'Application classification is missing for an expected job.' }
+            elseif ($unknownCapability.Count) { 'Application-aware capability is unknown for an expected job.' }
+            else { 'Job capability or classification is unknown; no clean result is justified.' }
+        return (New-VbrVerdict Investigate $reason $unknown $measured $target)
+    }
+    return (New-VbrVerdict Pass 'Expected jobs meet the configured policy.' $ExpectedJobIds $measured $target)
 }
 
 function Get-VbrAssessmentEvidence {
@@ -92,52 +144,72 @@ function Test-VbrRepositoryPolicy {
         $repo = @($States | Where-Object { $_.id -eq $id })[0]
         $online = Get-VbrTypedBoolean (Get-VbrField $repo @('isOnline'))
         $outdated = Get-VbrTypedBoolean (Get-VbrField $repo @('isOutOfDate'))
-        if ($online.State -ne 'Supported' -or $outdated.State -ne 'Supported') { $unknown += $id; continue }
-        if ($Check -eq 'Online') {
-            $measured += [pscustomobject]@{ Id = $id; Online = $online.Value; OutOfDate = $outdated.Value }
-            if (-not $online.Value -or $outdated.Value) { $fail += $id }
-        } else {
+        $row = [pscustomobject]@{ Id = $id; Online = $online.Value; OutOfDate = $outdated.Value }
+        $badState = ($online.State -eq 'Supported' -and $online.Value -eq $false) -or
+            ($outdated.State -eq 'Supported' -and $outdated.Value -eq $true)
+        $unresolved = $online.State -ne 'Supported' -or $outdated.State -ne 'Supported'
+        if ($Check -eq 'Capacity') {
             $capacity = Get-VbrTypedNumber (Get-VbrField $repo @('capacityGB'))
             $free = Get-VbrTypedNumber (Get-VbrField $repo @('freeGB'))
-            if ($capacity.State -ne 'Supported' -or $free.State -ne 'Supported' -or $capacity.Value -le 0 -or $free.Value -gt $capacity.Value) { $unknown += $id; continue }
-            $percent = 100 * $free.Value / $capacity.Value
-            $measured += [pscustomobject]@{ Id = $id; FreeGB = $free.Value; FreePercent = $percent }
-            if (-not $online.Value -or $outdated.Value -or $free.Value -lt $MinimumFreeSpaceGB -or $percent -lt $MinimumFreeSpacePercent) { $fail += $id }
+            $validCapacity = $capacity.State -eq 'Supported' -and $free.State -eq 'Supported' -and
+                $capacity.Value -gt 0 -and $free.Value -le $capacity.Value
+            $row | Add-Member -NotePropertyName FreeGB -NotePropertyValue $(if ($validCapacity) { $free.Value } else { $null })
+            $row | Add-Member -NotePropertyName FreePercent -NotePropertyValue $(if ($validCapacity) { 100 * $free.Value / $capacity.Value } else { $null })
+            if (-not $validCapacity) { $unresolved = $true }
+            elseif ($free.Value -lt $MinimumFreeSpaceGB -or $row.FreePercent -lt $MinimumFreeSpacePercent) { $badState = $true }
         }
+        $measured += $row
+        if ($badState) { $fail += $id }
+        if ($unresolved) { $unknown += $id }
     }
-    if ($fail.Count) { return (New-VbrVerdict Fail "Repository does not meet policy; unresolved objects=$($unknown.Count)." $fail $measured) }
+    if ($fail.Count) { return (New-VbrVerdict Fail "Repository does not meet policy; unresolved objects=$($unknown.Count)." @($fail + $unknown | Select-Object -Unique) $measured) }
     if ($unknown.Count) { return (New-VbrVerdict Investigate 'Repository state or capacity is unknown.' $unknown $measured) }
     return (New-VbrVerdict Pass 'Expected repositories meet policy.' $ExpectedRepositoryIds $measured)
 }
 
 function Test-VbrConfigurationBackup {
     param($Options, [ValidateSet('Enabled','Retention','Schedule','Encryption','Freshness')]$Check,
-        [int]$MinimumRestorePoints = 14, [double]$MaximumAgeHours = 48, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+        [int]$MinimumRestorePoints = 14, [double]$MaximumAgeHours = 48, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow,
+        [string[]]$RequiredDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'))
     switch ($Check) {
         'Enabled' { $v = Get-VbrTypedBoolean (Get-VbrField $Options @('isEnabled')); $target = $true }
         'Encryption' { $v = Get-VbrTypedBoolean (Get-VbrField $Options @('encryption','isEnabled')); $target = $true }
         'Retention' { $v = Get-VbrTypedNumber (Get-VbrField $Options @('restorePointsToKeep')); $target = $MinimumRestorePoints }
         'Schedule' {
-            $v = Get-VbrTypedBoolean (Get-VbrField $Options @('schedule','isEnabled'))
-            $daily = Get-VbrTypedBoolean (Get-VbrField $Options @('schedule','daily','isEnabled'))
-            if ($daily.State -ne 'Supported') { return (New-VbrVerdict Investigate 'Configuration backup daily schedule is not verifiable.') }
-            $kind = Get-VbrField $Options @('schedule','daily','dailyKind')
-            if ($daily.Value -and $kind -cne 'Everyday') {
-                if ($kind -ceq 'WeekDays' -or $kind -ceq 'SelectedDays') { return (New-VbrVerdict Fail 'Configuration backup is not scheduled every day.') }
-                return (New-VbrVerdict Investigate 'Configuration backup daily schedule kind is unknown.')
+            if (-not (Test-VbrRequiredScheduleDays $RequiredDays)) {
+                return (New-VbrVerdict Investigate 'Required configuration-backup schedule days are invalid or duplicated.')
             }
-            $target = $true
+            $enabled = Get-VbrTypedBoolean (Get-VbrField $Options @('schedule','isEnabled'))
+            $daily = Get-VbrTypedBoolean (Get-VbrField $Options @('schedule','daily','isEnabled'))
+            $scheduleDays = Get-VbrScheduleDays (Get-VbrField $Options @('schedule','daily'))
+            $actualDays = if ($scheduleDays.State -eq 'Supported') { @($scheduleDays.Days) } else { @() }
+            $measured = [pscustomobject]@{ Enabled = $enabled.Value; DailyEnabled = $daily.Value; ScheduledDays = $actualDays }
+            if (($enabled.State -eq 'Supported' -and $enabled.Value -eq $false) -or
+                ($daily.State -eq 'Supported' -and $daily.Value -eq $false)) {
+                return (New-VbrVerdict Fail 'Configuration backup scheduling or its day-based schedule is not enabled.' @() $measured $RequiredDays)
+            }
+            if ($enabled.State -ne 'Supported' -or $daily.State -ne 'Supported') {
+                return (New-VbrVerdict Investigate 'Configuration backup schedule enablement is not verifiable.' @() $measured $RequiredDays)
+            }
+            if ($scheduleDays.State -ne 'Supported') {
+                return (New-VbrVerdict Investigate 'Configuration backup schedule days are unknown or malformed.' @() $measured $RequiredDays)
+            }
+            if (@($RequiredDays | Where-Object { $_ -cnotin $actualDays }).Count) {
+                return (New-VbrVerdict Fail 'Configuration backup schedule does not cover required days.' @() $measured $RequiredDays)
+            }
+            return (New-VbrVerdict Pass 'Configuration backup schedule covers required days.' @() $measured $RequiredDays)
         }
         'Freshness' {
             $stamp = Get-VbrTimestamp (Get-VbrField $Options @('lastSuccessfulBackup','lastSuccessfulTime'))
-            if ($null -eq $stamp -or $stamp -gt $Now) { return (New-VbrVerdict Investigate 'Configuration backup success time is unavailable or in the future.') }
+            if ($null -eq $stamp) { return (New-VbrVerdict Investigate 'Configuration backup success time is missing or has an invalid time offset.') }
+            if ($stamp -gt $Now) { return (New-VbrVerdict Investigate 'Configuration backup success time is in the future; check clock synchronization.' @() ([pscustomobject]@{ObservedTime=$stamp}) $MaximumAgeHours) }
             $age = ($Now - $stamp).TotalHours
             if ($age -gt $MaximumAgeHours) { return (New-VbrVerdict Fail 'Configuration backup last success is too old.' @() $age $MaximumAgeHours $stamp) }
             return (New-VbrVerdict Pass 'Configuration backup last success is within policy.' @() $age $MaximumAgeHours $stamp)
         }
     }
     if ($v.State -ne 'Supported') { return (New-VbrVerdict Investigate 'Configuration backup setting is unknown.') }
-    if ($Check -eq 'Schedule' -and -not $daily.Value) { return (New-VbrVerdict Fail 'Configuration backup daily schedule is disabled.' @() $false $true) }
+    if ($Check -eq 'Retention' -and $v.Value % 1 -ne 0) { return (New-VbrVerdict Investigate 'Configuration backup retention count is not a whole number.' @() $v.Value $target) }
     if ($v.Value -lt $target) { return (New-VbrVerdict Fail 'Configuration backup setting is below policy.' @() $v.Value $target) }
     return (New-VbrVerdict Pass 'Configuration backup setting meets policy.' @() $v.Value $target)
 }
@@ -186,10 +258,11 @@ function Test-VbrRestorePointFreshness {
         if ($objectId -in $unknown) { continue }
         $latest = @($times | Sort-Object -Descending)[0]
         $age = ($Now - $latest).TotalHours
-        $measured += [pscustomobject]@{ Id = $objectId; AgeHours = $age; PointTime = $latest }
+        $jobIds = @($candidates | ForEach-Object { $point = $_; $linked | Where-Object { $_.id -eq $point.backupId } | ForEach-Object { $_.jobId } } | Select-Object -Unique)
+        $measured += [pscustomobject]@{ JobIds = $jobIds; Id = $objectId; AgeHours = $age; PointTime = $latest }
         if ($age -gt $MaximumAgeHours) { $stale += $objectId }
     }
-    if ($stale.Count) { return (New-VbrVerdict Fail "Protected objects have stale restore points; unresolved objects=$($unknown.Count)." $stale $measured $MaximumAgeHours) }
+    if ($stale.Count) { return (New-VbrVerdict Fail "Protected objects have stale restore points; unresolved objects=$($unknown.Count)." @($stale + $unknown) $measured $MaximumAgeHours) }
     if (@($ExpectedJobIds | Where-Object { $_ -notin $coveredJobs }).Count) {
         return (New-VbrVerdict Investigate 'At least one expected job has no correlated expected-object restore-point evidence.' @() $measured $MaximumAgeHours)
     }
@@ -202,11 +275,11 @@ function Test-VbrSessionPolicy {
         [double]$MaximumRunningSessionHours = 12, [ValidateSet('Investigate','Fail')][string]$WarningHandling = 'Investigate',
         [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     if (-not $ExpectedJobIds) { return (New-VbrVerdict Investigate 'Expected job inventory is not configured.') }
-    $unknown = @(); $failed = @(); $warnings = @(); $measured = @()
+    $unknown = @(); $failed = @(); $warnings = @(); $measured = @(); $missingHistory = @(); $canceledJobs = @(); $failedResults = @()
     foreach ($jobId in $ExpectedJobIds) {
         if (-not (Test-VbrGuid $jobId)) { $unknown += $jobId; continue }
         $jobSessions = @($Sessions | Where-Object { (Get-VbrField $_ @('jobId')) -eq $jobId })
-        if ($jobSessions.Count -eq 0) { $unknown += $jobId; continue }
+        if ($jobSessions.Count -eq 0) { $unknown += $jobId; $missingHistory += $jobId; continue }
         $parsed = @()
         foreach ($session in $jobSessions) {
             $sessionId = Get-VbrField $session @('id')
@@ -248,54 +321,104 @@ function Test-VbrSessionPolicy {
         if ($terminal.Count -eq 0 -or $chain[0].State -ne 'Stopped' -or
             ($chain.Count -gt 1 -and $chain[0].Created -eq $chain[1].Created)) { $unknown += $jobId; continue }
         $last = $chain[0]
-        if ($last.Canceled) { $failed += $jobId }
+        if ($last.Canceled) { $failed += $jobId; $canceledJobs += $jobId }
         $safeResult = if ($last.Result -cin @('Success','Failed','Warning')) { $last.Result } else { 'Unknown' }
-        $measured += [pscustomobject]@{ Id = $jobId; SessionId = $last.Id; Result = $safeResult; EndTime = $last.End }
+        $measured += [pscustomobject]@{ Id = $jobId; SessionId = $last.Id; Result = $safeResult; EndTime = $last.End; Canceled = $last.Canceled }
         switch -CaseSensitive ($last.Result) {
             'Success' { }
-            'Failed' { $failed += $jobId }
+            'Failed' { $failed += $jobId; $failedResults += $jobId }
             'Warning' { $warnings += $jobId }
             default { $unknown += $jobId }
         }
     }
     if ($failed.Count -or ($warnings.Count -and $WarningHandling -eq 'Fail')) {
-        return (New-VbrVerdict Fail "Latest terminal outcome failed or running threshold exceeded; unresolved jobs=$($unknown.Count)." @($failed + $warnings) $measured $MaximumRunningSessionHours)
+        $threshold = if ($Check -eq 'Running') { $MaximumRunningSessionHours } else { $null }
+        $reason = if ($Check -eq 'Running') { 'Active backup session exceeds the running threshold.' }
+            elseif ($canceledJobs.Count -and $failedResults.Count) { 'Latest terminal sessions include canceled and failed outcomes.' }
+            elseif ($canceledJobs.Count) { 'Latest terminal session was canceled.' }
+            elseif ($failedResults.Count) { 'Latest terminal session failed.' }
+            else { 'Latest terminal session has warnings and warning policy requires failure.' }
+        if ($Check -eq 'Outcome' -and $warnings.Count -and $WarningHandling -eq 'Fail' -and $failed.Count) {
+            $reason += ' Warning policy also requires failure for warning outcomes.'
+        }
+        return (New-VbrVerdict Fail "$reason Unresolved jobs=$($unknown.Count)." @($failed + $warnings + $unknown | Select-Object -Unique) $measured $threshold)
     }
-    if ($unknown.Count) { return (New-VbrVerdict Investigate 'Session chain, result or inventory is ambiguous.' $unknown $measured) }
+    if ($unknown.Count) {
+        $reason = if ($missingHistory.Count) { 'Expected job has no visible session history; other session chains or results may also be ambiguous.' }
+            else { 'Session chain, result or inventory is ambiguous.' }
+        return (New-VbrVerdict Investigate $reason $unknown $measured)
+    }
     if ($warnings.Count) { return (New-VbrVerdict Investigate 'Latest terminal session has warnings.' $warnings $measured) }
+    if ($Check -eq 'Running' -and $measured.Count -eq 0) { return (New-VbrVerdict Pass 'No active backup sessions were found in the visible expected-job history.' $ExpectedJobIds) }
     return (New-VbrVerdict Pass 'Expected job sessions meet policy.' $ExpectedJobIds $measured)
 }
 
 function Complete-VbrNativeResult {
     param($Verdict)
     # Never include arbitrary API text, user names, notes, or connection secrets in results.
-    $ids = @($Verdict.ObjectIds | Where-Object { Test-VbrGuid $_ })
-    $detail = "$($Verdict.Reason) Baseline=$($Verdict.Baseline); EvidenceType=$($Verdict.EvidenceType); ObjectIds=$($ids -join ','); Measured=$($Verdict.Measured | ConvertTo-Json -Compress -Depth 4); Threshold=$($Verdict.Threshold | ConvertTo-Json -Compress -Depth 3)."
+    $detail = ConvertTo-VbrVerdictMarkdown -Verdict $Verdict
     if ($Verdict.Status -eq 'Investigate') { Add-MtTestResultDetail -Investigate -Result $detail; return $null }
     Add-MtTestResultDetail -Result $detail
     return ($Verdict.Status -eq 'Pass')
 }
 
+function Get-VbrRecordNames {
+    param([object[]]$Records, [string[]]$ExpectedIds)
+    $names = @{}
+    $wanted = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in $ExpectedIds) { if (Test-VbrGuid $id) { $null = $wanted.Add($id) } }
+    $seen = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $duplicates = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($record in $Records) {
+        $id = Get-VbrField $record @('id')
+        if (-not (Test-VbrGuid $id) -or -not $wanted.Contains($id)) { continue }
+        if (-not $seen.Add($id)) { $null = $duplicates.Add($id); $names.Remove($id); continue }
+        $name = Get-VbrField $record @('name')
+        if ($name -is [string] -and -not $duplicates.Contains($id)) { $names[$id] = $name }
+    }
+    return $names
+}
+
+function Get-VbrDisplayNames {
+    param([string]$OperationId, [string[]]$ExpectedIds)
+    # Display enrichment cannot turn an otherwise known state into a failure.
+    # The registered transport still validates scope, completeness and bounds.
+    try {
+        $evidence = Get-VbrAssessmentEvidence $OperationId
+        return (Get-VbrRecordNames -Records @($evidence.Data) -ExpectedIds $ExpectedIds)
+    } catch { return @{} }
+}
+
 function Invoke-VbrNativeControl {
     param([string]$Control, [hashtable]$Policy = @{})
     try {
+        $jobs = $null
+        $displayNames = @{}
+        $sessions = @()
         $defaults = @{ MinimumVersion = [version]'13.1.2.57'; MinimumConfigurationBackupRestorePoints = 14
             MaximumConfigurationBackupAgeHours = 48; ExpectedRepositoryIds = @(); ExpectedJobIds = @()
             MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20; MinimumRetentionDays = 14
             MinimumRestorePoints = 14; ClassifiedApplicationJobIds = @(); ExpectedProtectedObjectIds = @()
-            MaximumRestorePointAgeHours = 26; MaximumRunningSessionHours = 12; WarningHandling = 'Investigate' }
+            MaximumRestorePointAgeHours = 26; MaximumRunningSessionHours = 12; WarningHandling = 'Investigate'
+            RequiredConfigurationBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+            RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday') }
         foreach ($name in $defaults.Keys) { if (-not $Policy.ContainsKey($name)) { $Policy[$name] = $defaults[$name] } }
         switch ($Control) {
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }
             { $_ -in @('2001','2002','2003','3005','4001') } {
                 $data = Get-VbrAssessmentEvidence 'GetConfigBackupOptions'
                 $check = @{ '2001'='Enabled'; '2002'='Retention'; '2003'='Schedule'; '3005'='Freshness'; '4001'='Encryption' }[$Control]
-                $v = Test-VbrConfigurationBackup $data.Data $check $Policy.MinimumConfigurationBackupRestorePoints $Policy.MaximumConfigurationBackupAgeHours
+                if ($check -eq 'Schedule') {
+                    $v = Test-VbrConfigurationBackup $data.Data $check $Policy.MinimumConfigurationBackupRestorePoints $Policy.MaximumConfigurationBackupAgeHours -RequiredDays $Policy.RequiredConfigurationBackupDays
+                } else {
+                    $v = Test-VbrConfigurationBackup $data.Data $check $Policy.MinimumConfigurationBackupRestorePoints $Policy.MaximumConfigurationBackupAgeHours
+                }
             }
             { $_ -in @('1002','3004') } {
                 $data = Get-VbrAssessmentEvidence 'GetAllRepositoriesStates'
                 $check = if ($Control -eq '1002') { 'Online' } else { 'Capacity' }
                 $v = Test-VbrRepositoryPolicy @($data.Data) $Policy.ExpectedRepositoryIds $check $Policy.MinimumFreeSpacePercent $Policy.MinimumFreeSpaceGB
+                $displayNames = Get-VbrDisplayNames 'GetAllRepositories' $Policy.ExpectedRepositoryIds
             }
             { $_ -in @('3001','3002','3003') } {
                 $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
@@ -308,6 +431,7 @@ function Invoke-VbrNativeControl {
                         $points[$objectId] = @($objectPoints.Data)
                     }
                     $v = Test-VbrRestorePointFreshness @($backups.Data) $points $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds $Policy.MaximumRestorePointAgeHours
+                    $displayNames = Get-VbrDisplayNames 'GetAllBackupObjects' $Policy.ExpectedProtectedObjectIds
                 } else {
                     $sessions = @()
                     foreach ($jobId in $Policy.ExpectedJobIds) {
@@ -324,14 +448,36 @@ function Invoke-VbrNativeControl {
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 $check = @{ '2010'='Days'; '2011'='RestorePoints'; '2012'='Daily'; '2013'='Health'; '4010'='Encryption'; '4011'='ApplicationAware' }[$Control]
                 $minimum = if ($check -eq 'Days') { $Policy.MinimumRetentionDays } else { $Policy.MinimumRestorePoints }
-                $v = Test-VbrJobPolicy $jobs.Jobs $Policy.ExpectedJobIds $check $minimum $Policy.ClassifiedApplicationJobIds
+                if ($check -eq 'Daily') {
+                    $v = Test-VbrJobPolicy $jobs.Jobs $Policy.ExpectedJobIds $check $minimum $Policy.ClassifiedApplicationJobIds -RequiredDays $Policy.RequiredJobBackupDays
+                } else {
+                    $v = Test-VbrJobPolicy $jobs.Jobs $Policy.ExpectedJobIds $check $minimum $Policy.ClassifiedApplicationJobIds
+                }
             }
             default { throw 'VBR.ControlNotImplemented' }
         }
+        $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy) -Force
+        $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control -Force
+        $v | Add-Member -NotePropertyName Policy -NotePropertyValue $Policy -Force
+        $jobNames = @{}
+        if ($jobs) {
+            foreach ($job in $jobs.Jobs) {
+                if ((Test-VbrGuid $job.Id) -and $job.Id -in $Policy.ExpectedJobIds -and $job.Name -is [string]) { $jobNames[$job.Id] = $job.Name }
+            }
+        }
+        foreach ($id in $jobNames.Keys) { $displayNames[$id] = $jobNames[$id] }
+        if ($sessions.Count) {
+            $sessionNames = Get-VbrRecordNames -Records $sessions -ExpectedIds @($v.Measured | ForEach-Object { Get-VbrField $_ @('SessionId') })
+            foreach ($id in $sessionNames.Keys) { $displayNames[$id] = $sessionNames[$id] }
+        }
+        $v | Add-Member -NotePropertyName JobNames -NotePropertyValue $displayNames -Force
         return (Complete-VbrNativeResult $v)
     } catch {
         if ($_.Exception.Message -eq 'VBR.AdminProfileRequired') {
-            Add-MtTestResultDetail -Investigate -Result 'Administrator profile required; opt in explicitly. No request was sent.'
+            $v = New-VbrVerdict Investigate 'Administrator profile is required; no request was sent.'
+            $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control
+            $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy)
+            Add-MtTestResultDetail -Investigate -Result (ConvertTo-VbrVerdictMarkdown $v)
             return $null
         }
         $code = $_.Exception.Message

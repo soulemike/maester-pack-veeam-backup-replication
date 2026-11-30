@@ -25,11 +25,17 @@ function Invoke-VbrOfflineValidation {
         . "$root/qa/unit/LabGuest.Tests.ps1"
         . "$root/qa/unit/LabInstall.Tests.ps1"
         . "$root/qa/unit/CredentialRepair.Tests.ps1"
+        . "$root/qa/unit/ControlMatrix.Tests.ps1"
+        . "$root/qa/unit/SchedulePolicy.Tests.ps1"
+        . "$root/qa/unit/VerdictConsistency.Tests.ps1"
         Invoke-VbrCapabilityTests
         Invoke-VbrTransportTests
         Invoke-VbrLabGuestTests
         InvokeVbrLabInstallTests
         InvokeVbrCredentialRepairTests
+        InvokeVbrControlMatrixTests
+        InvokeVbrSchedulePolicyTests
+        InvokeVbrVerdictConsistencyTests
     } -Data @{ root = $root }
     $result = Invoke-Pester -Container $container -Output Detailed -PassThru
     if ($result.Result -ne 'Passed') { throw 'Offline unit/contract tests failed.' }

@@ -54,6 +54,11 @@ function Invoke-MpvbrLabNativeAssessment {
     $required = @('MP.VBR.2001','MP.VBR.2002','MP.VBR.2003','MP.VBR.3005','MP.VBR.4001',
         'MP.VBR.4010','MP.VBR.3001','MP.VBR.3002','MP.VBR.3004')
     $required += $(if ($RetentionUnit -eq 'Days') { 'MP.VBR.2010' } else { 'MP.VBR.2011' })
+    # Always execute the complete shipped pack. The core qualifier remains separate:
+    # opposite retention units and unclassified application scope must not be forced green.
+    $allIds = @(Get-ChildItem -LiteralPath (Join-Path $PackFolder 'tests') -Filter 'Test.MP.VBR.*.ps1' -File |
+        ForEach-Object { $_.BaseName.Substring('Test.'.Length) } | Sort-Object)
+    if ($allIds.Count -ne 17 -or @($required | Where-Object { $_ -notin $allIds }).Count) { throw 'Lab.InvalidControlInventory' }
     $reportRoot = 'C:\mpvbrlab\reports'
     if (-not (Test-Path -LiteralPath $reportRoot)) { New-Item -Path $reportRoot -ItemType Directory -ErrorAction Stop | Out-Null }
     Set-MpvbrLabAcl -Path $reportRoot
@@ -81,12 +86,14 @@ function Invoke-MpvbrLabNativeAssessment {
             'VBR.MinimumRetentionDays' = 14; 'VBR.MinimumRestorePoints' = 14
             'VBR.MaximumRestorePointAgeHours' = 26; 'VBR.MaximumConfigurationBackupAgeHours' = 48
         } }
-        $native = Invoke-VbrAssessment -TestId $required -Config $config -OutputFolder $output -PassThru -ErrorAction Stop
+        $native = Invoke-VbrAssessment -TestId $allIds -Config $config -OutputFolder $output -PassThru -ErrorAction Stop
         $verdict = Get-MpvbrNativeVerdict -NativeResult $native -RequiredIds $required
+        $allVerdict = Get-MpvbrNativeVerdict -NativeResult $native -RequiredIds $allIds
     } catch {
         # Exception text, target objects, and inner exceptions can contain secrets.
         $errorCode = if ($_.Exception.Message -match '^VBR\.[A-Za-z0-9.]+$') { $_.Exception.Message } else { 'Lab.AssessmentFailed' }
         $verdict = Get-MpvbrNativeVerdict -NativeResult ([pscustomobject]@{ Tests = @() }) -RequiredIds $required
+        $allVerdict = Get-MpvbrNativeVerdict -NativeResult ([pscustomobject]@{ Tests = @() }) -RequiredIds $allIds
     } finally {
         try { Disconnect-Maester -Service VBR.RestApi -ErrorAction Stop | Out-Null } catch { }
     }
@@ -105,6 +112,9 @@ function Invoke-MpvbrLabNativeAssessment {
         ExpectedCount = $verdict.ExpectedCount; PassedCount = $verdict.PassedCount
         FailureCount = $verdict.FailureCount; ControlMatrix = $verdict.ControlMatrix
         FailureMarkers = $verdict.FailureMarkers; ErrorCode = $errorCode
+        AllControlCount = $allVerdict.ExpectedCount; AllControlMatrix = $allVerdict.ControlMatrix
+        AllControlsExecuted = (@($allVerdict.ControlMatrix | Where-Object { $_.Result -notin @('Passed','Failed','Investigate','Error') }).Count -eq 0)
+        QualificationScope = 'Required core controls only; AllControlMatrix records the complete assessment without claiming full-pack qualification.'
     }
     $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'summary.json') -Encoding utf8 -ErrorAction Stop
     # Native HTML/JSON is private live evidence, not sanitized publication material.

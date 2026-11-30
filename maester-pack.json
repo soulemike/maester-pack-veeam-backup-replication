@@ -32,6 +32,8 @@
     "VBR.ExpectedRepositoryIds": {"Type":"string[]","Default":[],"Description":"Explicit expected repository UUIDs."},
     "VBR.ExpectedProtectedObjectIds": {"Type":"string[]","Default":[],"Description":"Explicit expected backup-object UUIDs for restore-point freshness."},
     "VBR.ClassifiedApplicationJobIds": {"Type":"string[]","Default":[],"Description":"Explicit application-bearing job UUIDs. Missing classification is Investigate."},
+    "VBR.RequiredConfigurationBackupDays": {"Type":"string[]","Default":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"Description":"Required weekdays covered by enabled configuration-backup scheduling; default requires all seven days. Choose 1-7 unique weekday names."},
+    "VBR.RequiredJobBackupDays": {"Type":"string[]","Default":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"Description":"Required weekdays covered by every expected job's enabled automatic schedule; default requires all seven days. Choose 1-7 unique weekday names."},
     "VBR.MinimumConfigurationBackupRestorePoints": {"Type":"int","Default":14},
     "VBR.MinimumRetentionDays": {"Type":"int","Default":14},
     "VBR.MinimumRestorePoints": {"Type":"int","Default":14},

@@ -73,6 +73,16 @@ Remove the copied guest SSH private key and plaintext credential file on every
 terminal run path. A later approved operating window must generate fresh keys and
 credentials rather than reuse retained guest secrets. Fresh key/credential
 generation is an operator prerequisite, not automatically enforced by `--resume`.
+Before fresh staging, up to two prior owned managed cleanup commands in the manifest
+must each prove the exact original script, owned old VM, terminal successful exit,
+and `CLEANUP_OK`, then be deleted with confirmed absence. Pending or unverified
+prior cleanup blocks fresh bootstrap and SCP; it never extends the four-hour window.
+Guest-secret cleanup prefers the current local private key and exact pinned host
+keys: Agent SSH is forwarded only through VBR's pinned SSH endpoint; VBR uses direct
+pinned SSH. Each successful removal must produce one matching nonce-bound JSON
+receipt for host, purpose, run and absent secrets/key. If pinned SSH fails, the
+owned running VM may use an exact-source Azure managed-command fallback with the
+same receipt proof. Missing proof is a cleanup failure, not a successful removal.
 Guest-secret cleanup has one shared six-minute budget, followed by two NSG
 requests of up to two minutes each, before attempting deallocation. Cleanup failures
 are recorded privately and deallocation is always attempted in `finally`.

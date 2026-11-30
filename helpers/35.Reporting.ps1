@@ -1,0 +1,87 @@
+function Get-VbrControlPolicyText {
+    param([string]$Control, [hashtable]$Policy)
+    switch ($Control) {
+        '1001' { "Build at least **$($Policy.MinimumVersion)** within the qualified VBR 13.1 version family." }
+        '1002' { 'Every expected repository is **online** and **not out of date**.' }
+        '2001' { 'Configuration backup is **enabled**.' }
+        '2002' { "Keep at least **$($Policy.MinimumConfigurationBackupRestorePoints) configuration-backup restore points**." }
+        '2003' {
+            $days = if (Test-VbrRequiredScheduleDays $Policy.RequiredConfigurationBackupDays) { @($Policy.RequiredConfigurationBackupDays) -join ', ' } else { 'invalid weekday policy' }
+            "Configuration backup scheduling is enabled and covers **$days**."
+        }
+        '2010' { "Retain at least **$($Policy.MinimumRetentionDays) days**. Restore-point counts are not converted to days." }
+        '2011' { "Retain at least **$($Policy.MinimumRestorePoints) restore points**. Days are not converted to point counts." }
+        '2012' {
+            $days = if (Test-VbrRequiredScheduleDays $Policy.RequiredJobBackupDays) { @($Policy.RequiredJobBackupDays) -join ', ' } else { 'invalid weekday policy' }
+            "Expected jobs are enabled, run automatically, and their schedules cover **$days**."
+        }
+        '2013' { 'Backup health checks are **enabled**. Frequency and successful execution are not assessed.' }
+        '3001' { "Each expected protected object has a job-correlated restore point no older than **$($Policy.MaximumRestorePointAgeHours) hours**." }
+        '3002' { "The latest unambiguous backup run finishes **Success** without cancellation. Warning handling: **$($Policy.WarningHandling)**." }
+        '3003' { "No active backup session exceeds **$($Policy.MaximumRunningSessionHours) hours**. Completed sessions are not active." }
+        '3004' { "Each expected repository is online/current with at least **$($Policy.MinimumFreeSpacePercent)%** and **$($Policy.MinimumFreeSpaceGB) API-reported GB** free; both limits must be met." }
+        '3005' { "The last successful configuration backup is no older than **$($Policy.MaximumConfigurationBackupAgeHours) hours**." }
+        '4001' { 'Current configuration-backup encryption is **enabled**.' }
+        '4010' { 'Current backup-job encryption is **enabled** for every expected job.' }
+        '4011' { 'Every expected job is explicitly application-classified and has application-aware processing **enabled**.' }
+    }
+}
+
+function Format-VbrReportValue {
+    param($Value)
+    # Only normalized, explicitly recognized values enter Markdown, never arbitrary API text.
+    if ($null -eq $Value) { return '_Not available_' }
+    if ($Value -is [bool]) { return $(if ($Value) { '**Yes**' } else { '**No**' }) }
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') + ' UTC' }
+    $number = Get-VbrTypedNumber $Value
+    if ($number.State -eq 'Supported') { return $number.Value.ToString('0.##', [cultureinfo]::InvariantCulture) }
+    if (Test-VbrGuid $Value) { return '`' + $Value + '`' }
+    if ($Value -is [string] -and $Value -cmatch '^\d+\.\d+\.\d+\.\d+$') { return $Value }
+    if ($Value -cin @('Days','RestorePoints','Success','Failed','Warning','Unknown')) { return [string]$Value }
+    return '_Unrecognized value_'
+}
+
+function Format-VbrObjectIdentifier {
+    param([string]$Id, $JobNames)
+    if (-not (Test-VbrGuid $Id)) { return '_Identifier not available_' }
+    $name = if ($JobNames -is [collections.IDictionary] -and $JobNames.Contains($Id)) { $JobNames[$Id] } else { $null }
+    if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name) -or $name.Length -gt 256 -or $name -match '[\p{Cc}\p{Cf}]') { return '`' + $Id + '`' }
+    # Names are display-only. Escape HTML and Markdown so API names cannot create
+    # links, images, table rows, headings or active markup in a private report.
+    $escaped = [Net.WebUtility]::HtmlEncode($name.Trim())
+    # Keep numeric HTML entities intact; escaping their # breaks Unicode names.
+    $escaped = [regex]::Replace($escaped, '([\\`*_{}\[\]()+.!|~\-])', '\$1')
+    return '**' + $escaped + '** (Object ID: `' + $Id + '`)'
+}
+
+function ConvertTo-VbrVerdictMarkdown {
+    param([Parameter(Mandatory)]$Verdict)
+    return (ConvertTo-VbrReadableFinding -Verdict $Verdict)
+}
+
+function Set-VbrReportProductIcon {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+    # Compatibility adapter for the pinned rc83 renderer, which has no custom-icon
+    # API. Only the product-image function changes; result data/metadata do not.
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.LinkType -or $file.Extension -cne '.html' -or $file.Length -gt 16MB) { throw 'VBR.InvalidReportArtifact' }
+    $html = [IO.File]::ReadAllText($file.FullName)
+    # Match the complete original function, including its React builder and CSS
+    # dependencies. A changed/minifier-renamed renderer is not patched.
+    $marker = 'function di({product:e,size:t=``}){let[n,r]=I(!1);return e?oi[e]&&!n&&!ui.has(e)?B(`img`,{className:`mt-pm ${t}`,"data-product":e,src:`${ai}/products/${oi[e]}`,alt:``,"aria-hidden":`true`,referrerPolicy:`no-referrer`,onError:()=>{ui.add(e),r(!0)}}):B(`span`,{className:`mt-pm ${t}`,"aria-hidden":`true`,children:li[e]||e.slice(0,2)}):null}'
+    if (($html.Split(@($marker), [StringSplitOptions]::None)).Count -ne 2) {
+        Write-Warning 'VBR product icon was not applied: report renderer is not the supported pinned template. Assessment results are unchanged.'
+        return
+    }
+    $asset = Join-Path $script:VbrPackRoot 'helpers/assets/veeam-backup-replication.svg'
+    if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ine '855c4c17b6ec460a302ef2b4312d23b5366f05c2a97cc6ccf51a5dcee765239a') { throw 'VBR.InvalidReportIcon' }
+    $data = 'data:image/svg+xml;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($asset))
+    $replacement = $marker.Replace('return e?', 'return e==="Veeam Backup & Replication"?B("img",{className:`mt-pm ${t}`,"data-product":e,src:"' + $data + '",alt:"", "aria-hidden":"true"}):e?')
+    $updated = $html.Replace($marker, $replacement)
+    $temporary = $file.FullName + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $file.FullName -Force -ErrorAction Stop
+    } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+}

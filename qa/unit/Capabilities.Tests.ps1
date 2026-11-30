@@ -3,6 +3,8 @@ Describe 'Capability contracts' {
 BeforeAll {
     . "$PSScriptRoot/../../helpers/20.Capabilities.ps1"
     . "$PSScriptRoot/../../helpers/30.Controls.ps1"
+    . "$PSScriptRoot/../../helpers/35.Reporting.ps1"
+    . "$PSScriptRoot/../../helpers/36.Presentation.ps1"
     function Add-MtTestResultDetail { param([switch]$Investigate, [string]$Result) }
     $script:jobId = '11111111-1111-1111-1111-111111111111'
     $script:objectId = '22222222-2222-2222-2222-222222222222'
@@ -52,8 +54,8 @@ Describe 'Common job model from synthetic documented schema shapes' {
 
 Describe 'Typed server and configuration evidence' {
     It 'rejects ambiguous versions and compares four-part builds' {
-        (Test-VbrServerBuild @{ buildVersion = '13.1.2.56' }).Status | Should -Be 'Fail'
-        (Test-VbrServerBuild @{ buildVersion = '13.1.2.57' }).Status | Should -Be 'Pass'
+        (Test-VbrServerBuild @{ buildVersion = '13.1.2.56' } ([version]'13.1.2.57')).Status | Should -Be 'Fail'
+        (Test-VbrServerBuild @{ buildVersion = '13.1.2.57' } ([version]'13.1.2.57')).Status | Should -Be 'Pass'
         (Test-VbrServerBuild @{ buildVersion = '13.1' }).Status | Should -Be 'Investigate'
     }
     It 'uses offset-aware times and exact age thresholds' {

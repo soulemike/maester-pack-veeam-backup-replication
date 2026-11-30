@@ -239,10 +239,23 @@ function Invoke-VbrScopedAssessment {
     $script:VbrScope = @{ Id = [guid]::NewGuid().ToString(); Generation = $script:VbrSession.Generation
         Entries = [ordered]@{}; Bytes = 0 }
     try {
+        $existingReports = @()
+        if ($OutputFolder -and (Test-Path -LiteralPath $OutputFolder)) {
+            $existingReports = @(Get-ChildItem -LiteralPath $OutputFolder -Filter '*.html' -File | Select-Object -ExpandProperty FullName)
+        }
         $arguments = @{ Pack = 'VBR'; SkipBuiltIn = $true; TestId = $TestId; NonInteractive = $true
             DisableTelemetry = $true; SkipVersionCheck = $true; PassThru = $PassThru }
         if ($PSBoundParameters.ContainsKey('Config')) { $arguments.Config = $Config }
         if ($OutputFolder) { $arguments.OutputFolder = $OutputFolder }
-        Invoke-Maester @arguments
+        $result = Invoke-Maester @arguments
+        if ($OutputFolder -and (Test-Path -LiteralPath $OutputFolder)) {
+            foreach ($report in Get-ChildItem -LiteralPath $OutputFolder -Filter 'TestResults-*.html' -File) {
+                if ($report.FullName -notin $existingReports) {
+                    try { Set-VbrReportProductIcon -Path $report.FullName }
+                    catch { Write-Warning 'VBR product icon could not be applied. The completed assessment results and native report are retained unchanged.' }
+                }
+            }
+        }
+        $result
     } finally { Clear-VbrCache; $script:VbrScope = $null }
 }

@@ -169,6 +169,7 @@ function Invoke-MpvbrE2EEntry {
     if(Test-Path 'C:\mpvbrstage\backup-execution.json'){Remove-Item 'C:\mpvbrstage\backup-execution.json' -Force}
     if(Test-Path 'C:\mpvbrstage\agent-readiness.json'){Remove-Item 'C:\mpvbrstage\agent-readiness.json' -Force}
     if(Test-Path 'C:\mpvbrstage\agent-discovery.json'){Remove-Item 'C:\mpvbrstage\agent-discovery.json' -Force}
+    if(Test-Path 'C:\mpvbrlab\reports\reader-permissions.json'){Remove-Item 'C:\mpvbrlab\reports\reader-permissions.json' -Force}
     try {
         Initialize-MpvbrRuntime $config
         $secrets=Get-Content 'C:\mpvbrstage\credentials.json' -Raw|ConvertFrom-Json
@@ -211,7 +212,18 @@ Seed-MpvbrLabVbr -RunId $config.runId -AgentHostName $config.agentHostname -Dead
         $export = 'C:\mpvbrstage\report-export'
         if(Test-Path $export){Remove-Item $export -Recurse -Force}
         New-Item $export -ItemType Directory -Force | Out-Null
-        if (Test-Path 'C:\mpvbrlab\reports') { Copy-Item 'C:\mpvbrlab\reports' $export -Recurse -Force }
+        # Only the current attempt's four owned scenario directories are eligible.
+        if ([string]$config.attemptId -cnotmatch '^[a-f0-9]{8}$') { throw 'Lab.InvalidReportAttempt' }
+        $source = 'C:\mpvbrlab\reports'
+        $reports = Join-Path $export 'reports'
+        New-Item $reports -ItemType Directory -Force | Out-Null
+        foreach ($scenario in @('baseline','encryption-disabled','retention-reduced','restored')) {
+            $name = [string]$config.runId + '-' + $scenario + '-' + [string]$config.attemptId
+            $owned = Join-Path $source $name
+            if (Test-Path -LiteralPath $owned -PathType Container) { Copy-Item -LiteralPath $owned -Destination $reports -Recurse -Force }
+        }
+        $reader = Join-Path $source 'reader-permissions.json'
+        if (Test-Path -LiteralPath $reader -PathType Leaf) { Copy-Item -LiteralPath $reader -Destination $reports -Force }
         if (Test-Path 'C:\mpvbrstage\failure.json') { Copy-Item 'C:\mpvbrstage\failure.json' $export -Force }
         if (Test-Path 'C:\mpvbrstage\seed-failure.json') { Copy-Item 'C:\mpvbrstage\seed-failure.json' $export -Force }
         if (Test-Path 'C:\mpvbrstage\backup-execution.json') { Copy-Item 'C:\mpvbrstage\backup-execution.json' $export -Force }

@@ -1,5 +1,7 @@
 # Veeam Backup & Replication Checks
 
+Community project; not affiliated with or endorsed by Veeam Software.
+
 Assesses VBR implementation, configuration, operations, and security through its REST API. Agent, VMware, and Hyper-V share the same common-capability checks; a hypervisor connection is not required.
 
 ## Local milestone validation
@@ -13,6 +15,38 @@ Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
 This is a [Maester Pack](https://maester.dev/docs/packs). Its page is [packs.maester.cloud/p/vbr](https://packs.maester.cloud/p/vbr).
+
+## Report presentation
+
+All controls use **Veeam Backup & Replication** as Product and group by
+**Implementation**, **Configuration**, **Operations**, and **Security**. Results
+contrast **Current state** with **Required state** using plain Markdown headings
+and bullet lists, without raw HTML or multiline table cells. Each test's
+companion Markdown page keeps linked guidance in
+a References section before Remediation, so references remain in the main finding
+display. Jobs,
+repositories, protected objects, and sessions use their own verified names with
+ID suffixes. Name lookup failures retain precise IDs without changing compliance
+logic.
+
+Schedule requirements for configuration backup (2003) and backup jobs (2012) are
+independently configurable weekday sets; see [policy settings](docs/baseline.md).
+The default build baseline can be refreshed through a reviewed, scheduled PR;
+see [build refresh prerequisites and safeguards](docs/build-refresh.md).
+
+For the official Veeam architecture icon, dot-source the installed pack's
+`public/Invoke-VbrAssessment.ps1`, then use:
+
+```powershell
+Invoke-VbrAssessment -OutputFolder '<new-report-folder>' -PassThru
+```
+
+The wrapper embeds the icon in newly generated
+HTML only. Direct `Invoke-Maester`/`Invoke-MtTest` retains the standard renderer's
+fallback icon. The adapter is verified against the pinned Maester rc83 renderer;
+an incompatible renderer produces a warning and is left unchanged. It does not
+edit Maester, native result data, or existing reports. Artwork attribution and
+third-party licensing limits are in [the icon notice](helpers/assets/NOTICE.md).
 
 ## Implementation status
 

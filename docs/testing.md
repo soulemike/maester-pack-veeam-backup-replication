@@ -17,6 +17,38 @@ Pester checks typed normalization and cross-family equivalence, explicit invento
 
 The engine flags direct .NET networking as High risk and adapter dispatch as dynamic code. These findings are expected and must be reviewed, not suppressed: this is trusted PowerShell code, not a sandbox. Review the configured origin, authentication boundaries and every shipped adapter before installing. Connector password login, reader smoke, renewal and logout have not yet been exercised as a lifecycle. The self-signed TLS negative test lacks a positive handshake control and does not independently prove correct TLS interoperability.
 
+## Historical report coverage
+
+An earlier lab report marked seven pack controls **Not Run**: 1001, 1002, 2011, 2012, 2013, 3003, and 4011. The lab harness's `TestId` list covered only the ten core controls. These omissions reflect the report's executed scope; they do **not** mean the controls are unsupported, permission-limited, or intentionally skipped. Preserve old live archives as immutable evidence.
+
+Future lab qualification should execute all 17 controls and record the full matrix separately from the ten-control core qualifier. Do not expect every control to pass: unit mismatches and unclassified application jobs can correctly produce **Investigate**. The synthetic suite's 51 scenarios cover Pass, Fail, and Investigate for each of 17 controls through both Pester dispatch and installed native `Invoke-MtTest`; that is synthetic coverage, not live 17-control qualification. Run against a fresh, explicitly authorized operating window. No such future live run or result is asserted here.
+
+The lab harness now selects all shipped controls and records `AllControlMatrix`
+and `AllControlsExecuted` separately from required-core success. `Error` means a
+test executed but could not be assessed; it is not a compliance result.
+Native validation also generates a complete synthetic HTML preview: 14 Passed,
+1 Failed (job encryption), and 2 Investigate (opposite retention unit and missing
+application classification), with no Skipped or NotRun controls. It asserts
+Product, Area, formatted evidence, documentation links, and the embedded icon.
+It also checks that Veeam reference URLs come from each test's Markdown-backed
+`TestDescription`, not the `TestResult` finding; the References section precedes
+Remediation so links remain in the main finding. Actual retention units and
+application-classification status remain visible with **Investigate** where
+applicability or classification is unresolved. The report path is returned as
+`FullReport`. A second `KnownFailureReport` verifies known cancellation and
+disabled application-aware processing both fail. Optional browser QA opens all
+17 findings and verifies rendered lists, visible Markdown references, and verdicts:
+
+```bash
+npm install --prefix .tools/report-browser-qa --ignore-scripts --no-audit --no-fund playwright@1.56.1
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browser-cache" node .tools/report-browser-qa/node_modules/playwright/cli.js install chromium
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browser-cache" node qa/check-report-ui.mjs
+```
+
+Chromium needs its standard Linux runtime libraries. These tools remain Git-ignored
+and are not pack dependencies. Browser QA blocks external HTTP requests and closes
+its page/browser; private live reports must never be uploaded by CI.
+
 ## Remaining live gates
 
 No Azure resource may be provisioned before the next explicit approval. First resolve budget, identity scope, networking/SSH bootstrap, independent expiry janitor, installer/hash, edition/license/privacy and private evidence access/retention. Then private Azure E2E must exercise a representative core-capable VBR job (Agent preferred) through production collection/evaluation; a hypervisor lab is not required.
