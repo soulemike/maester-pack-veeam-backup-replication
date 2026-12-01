@@ -15,9 +15,17 @@ function Invoke-VbrNativeValidation {
         $lock = Join-Path $run 'maester-packs.lock.json'
         $null = Install-MtPack -Source $Bundle -Scope Project -PackLock $lock -AcceptRisk High -NonInteractive -IncludeRecent
         $installed=Get-MtPack -Id 'soulemike.veeam-backup-replication' -PackLock $lock
-        $allowed=@('helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')
+        $allowed=@('assets','helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')
         if($installed.Status -ne 'Ready' -or @(Get-ChildItem -LiteralPath $installed.Path -Force|Where-Object{$_.Name -cnotin $allowed}).Count -or
             @(Get-ChildItem -LiteralPath $installed.Path -Recurse -Force|Where-Object{$_.Name -in @('archive','qa','lab','.private','.tools','implementation-plan.md','build-report.md','testing.md') -or $_.Extension -in @('.iso','.lic','.nupkg')}).Count){throw 'Installed pack includes non-runtime archive or private content'}
+        foreach($asset in @('banner.png','banner.svg')){
+            $relative=Join-Path 'assets' $asset
+            $sourceAsset=Join-Path $Bundle $relative
+            $installedAsset=Join-Path $installed.Path $relative
+            if(-not(Test-Path -LiteralPath $installedAsset -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $sourceAsset -Algorithm SHA256).Hash -cne
+                (Get-FileHash -LiteralPath $installedAsset -Algorithm SHA256).Hash){throw 'Installed pack banner asset missing or changed'}
+        }
         # Introspection is QA-only: exercise the same installed private module and
         # native loader used by Connect-Maester and Invoke-Maester, without live login.
         $module = & (Get-Module Maester) {
