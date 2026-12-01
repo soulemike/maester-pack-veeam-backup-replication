@@ -5,7 +5,7 @@ function New-VbrValidationBundle {
     $repoRoot = Split-Path $Root -Parent
     $bundle = Join-Path $repoRoot ('.tools/validation/' + [guid]::NewGuid().ToString())
     $null = New-Item -ItemType Directory -Path $bundle -Force
-    foreach ($item in @('helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')) {
+    foreach ($item in @('assets','helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')) {
         Copy-Item -LiteralPath (Join-Path $Root $item) -Destination $bundle -Recurse -Force
     }
     $bundle
@@ -18,7 +18,7 @@ function Invoke-VbrOfflineValidation {
     if (-not (Get-Module Maester)) { throw 'Import the pinned Maester module before validation.' }
     if (-not (Get-Module Pester)) { throw 'Import pinned Pester 5.7.1 before validation.' }
     $bundle = New-VbrValidationBundle -Root (Join-Path $root 'pack')
-    $allowed=@('helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')
+    $allowed=@('assets','helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')
     $unexpected=@(Get-ChildItem -LiteralPath $bundle -Force | Where-Object { $_.Name -cnotin $allowed })
     if ($unexpected.Count -or @(Get-ChildItem -LiteralPath $bundle -Recurse -Force | Where-Object { $_.Name -in @('archive','qa','lab','.private','.tools') }).Count) {
         throw 'Validation bundle contains non-packaged files.'

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Veeam Backup &amp; Replication</title>
+  <desc id="description">Security checks for stronger resilience, with connected layers on a green gradient background.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#66cf35"/>
+      <stop offset="0.42" stop-color="#009b57"/>
+      <stop offset="1" stop-color="#00543c"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1">
+      <stop offset="0" stop-color="#b8ed4d" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#b8ed4d" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#background)"/>
+  <rect width="1200" height="630" fill="url(#light)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M865 207H1008a72 72 0 0 1 72 72v72a72 72 0 0 1-72 72H865a72 72 0 0 1-72-72v-72a72 72 0 0 1 72-72Z" stroke="#a9ec9b" stroke-opacity="0.32" stroke-width="24"/>
+    <path d="M902 170H1045a72 72 0 0 1 72 72v72a72 72 0 0 1-72 72H902a72 72 0 0 1-72-72v-72a72 72 0 0 1 72-72Z" stroke="#b5efad" stroke-opacity="0.6" stroke-width="16"/>
+    <path d="M847 353v-74a32 32 0 0 1 32-32h87" stroke="#e2f9ce" stroke-width="8"/>
+    <path d="M1064 278v36a32 32 0 0 1-32 32h-65" stroke="#e2f9ce" stroke-width="8"/>
+  </g>
+  <g fill="#d0f4b9">
+    <rect x="865" y="275" width="112" height="32" rx="10" opacity="0.9"/>
+    <rect x="881" y="319" width="112" height="32" rx="10" opacity="0.7"/>
+    <rect x="897" y="363" width="112" height="32" rx="10" opacity="0.5"/>
+  </g>
+  <g fill="#ffffff" font-family="Inter, Helvetica, Arial, sans-serif">
+    <text x="80" y="280" font-size="54" font-weight="700">Veeam Backup &amp;</text>
+    <text x="80" y="346" font-size="54" font-weight="700">Replication</text>
+    <text x="82" y="405" font-size="25" font-weight="400">Security checks for stronger resilience</text>
+  </g>
+</svg>

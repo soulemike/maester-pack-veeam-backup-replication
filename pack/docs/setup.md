@@ -4,15 +4,27 @@ Use PowerShell **7.4+** and VBR **13.1 / REST 1.3-rev2**. Install the latest sta
 Maester; [compatibility](compatibility.md) lists the versions actually validated
 and the pack's minimum-build policy.
 
-## Minimum install, connection and run
+## Install, connect and run
 
 In a fresh PowerShell session, install Maester and the repository's `pack`
-subfolder, connect to the approved endpoint, and run:
+subfolder, connect to the approved endpoint, and run the assessment. This
+quickstart opts in to `ComprehensiveAdministrator` for the broadest available
+evidence. Use only an approved **Veeam account** that **already has the Backup
+Administrator role assigned in Veeam Backup &
+Replication**—not merely a Windows or Azure administrator role. The assessment
+uses read requests, but this account can modify VBR. The opt-in requests
+administrator evidence; it does not grant a role. See [VBR identity](#vbr-identity)
+for the reader alternative and safeguards.
 
 ```powershell
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
-Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
+# Use an account already assigned Backup Administrator in Veeam Backup & Replication.
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    Server = 'https://vbr.example.net'
+    Profile = 'ComprehensiveAdministrator'
+    AllowAdministrator = $true
+}
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
@@ -23,12 +35,15 @@ If the pack is blocked by cooldown, use the instructions below before continuing
 
 On a fresh connection, `Connect-Maester` prompts for the **VBR account username
 and password** when `Credential` is omitted. You do not need to define a
-credential variable for this interactive run. The default profile is **OperationalReader**.
-No `$config` variable, wrapper or helper loading is required. Maester uses its
-defaults and any saved configuration. `VBR.ScopeMode` defaults to **All**:
+credential variable for this interactive run. No `$config` variable, wrapper or
+helper loading is required. Maester uses its defaults and any saved
+configuration. `VBR.ScopeMode` defaults to **All**:
 job, repository-state and protected-object checks discover their API-visible
-supported scope automatically. The default reader still Investigates
-administrator-only checks; no account or role is elevated automatically.
+supported scope automatically. The example above opts into administrator evidence;
+the connector itself defaults to `OperationalReader` when `Profile` is omitted.
+Both profiles assess without changing VBR and include all **22 controls**. Reader
+mode returns **Investigate** for administrator-only checks without requesting
+their evidence; no account or role is elevated automatically.
 Site-specific tagging, service-class and catch-all policies remain unconfigured
 until you supply them. Discovery is not a complete inventory of never-protected
 assets, and incomplete or over-limit collection is not evaluated as a clean pass.
@@ -59,11 +74,17 @@ using the repository root would include the archive and miss the manifest.
 **Why omit `@main`?** With no branch or version specified, Maester chooses a
 stable release when available, otherwise the repository's default branch.
 
-This repository currently has no GitHub releases. A fresh computer therefore
-sees the branch commit for the first time and must wait through cooldown, or
-use a deliberately reviewed exception. This is a distribution-policy constraint,
+The repository has a published stable [`v0.5` release](https://github.com/soulemike/maester-pack-veeam-backup-replication/releases/tag/v0.5).
+It is currently mutable, so a fresh computer still uses the first-seen cooldown
+rather than its publication age. Wait through cooldown or use a deliberately
+reviewed exception. This is a distribution-policy constraint,
 not an API or credential problem. An immutable release older than the cooldown
 would allow immediate first installation without `-IncludeRecent`.
+
+An unqualified install can therefore contain the release's older documentation,
+not the latest `main` documentation. Updating this repository's guide does not
+automatically update an existing installed pack or a previously published release;
+check the installed version/commit with `Get-MtPack` when comparing pages.
 
 **If Maester reports a cooldown:** do not treat it as a connection failure.
 The default policy waits 72 hours. For a branch or a mutable release, that clock
@@ -98,9 +119,25 @@ variable for the first run.
 
 ## VBR identity
 
-Use an approved, dedicated identity. **Backup Viewer** is the default OperationalReader profile; verify that the account can see the inventory in scope. Reader-mode checks requiring administrator access investigate without making that request. An actual required read returning 403 is an error, not a reason for the pack to elevate.
+Use an approved, dedicated identity. When `Profile` is omitted, the connector
+defaults to **OperationalReader** (Backup Viewer); verify that the account can
+see the inventory in scope. This reader profile still runs the read-only
+assessment, but checks requiring administrator access investigate without
+requesting that access. An actual required read returning 403 is an error, not a
+reason for the pack to elevate. To select it explicitly, set
+`Profile = 'OperationalReader'` and omit `AllowAdministrator`.
 
-Checks requiring administrator evidence use the ComprehensiveAdministrator profile and **Backup Administrator** role only with explicit `AllowAdministrator = $true`. This role can modify VBR even though the assessment uses read requests. Obtain approval, restrict use and network sources, audit access, and limit the account's lifetime where practical. Do not enable this option just to make every check pass.
+Checks requiring administrator evidence use the `ComprehensiveAdministrator`
+profile and a **Veeam account** already assigned the **Backup Administrator** role,
+with explicit `AllowAdministrator = $true`. The role must be assigned in Veeam
+Backup & Replication; a Windows or Azure administrator role is not a substitute.
+These settings do not grant roles. The profile requests the broadest available
+evidence, but does not guarantee every result will be conclusive: inventory,
+evidence, and site-specific policies can still be incomplete. Backup
+Administrator can modify VBR even though the assessment uses read requests.
+Obtain approval, restrict use and network sources, audit access, and limit the
+account's lifetime where practical. Do not enable this option just to make every
+check pass.
 
 For a separately approved full assessment, use a fresh VBR-only PowerShell
 session, import Maester and connect with an
@@ -125,9 +162,11 @@ other assessments merely to switch this pack's identity.
 
 REST authentication is noninteractive. Where required, VBR's service-account mode and a specifically approved service account may be needed; an approved exception to MFA applies to that account only. Keep human MFA enabled. Store credentials in an approved secret manager and pass a `PSCredential` in memory; do not put passwords in configuration files, command history, reports, or fixtures. Microsoft Graph credentials and Azure managed identity do not authenticate to VBR.
 
-Have the VBR administrator add the dedicated integration user in **Users &
-Roles**, assign **Backup Viewer**, and verify its job/repository visibility. On
-Windows VBR, configure that user's service-account flag and approved MFA
+For the reader alternative, have the VBR administrator add the dedicated
+integration user in **Users & Roles**, assign **Backup Viewer**, and verify its
+job/repository visibility. For the administrator quickstart above, have the
+administrator assign **Backup Administrator** in Veeam Backup & Replication
+before connecting. On Windows VBR, configure that user's service-account flag and approved MFA
 exception as described in [Veeam's MFA guidance](https://helpcenter.veeam.com/docs/vbr/userguide/mfa.html?ver=13).
 An MFA-enabled human account is not a substitute for this noninteractive REST
 identity. Use the approved account's UPN or `DOMAIN\user` with `Get-Credential`.
@@ -203,7 +242,8 @@ For unattended runs, retrieve a **PSCredential** from your approved secret
 manager and pass it as `Credential` inside `-ServiceSetting`. Supplying it avoids
 the credential prompt; do not put passwords in scripts or configuration files.
 
-To supply a credential explicitly in an interactive session:
+To supply a credential explicitly in an interactive **reader** session (an
+alternative to the administrator quickstart):
 
 ```powershell
 $credential = Get-Credential

@@ -99,7 +99,8 @@ def report_bundle(path, revision=''):
         files += sorted((pack / directory).glob(glob_pattern))
     files += sorted((pack / 'tests').glob('Test.MP.VBR.*.md'))
     files += sorted((pack / 'docs').glob('*.md'))
-    files += [pack / 'helpers/assets/veeam-backup-replication.svg', pack / 'helpers/assets/NOTICE.md']
+    files += [pack / 'helpers/assets/veeam-backup-replication.svg', pack / 'helpers/assets/NOTICE.md',
+              pack / 'assets/banner.png', pack / 'assets/banner.svg']
     files += [lab.ROOT / 'archive/lab/guest/Invoke-RetainedAssessment.ps1',
               lab.ROOT / 'archive/lab/guest/Invoke-NativeAssessment.ps1',
               lab.ROOT / 'archive/qa/versions.json']

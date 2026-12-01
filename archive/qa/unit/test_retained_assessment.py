@@ -145,6 +145,8 @@ class RetainedAssessmentGuards(unittest.TestCase):
                 self.assertEqual(set(archive.namelist()),expected)
                 self.assertEqual(len(archive.namelist()),len(expected))
                 self.assertIn('pack/tests/suite.json',expected)
+                self.assertIn('pack/assets/banner.png',expected)
+                self.assertIn('pack/assets/banner.svg',expected)
                 self.assertEqual(json.loads(archive.read('versions.json'))['Maester']['Version'],'3.0.0')
                 for name in ('Maester','Microsoft.Graph.Authentication','Pester'):
                     self.assertEqual(hashlib.sha256(archive.read('runtime/'+name+'.nupkg')).hexdigest(),versions[name]['Sha256'])

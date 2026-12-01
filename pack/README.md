@@ -1,5 +1,7 @@
 # Veeam Backup & Replication Checks
 
+![Veeam Backup & Replication — Security checks for stronger resilience](assets/banner.png)
+
 Read-only community Maester Pack with **22 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
@@ -9,12 +11,31 @@ Use a fresh **PowerShell 7.4+** session, an approved VBR REST account, and a
 trusted HTTPS endpoint on **VBR 13.1**. Replace the example server below.
 The install commands are one-time setup; skip them if already installed.
 
+This quickstart opts in to `ComprehensiveAdministrator` for the broadest available
+evidence. Use only an approved **Veeam account** that **already has the Backup
+Administrator role assigned in Veeam Backup & Replication**—not merely a Windows
+or Azure administrator role. The assessment uses read requests, but this account
+can modify VBR. The opt-in
+requests administrator evidence; it does not grant a role. See [VBR identity](docs/setup.md#vbr-identity)
+for the reader alternative and safeguards.
+
+If `Profile` is omitted, the connector defaults to **OperationalReader**, intended
+for a Veeam account with **Backup Viewer**. Both profiles assess without changing
+VBR and include all 22 controls; reader mode returns **Investigate** for
+administrator-only evidence. Administrator mode does not guarantee conclusive
+results: site-specific policy and sufficient evidence are still required.
+
 ```powershell
 # Install the latest stable Maester and the VBR checks.
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
-# Connect to your VBR server; enter credentials when prompted.
-Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
+# Connect to your VBR server; enter VBR credentials when prompted.
+# Use an account already assigned Backup Administrator in Veeam Backup & Replication.
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    Server = 'https://vbr.example.net'
+    Profile = 'ComprehensiveAdministrator'
+    AllowAdministrator = $true
+}
 ```
 
 `Connect-Maester` prompts for your **VBR account username and password**; no
@@ -24,8 +45,9 @@ your Azure or Microsoft 365 credentials. For unattended runs, see
 
 Review Maester's pack approval prompt before allowing its code to run.
 `VBR` selects the installed pack when running tests; installation still needs
-the repository source. This repository currently has no releases, so a first
-installation encounters Maester's cooldown. See [pack installation help](docs/setup.md#pack-installation-and-cooldown)
+the repository source. An unqualified install selects a stable release when
+available. The published `v0.5` release is mutable, so a first installation can
+still encounter Maester's cooldown. See [pack installation help](docs/setup.md#pack-installation-and-cooldown)
 for waiting or a reviewed exception.
 For API ports, certificates and account setup, see [connection setup](docs/setup.md#rest-endpoint-and-tls).
 
@@ -76,3 +98,6 @@ about installation or connection options.
 - [Job-design checks](docs/job-design.md) cover hypervisor tag preference,
   service classes and an explicitly designated catch-all job.
 - [Compatibility and validated versions](docs/compatibility.md).
+
+The install source selects `pack/` and excludes development material in `archive/`.
+For an older installation, see [upgrade and migration](docs/setup.md#upgrades-and-existing-installations).
