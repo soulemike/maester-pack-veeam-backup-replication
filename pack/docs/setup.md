@@ -1,0 +1,135 @@
+# Setup
+
+Use PowerShell 7.4 or newer and VBR 13.1 with REST API `1.3-rev2`. The pack's minimum-build baseline is `13.1.2.57`; verify current Veeam patch guidance and your edition before deployment. Maester `3.0.0-rc83` is a prerelease. See [compatibility](compatibility.md) for qualification limits.
+
+## Install and locate the pack
+
+From an assessment project directory, install Maester and the repository's `pack` subfolder:
+
+```powershell
+Install-PSResource Maester -Version '3.0.0-rc83' -Prerelease -Scope CurrentUser
+Import-Module Maester
+
+New-Item -ItemType Directory -Path './Assessment' -Force | Out-Null
+Set-Location './Assessment'
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -Scope Project -IncludeRecent
+```
+
+`-IncludeRecent` opts into a recent commit before the standard cooldown has expired; inspect and accept any risk prompt interactively. Do not use automatic high-risk acceptance. For an existing Maester project, keep its existing project setup and install the pack into that project. The subfolder source is important: the repository root is not the pack.
+
+Get the installed location and load the assessment wrapper and inventory helper:
+
+```powershell
+$packPath = (Get-MtPack -Id 'soulemike.veeam-backup-replication').Path
+. (Join-Path $packPath 'public/Get-VbrInventory.ps1')
+. (Join-Path $packPath 'public/Invoke-VbrAssessment.ps1')
+```
+
+The wrapper does not create VBR jobs or backups, change VBR settings, or grant roles.
+
+## VBR identity
+
+Use an approved, dedicated identity. **Backup Viewer** is the default OperationalReader profile; verify that the account can see the inventory in scope. Reader-mode checks requiring administrator access investigate without making that request. An actual required read returning 403 is an error, not a reason for the pack to elevate.
+
+Checks requiring administrator evidence use the ComprehensiveAdministrator profile and **Backup Administrator** role only with explicit `AllowAdministrator = $true`. This role can modify VBR even though the assessment uses read requests. Obtain approval, restrict use and network sources, audit access, and limit the account's lifetime where practical. Do not enable this option just to make every check pass.
+
+REST authentication is noninteractive. Where required, VBR's service-account mode and a specifically approved service account may be needed; an approved exception to MFA applies to that account only. Keep human MFA enabled. Store credentials in an approved secret manager and pass a `PSCredential` in memory; do not put passwords in configuration files, command history, reports, or fixtures. Microsoft Graph credentials and Azure managed identity do not authenticate to VBR.
+
+Have the VBR administrator add the dedicated integration user in **Users &
+Roles**, assign **Backup Viewer**, and verify its job/repository visibility. On
+Windows VBR, configure that user's service-account flag and approved MFA
+exception as described in [Veeam's MFA guidance](https://helpcenter.veeam.com/docs/vbr/userguide/mfa.html?ver=13).
+An MFA-enabled human account is not a substitute for this noninteractive REST
+identity. Use the approved account's UPN or `DOMAIN\user` with `Get-Credential`.
+
+Linux appliance identity and service management differ from Windows VBR. Confirm role and service-account requirements with the appliance administrator and the [HMC maintenance guidance](https://helpcenter.veeam.com/docs/vbr/userguide/hmc_perform_maintenance_tasks.html?ver=13). The appliance REST service is `veeamrestapisvc.service`; use HMC Maintenance Tasks / Manage Services as appropriate. Do not follow Windows service-account instructions for a Linux appliance.
+
+## REST endpoint and TLS
+
+The VBR 13 Windows installer includes the REST API service; a separate API
+installation is not normally required. Installed does not mean currently
+running. On the **VBR server**, confirm its state:
+
+```powershell
+Get-Service -Name VeeamBackupRESTSvc | Select-Object Name, DisplayName, Status
+```
+
+If it is stopped, an authorized administrator can run
+`Start-Service VeeamBackupRESTSvc`. If it is missing or cannot start, verify the
+VBR installation with its administrator; do not install Enterprise Manager as
+a substitute. See [Veeam's service list](https://helpcenter.veeam.com/docs/vbr/userguide/services_and_components.html?ver=13).
+
+VBR 13.1's preferred REST endpoint uses HTTPS port **443**. Port **9419** remains for backward compatibility and appears in Windows installation configuration. Use the approved FQDN and port, for example `https://vbr.example.net`; do not append an API path. Confirm which listener is enabled with the VBR administrator. The REST service is named **Veeam Backup Server RESTful API Service** in Windows Services and runs as `VeeamBackupRESTSvc`.
+
+Check network reachability from a Windows assessment host:
+
+```powershell
+Test-NetConnection vbr.example.net -Port 443
+Test-NetConnection vbr.example.net -Port 9419
+```
+
+A reachable TCP port does not establish that the REST API is healthy or that authentication works. If you administer the Windows VBR host, inspect listening ports there with `Get-NetTCPConnection -State Listen -LocalPort 443,9419`. Windows Veeam firewall rules are commonly created by setup; third-party firewalls and network firewalls may need a narrowly scoped inbound rule from the assessment host. Do not disable a firewall to troubleshoot.
+
+Use normal certificate-chain and hostname validation. A self-signed certificate will usually fail strict client trust. Prefer an approved CA-issued certificate whose name matches the FQDN and whose issuing CA is trusted on the assessment host. An IP address requires a certificate with a matching IP subject alternative name. If exporting a certificate for an approved trust process, verify its fingerprint out of band before importing the approved certificate; do not blindly download and trust a remote certificate. A trusted certificate can still fail when the connection uses a different name or IP.
+
+For a Windows installation, Veeam's REST documentation lists the service endpoint and API version. A basic unauthenticated API probe is:
+
+```powershell
+Invoke-RestMethod 'https://vbr.example.net/api/v1/serverTime' -Headers @{'x-api-version' = '1.3-rev2'}
+```
+
+Use port 9419 in the URL if that is the configured listener. A 401 response means the request reached an API that requires authentication; a 403 means the identity lacks permission. Neither is evidence of an API outage. Do not include credentials or tokens in probe commands. Use certificate bypass only for a controlled diagnostic after the endpoint has already been approved; it disables server-identity verification and is not a fix for normal operation.
+
+On a Linux assessment host, the equivalent unauthenticated probe is:
+
+```sh
+curl -i --connect-timeout 5 -H 'x-api-version: 1.3-rev2' https://vbr.example.net/api/v1/serverTime
+```
+
+The default Veeam certificate is self-signed. After verifying an administrator-
+provided certificate out of band, an approved Windows user-trust deployment can
+use:
+
+```powershell
+Import-Certificate -FilePath './approved-root-or-self-signed.cer' -CertStoreLocation 'Cert:\CurrentUser\Root'
+```
+
+Only an approved CA root or approved self-signed server certificate belongs in
+that store, not a CA-issued leaf certificate. Prefer the organization's managed
+trust process; trust does not repair a hostname/SAN mismatch.
+
+For an explicitly approved temporary certificate diagnostic, add
+`SkipCertificateCheck = $true` to the connection's `ServiceSetting` hashtable.
+Warnings and findings then identify unverified transport. Reconnect without it
+after correcting trust. Do not persist the bypass or use it as the normal setup.
+
+Connect Maester after the endpoint, trust, and identity are approved:
+
+```powershell
+$credential = Get-Credential
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    Server = 'https://vbr.example.net'
+    Credential = $credential
+    Profile = 'OperationalReader'
+}
+```
+
+Only for a separately approved administrator assessment, set `Profile = 'ComprehensiveAdministrator'` and `AllowAdministrator = $true`. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
+
+## Choose scope and run
+
+Inspect jobs and repositories, then retrieve the candidate protected-object list only for the jobs you are considering. Choose the expected job and repository names, and the protected object names or IDs, explicitly; do not select all discovered inventory automatically. Follow the steps and incomplete-inventory safeguards in [baseline and scope](baseline.md).
+
+After setting the approved expected-scope configuration, run either:
+
+```powershell
+Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
+```
+
+or:
+
+```powershell
+Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
+```
+
+Disconnect when finished with `Disconnect-Maester -Service VBR.RestApi`. Review [baseline defaults](baseline.md) and [troubleshooting](troubleshooting.md) when interpreting results.

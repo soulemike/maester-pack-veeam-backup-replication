@@ -15,11 +15,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python3 -B -m unittest discover -s qa/unit -p 'test_*.py'
+          python3 -B -m unittest discover -s archive/qa/unit -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Lab safety unit tests failed.' }
-          . ./qa/Initialize-Tools.ps1
+          . ./archive/qa/Initialize-Tools.ps1
           Initialize-VbrOfflineTools
-          . ./qa/Invoke-Offline.ps1
-          . ./qa/Native.ps1
+          . ./archive/qa/Invoke-Offline.ps1
+          . ./archive/qa/Native.ps1
           $result = Invoke-VbrOfflineValidation
           Invoke-VbrNativeValidation -Bundle $result.Bundle

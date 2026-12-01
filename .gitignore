@@ -1,8 +1,15 @@
 .tools/
 .private/
 qa/results/
+archive/qa/results/
+archive/lab/results/
 *.nupkg
 *.lic
+*.pfx
+*.p12
+*.key
+*.pem
+*.cer
 *.iso
 __pycache__/
 *.pyc

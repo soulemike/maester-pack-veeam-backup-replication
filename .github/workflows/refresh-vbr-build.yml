@@ -24,9 +24,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B qa/refresh_build_baseline.py --check > proposal.json
+          python3 -B archive/qa/refresh_build_baseline.py --check > proposal.json
           if test -s proposal.json; then
-            python3 -B qa/refresh_build_baseline.py --apply proposal.json
+            python3 -B archive/qa/refresh_build_baseline.py --apply proposal.json
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           else
             rm proposal.json
@@ -37,12 +37,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python3 -B -m unittest discover -s qa/unit -p 'test_*.py'
+          python3 -B -m unittest discover -s archive/qa/unit -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
-          . ./qa/Initialize-Tools.ps1
+          . ./archive/qa/Initialize-Tools.ps1
           Initialize-VbrOfflineTools
-          . ./qa/Invoke-Offline.ps1
-          . ./qa/Native.ps1
+          . ./archive/qa/Invoke-Offline.ps1
+          . ./archive/qa/Native.ps1
           $result = Invoke-VbrOfflineValidation
           Invoke-VbrNativeValidation -Bundle $result.Bundle
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -76,13 +76,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B qa/refresh_build_baseline.py --apply proposal/proposal.json
+          python3 -B archive/qa/refresh_build_baseline.py --apply proposal/proposal.json
           git diff --check
           python3 - <<'PY'
           import json, subprocess
           from pathlib import Path
-          allowed = {'catalog/build-baseline.json', 'maester-pack.json', 'tests/Test.MP.VBR.1001.ps1',
-                     'helpers/30.Controls.ps1', 'docs/baseline.md', 'tests/Test.MP.VBR.1001.md'}
+          allowed = {'pack/catalog/build-baseline.json', 'pack/maester-pack.json', 'pack/tests/Test.MP.VBR.1001.ps1',
+                     'pack/helpers/30.Controls.ps1', 'pack/docs/baseline.md', 'pack/tests/Test.MP.VBR.1001.md'}
           actual = set(subprocess.check_output(['git', 'diff', '--name-only'], text=True).splitlines())
           if actual != allowed:
               raise SystemExit('Generated files differ from the exact build-default allowlist')
@@ -114,7 +114,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$BRANCH"
-          git add -- catalog/build-baseline.json maester-pack.json tests/Test.MP.VBR.1001.ps1 helpers/30.Controls.ps1 docs/baseline.md tests/Test.MP.VBR.1001.md
+          git add -- pack/catalog/build-baseline.json pack/maester-pack.json pack/tests/Test.MP.VBR.1001.ps1 pack/helpers/30.Controls.ps1 pack/docs/baseline.md pack/tests/Test.MP.VBR.1001.md
           git commit -m 'Propose reviewed VBR 13.1 build baseline refresh'
           git push origin "$BRANCH"
           cat > pr-body.md <<'EOF'

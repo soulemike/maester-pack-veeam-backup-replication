@@ -1,0 +1,49 @@
+# Troubleshooting
+
+Start with the specific warning or failed control, then check the relevant step in [setup](setup.md). Do not widen assessment scope, disable security controls, or lower policy thresholds just to obtain a pass.
+
+## Inventory is empty or incomplete
+
+- Confirm you are connected to the intended VBR server and that the identity can see the expected jobs and repositories. Backup Viewer is the default assessment role; ask the VBR administrator to verify permissions and visibility.
+- An empty candidate list is not an “assess everything” result. Check the server, identity, and intended scope before proceeding.
+- Protected-object candidates are requested for selected jobs and can include historical objects. Review the names and IDs and select only the objects approved for assessment.
+- If `Get-VbrInventory -JobId ...` reports `Complete = $false`, inspect its warnings and resolve truncation, missing data, or per-backup errors before using the results as expected scope. Do not blindly continue with a partial list.
+- A job may not yet have enough history for the configured point-count or daily-window requirement. 3006 checks the listed-point count; 3007 checks the configured complete UTC-date window. Missing required evidence is not fixed by adding unrelated jobs to scope.
+
+## Connection fails
+
+`VBR.ConnectionFailed` deliberately hides potentially secret-bearing error
+bodies. Diagnose in this order rather than pasting credential errors into an
+issue:
+
+| Check | Action when it fails |
+| --- | --- |
+| `Get-Service VeeamBackupRESTSvc` on Windows VBR | Missing: verify/repair VBR installation. Stopped: an approved administrator starts it and checks service errors. |
+| TCP 443 or configured 9419 from the assessment host | Confirm listener, DNS/routing and narrowly scoped Windows/network/third-party firewall rules. |
+| HTTPS server-time probe | Certificate error: approved trust chain and matching FQDN/SAN. HTML/404: confirm VBR endpoint and API path, not another Veeam product. |
+| Login/account | Verify credentials, VBR Users & Roles, and the approved integration-account MFA/service-account setup. Do not disable human MFA. |
+| Authenticated 403 | Ask the VBR administrator to verify the operation and object visibility; no automatic role or account fallback. |
+| API revision/build error | Confirm VBR 13.1 and `1.3-rev2`; older APIs are not qualified by this pack. |
+
+1. Confirm the host name and configured REST listener with the VBR administrator. For VBR 13.1, HTTPS 443 is preferred; 9419 remains a backward-compatible endpoint.
+2. From the assessment computer, test only the relevant port with `Test-NetConnection vbr.example.net -Port 443` (or `9419`). TCP reachability alone does not prove REST health.
+3. If TCP fails, have the VBR/network administrator verify the REST service and a narrowly scoped firewall path from the assessment host. Do not disable a firewall.
+4. If TLS validation fails, verify that the approved certificate is trusted and matches the exact FQDN or IP used. Prefer an approved CA certificate. Do not blindly trust a certificate fetched from the server.
+5. Use the API probe in [setup](setup.md) to distinguish REST reachability from Maester configuration. An HTTP 401 indicates an API authentication challenge; 403 indicates insufficient authorization. Neither calls for automatic elevation.
+6. Confirm `Connect-Maester` uses the right `Server`, credential, and `OperationalReader` profile. Use `ComprehensiveAdministrator` with `AllowAdministrator = $true` only for a separately approved administrator assessment.
+
+Avoid `SkipCertificateCheck` for normal operation: it disables server identity verification. `AllowHttp` is a separate client opt-in, not VBR's default transport, and sends credentials and evidence without TLS protection. Do not store either opt-in in persistent configuration. If certificate bypass is used for a controlled diagnostic, treat the result as untrusted and restore strict validation immediately.
+
+## Results are Investigate or Fail
+
+- **Investigate:** check whether data is absent, unknown, inaccessible, or incomplete. Correct endpoint, identity, inventory, or selection issues; do not infer missing facts.
+- **Fail:** compare the finding with the configured requirement and the observed evidence. A known disabled protection setting or known policy shortfall should not be made compliant by lowering the baseline unless the policy owner explicitly approves that change.
+- **3006 / 3007:** the default requires at least 14 actual listed points and 14 complete UTC dates before today, respectively. These are separate site-policy thresholds. Veeam's ordinary default for new jobs is 7 days; it is not equivalent to 14 restore points or the pack's 14-date window. Explicitly setting `RequiredRecoveryDays` to zero opts out and produces Investigate; use only when the policy owner approves the exception.
+- **2011:** VBR 13 uses point-based retention for existing legacy jobs but deprecates it for new jobs. A day-based setting is not converted to a point count; assess the applicable retention mode rather than changing units to force a pass.
+- **4011:** scope `ExpectedJobIds` to jobs subject to the application-aware policy and classify only jobs independently confirmed as application-aware. Do not mark every job as application-aware to suppress missing-classification evidence.
+
+For parameter meanings and safe scope selection, see [baseline and overrides](baseline.md). For role requirements, see the [permission matrix](permissions.md).
+
+Inventory, findings and reports contain infrastructure names and IDs. Keep them
+private and remove them, along with credentials and tokens, before filing a public
+issue.

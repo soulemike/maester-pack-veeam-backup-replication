@@ -1,0 +1,336 @@
+function Invoke-VbrNativeValidation {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Bundle)
+    $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    $packRoot = Join-Path $root 'pack'
+    . (Join-Path $root 'archive/qa/Coverage.ps1')
+    $classificationCatalog=Test-VbrCoverageCatalog -Root $Bundle
+    $run = Join-Path $root ('.tools/native/' + [guid]::NewGuid().ToString())
+    $null = New-Item -ItemType Directory -Path $run -Force
+    $oldHome = $env:MAESTER_PACK_HOME; $oldTelemetry = $env:MAESTER_DISABLE_TELEMETRY
+    $module = $null
+    Push-Location $run
+    try {
+        $env:MAESTER_PACK_HOME = Join-Path $run 'packs'; $env:MAESTER_DISABLE_TELEMETRY = '1'
+        $lock = Join-Path $run 'maester-packs.lock.json'
+        $null = Install-MtPack -Source $Bundle -Scope Project -PackLock $lock -AcceptRisk High -NonInteractive -IncludeRecent
+        $installed=Get-MtPack -Id 'soulemike.veeam-backup-replication' -PackLock $lock
+        $allowed=@('helpers','connectors','tests','catalog','public','docs','README.md','LICENSE','maester-pack.json','maester-pack.guide.json')
+        if($installed.Status -ne 'Ready' -or @(Get-ChildItem -LiteralPath $installed.Path -Force|Where-Object{$_.Name -cnotin $allowed}).Count -or
+            @(Get-ChildItem -LiteralPath $installed.Path -Recurse -Force|Where-Object{$_.Name -in @('archive','qa','lab','.private','.tools','implementation-plan.md','build-report.md','testing.md') -or $_.Extension -in @('.iso','.lic','.nupkg')}).Count){throw 'Installed pack includes non-runtime archive or private content'}
+        # Introspection is QA-only: exercise the same installed private module and
+        # native loader used by Connect-Maester and Invoke-Maester, without live login.
+        $module = & (Get-Module Maester) {
+            param($lock)
+            $set = @(Initialize-MtPackSet -PackLock $lock)
+            $pack = $set | Where-Object Id -EQ 'soulemike.veeam-backup-replication'
+            if (-not $pack -or $pack.Status -ne 'Ready') { throw 'Installed pack is not Ready.' }
+            Import-MtPackModule -Pack $pack -PackSet $set
+        } $lock
+        Add-Type -Path (Join-Path $PSScriptRoot 'MockHttp.cs')
+        # Real native connector forwarding, against bounded loopback fixtures only.
+        foreach ($tls in @($false,$true)) {
+            $server = [VbrConnectionTestServer]::new($tls)
+            $credential = [pscredential]::new('synthetic-reader',(ConvertTo-SecureString 'SYNTHETIC_PASSWORD' -AsPlainText -Force))
+            $scheme = if ($tls) { 'https' } else { 'http' }
+            $settings = @{ Server = $scheme+'://127.0.0.1:'+$server.Port; Credential = $credential }
+            if ($tls) { $settings.SkipCertificateCheck = $true } else { $settings.AllowHttp = $true }
+            try {
+                Connect-Maester -Service VBR.RestApi -ServiceSetting $settings -WarningAction SilentlyContinue | Out-Null
+                $description = & $module { Get-VbrConnectionDescription }
+                $expectedSecurity = if ($tls) { 'CertificateUnverified' } else { 'Plaintext' }
+                if (-not $description -or $description.TransportSecurity -cne $expectedSecurity) { throw 'Native transport switch forwarding failed.' }
+                & $module { Update-VbrConnection; Disconnect-VbrRest }
+                if ($server.Requests.Count -ne 4) { throw 'Native connector lifecycle did not complete.' }
+            } finally { & $module { Disconnect-VbrRest }; $server.Dispose() }
+        }
+        $server = [VbrConnectionTestServer]::new($false)
+        try {
+            Connect-Maester -Service VBR.RestApi -ServiceSetting @{Server=('http://127.0.0.1:'+$server.Port);Credential=$credential;AllowHttp='true'} -WarningAction SilentlyContinue -ErrorAction SilentlyContinue | Out-Null
+            if ((& $module { $null -ne $script:VbrSession }) -or $server.Requests.Count -ne 0) { throw 'Native connector accepted a string transport opt-in.' }
+        } finally { & $module { Disconnect-VbrRest }; $server.Dispose() }
+        & $module {
+            Initialize-VbrCatalog
+            $script:handler = [VbrMockHttpHandler]::new()
+            $script:VbrSession = @{ Origin = [uri]'https://vbr.example.net:9419'; Client = [Net.Http.HttpClient]::new($script:handler)
+                Principal = 'synthetic-account'; Profile = 'ComprehensiveAdministrator'; Generation = [guid]::NewGuid().ToString()
+                ServerIdentity = 'synthetic-server'; AccessToken = 'SENTINEL_ACCESS'; RefreshToken = 'SENTINEL_REFRESH'
+                ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1); Busy = $false }
+            Set-VbrMaesterState
+        }
+        $invoke = @{ Pack = 'VBR'; SkipBuiltIn = $true; PackLock = $lock; NonInteractive = $true
+            PassThru = $true; DisableTelemetry = $true; SkipVersionCheck = $true; OutputFolder = (Join-Path $run 'reports') }
+        $baseline = Get-Content (Join-Path $packRoot 'catalog/build-baseline.json') -Raw | ConvertFrom-Json
+        $defaultBuild = [string]$baseline.MinimumVersion
+        $previousBuild = [version]$defaultBuild
+        if ($previousBuild.Revision -gt 0) {
+            $previousBuild = '{0}.{1}.{2}.{3}' -f $previousBuild.Major,$previousBuild.Minor,$previousBuild.Build,($previousBuild.Revision - 1)
+        } else {
+            $previousBuild = '13.1.0.0'
+        }
+        & $module { param($build) $script:handler.Enqueue(200,('{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"' + $build + '"}')) } $defaultBuild
+        $pass = Invoke-Maester @invoke -TestId MP.VBR.1001 -Config @{}
+        & $module { param($build) $script:handler.Enqueue(200,('{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"' + $build + '"}')) } $previousBuild
+        $defaultFail = Invoke-Maester @invoke -TestId MP.VBR.1001 -Config @{}
+        if (($defaultFail.Tests | Where-Object Id -EQ 'MP.VBR.1001').Result -ne 'Failed') { throw 'Native 1001 default did not reject the preceding build.' }
+        & $module { $script:handler.Enqueue(200,'{"isEnabled":false}') }
+        $fail = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
+        & $module { $script:VbrSession.Profile = 'OperationalReader' }
+        $investigate = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
+        & $module { $script:VbrSession.Profile = 'ComprehensiveAdministrator'; $script:handler.Enqueue(403,'SENTINEL_PASSWORD') }
+        $errorResult = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
+        $notRun = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{} -DryRun
+        Clear-MtConnectionState -Service VBR.RestApi
+        $skipped = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
+        $actual = @(
+            ($pass.Tests | Where-Object Id -EQ 'MP.VBR.1001').Result
+            ($fail.Tests | Where-Object Id -EQ 'MP.VBR.2001').Result
+            ($investigate.Tests | Where-Object Id -EQ 'MP.VBR.2001').Result
+            ($errorResult.Tests | Where-Object Id -EQ 'MP.VBR.2001').Result
+            ($skipped.Tests | Where-Object Id -EQ 'MP.VBR.2001').Result
+            ($notRun.Tests | Where-Object Id -EQ 'MP.VBR.2001').Result
+        )
+        $expected = @('Passed','Failed','Investigate','Error','Skipped','NotRun')
+        if (($actual -join ',') -ne ($expected -join ',')) { throw "Native outcome mismatch: $($actual -join ',')" }
+
+        # Parameter precedence must be the engine's, not a pack-side overlay implementation.
+        & $module { Set-VbrMaesterState; $script:handler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.1.2.57"}') }
+        $explicitPass = Invoke-Maester @invoke -TestId MP.VBR.1001 -Config @{ GlobalSettings = @{ 'VBR.MinimumServerBuild' = '13.1.2.57' } }
+        if (($explicitPass.Tests | Where-Object Id -EQ 'MP.VBR.1001').Result -ne 'Passed') { throw 'Native explicit minimum 13.1.2.57 was not applied.' }
+        & $module { $script:handler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.1.2.57"}') }
+        $overlay = Invoke-Maester @invoke -TestId MP.VBR.1001 -Config @{ GlobalSettings = @{ 'VBR.MinimumServerBuild' = '13.1.2.58' } }
+        if (($overlay.Tests | Where-Object Id -EQ 'MP.VBR.1001').Result -ne 'Failed') { throw 'Native GlobalSettings binding was not applied.' }
+        & $module { $script:handler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.1.2.57"}') }
+        $runtime = Invoke-MtTest -Id MP.VBR.1001 -Parameter @{ MinimumServerBuild = '13.1.2.57' } -Config @{ GlobalSettings = @{ 'VBR.MinimumServerBuild' = '13.1.2.58' } }
+        if ($runtime.Result -ne 'Passed') { throw 'Native runtime parameter precedence was not applied.' }
+        & $module {
+            $script:handler.Requests.Clear()
+            $script:handler.Enqueue(200,'{"isEnabled":true,"encryption":{"isEnabled":true}}')
+            Set-VbrMaesterState
+        }
+        . (Join-Path $packRoot 'public/Invoke-VbrAssessment.ps1')
+        $cached = Invoke-VbrAssessment -TestId MP.VBR.2001,MP.VBR.4001 -Config @{} -OutputFolder (Join-Path $run 'cache-report') -PassThru
+        $requests = & $module { $script:handler.Requests.Count }
+        if ($requests -ne 1 -or @($cached.Tests | Where-Object { $_.Id -in @('MP.VBR.2001','MP.VBR.4001') -and $_.Result -ne 'Passed' }).Count) { throw 'Native wrapper cache did not span the selected tests.' }
+        & $module { $script:handler.Enqueue(200,'{"isEnabled":true,"encryption":{"isEnabled":true}}') }
+        $second = Invoke-VbrAssessment -TestId MP.VBR.2001,MP.VBR.4001 -Config @{} -OutputFolder (Join-Path $run 'cache-report-2') -PassThru
+        if ((& $module { $script:handler.Requests.Count }) -ne 2) { throw 'A second native assessment reused stale cache.' }
+        & $module { $script:handler.Enqueue(200,'{"isEnabled":true}'); $script:handler.Enqueue(200,'{"isEnabled":true}') }
+        $null = Invoke-MtTest -Id MP.VBR.2001 -Config @{}
+        $null = Invoke-MtTest -Id MP.VBR.2001 -Config @{}
+        if ((& $module { $script:handler.Requests.Count }) -ne 4) { throw 'Direct native calls used implicit caching.' }
+        # QA-only evidence substitution in the installed private module: Invoke-MtTest,
+        # the control dispatch, job normalization, and verdict mapping remain real.
+        . (Join-Path $root 'archive/qa/ControlScenarios.ps1')
+        $allControlIds = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)}|Sort-Object)
+        $matrix = @()
+        foreach ($control in $allControlIds) {
+            foreach ($outcome in @('Pass','Fail','Investigate')) {
+                $scenario = Get-VbrControlScenario -Control $control -Outcome $outcome
+                & $module {
+                    param($case)
+                    $script:qaScenario = $case
+                    $script:qaEvidenceOperations = $null
+                    function script:Get-VbrAssessmentEvidence {
+                        param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
+                        if($null -ne $script:qaEvidenceOperations){$script:qaEvidenceOperations.Add($OperationId)}
+                        if($script:qaScenario.PSObject.Properties['JobsById']){
+                            $data = switch($OperationId){
+                                'GetJob' {$script:qaScenario.JobsById[$Parameters.id]}
+                                'GetAllSessions' {$script:qaScenario.SessionsByJob[$Parameters.jobIdFilter]}
+                                'GetBackupObjectRestorePointsWithFiltering' {$script:qaScenario.PointsByObject[$Parameters.id]}
+                                default {$script:qaScenario.Operations[$OperationId]}
+                            }
+                            if($null -eq $data){throw 'VBR.UnexpectedFilterScope'}
+                            return [pscustomobject]@{Data=$data;Complete=$true;ApiRevision='1.3-rev2';AcquiredAt=$script:qaScenario.AcquiredAt;CompletedAt=$script:qaScenario.AcquiredAt}
+                        }
+                        if ($OperationId -eq 'GetJob' -and $Parameters.id -ne $script:qaScenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
+                        if ($OperationId -eq 'GetAllSessions' -and $Parameters.jobIdFilter -ne $script:qaScenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
+                        if ($OperationId -eq 'GetBackupObjectRestorePointsWithFiltering' -and $Parameters.id -ne $script:qaScenario.ObjectId) { throw 'VBR.UnexpectedFilterScope' }
+                        if (-not $script:qaScenario.Operations.ContainsKey($OperationId)) { throw 'VBR.UnregisteredOperation' }
+                        [pscustomobject]@{ Data = $script:qaScenario.Operations[$OperationId]; Complete = $true
+                            ApiRevision = '1.3-rev2'; AcquiredAt = $script:qaScenario.AcquiredAt; CompletedAt = $script:qaScenario.AcquiredAt }
+                    }
+                    Set-VbrMaesterState
+                } $scenario
+                $settings = @{}
+                foreach ($key in $scenario.Policy.Keys) {
+                    if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $scenario.Policy[$key] }
+                }
+                $result = Invoke-MtTest -Id $scenario.Id -Config @{ GlobalSettings = $settings }
+                $expected = @{ Pass = 'Passed'; Fail = 'Failed'; Investigate = 'Investigate' }[$outcome]
+                if ($result.Result -ne $expected) { throw "Native control matrix mismatch: $($scenario.Id) $outcome -> $($result.Result)" }
+                if (-not $result.PSObject.Properties['Product'] -or $result.Product -ne 'Veeam Backup & Replication') {
+                    throw "Native control product mismatch: $($scenario.Id)"
+                }
+                if (-not $result.PSObject.Properties['Area'] -or [string]::IsNullOrWhiteSpace($result.Area)) {
+                    throw "Native control area missing: $($scenario.Id)"
+                }
+                $classification=Get-VbrExpectedTestClassification -Catalog $classificationCatalog -TestId $scenario.Id -Root $Bundle
+                if((@($result.Control|Where-Object{$_}) -join ',') -cne ($classification.Control -join ',') -or
+                    (@($result.Tag|Where-Object{$_}) -join ',') -cne ($classification.Tag -join ',') -or $null -ne $result.Benchmark){throw "Native framework evidence classification mismatch: $($scenario.Id)"}
+                $matrix += [pscustomobject]@{ Id = $scenario.Id; Expected = $outcome; Result = $result.Result }
+            }
+        }
+        if ($matrix.Count -ne (3*$allControlIds.Count) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
+        $inventoryCase=Get-VbrControlScenario -Control 3007 -Outcome Pass
+        $inventoryCase.Operations.GetAllJobs=@([pscustomobject]@{id=$inventoryCase.JobId;name='Synthetic job';type='WindowsAgentBackup'})
+        $inventoryCase.Operations.GetBackupObjects=@([pscustomobject]@{id=$inventoryCase.ObjectId;name='Synthetic protected object'})
+        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $inventoryCase
+        . (Join-Path $packRoot 'public/Get-VbrInventory.ps1')
+        $inventory=Get-VbrInventory -JobId @($inventoryCase.JobId)
+        if(-not $inventory.Complete -or $inventory.ProtectedObjects.Count -ne 1 -or $inventory.ProtectedObjects[0].Id -cne $inventoryCase.ObjectId){throw 'Native public inventory callback failed'}
+        if(($inventory|ConvertTo-Json -Depth 8) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)|AccessToken|RefreshToken|HttpClient'){throw 'Inventory exposed private connection data'}
+        $inventoryCase.Policy.ExpectedProtectedObjectIds=@($inventory.ProtectedObjects.Id)
+        $inventorySettings=@{};foreach($key in $inventoryCase.Policy.Keys){if($key -ne 'MinimumVersion'){$inventorySettings['VBR.'+$key]=$inventoryCase.Policy[$key]}}
+        $inventoryAssessment=Invoke-MtTest -Id MP.VBR.3007 -Config @{GlobalSettings=$inventorySettings}
+        if($inventoryAssessment.Result -cne 'Passed'){throw 'Inventory IDs did not round-trip through native restore-point correlation'}
+        $retentionModeChecks=0
+        foreach($control in @('2011','3006','3007')){
+            $outcomes=if($control -eq '2011'){@('Pass')}else{@('Pass','Fail','Investigate')}
+            foreach($outcome in $outcomes){
+                foreach($mode in @('Days','RestorePoints')){
+                    foreach($quantity in @(1,90)){
+                        $case=Get-VbrControlScenario -Control $control -Outcome $outcome
+                        $case.Operations.GetJob.storage.retentionPolicy.type=$mode;$case.Operations.GetJob.storage.retentionPolicy.quantity=$quantity
+                        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $case
+                        $settings=@{};foreach($key in $case.Policy.Keys){if($key -ne 'MinimumVersion'){$settings['VBR.'+$key]=$case.Policy[$key]}}
+                        $r=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
+                        $expected=if($control -eq '2011'){if($mode -eq 'Days'){'Investigate'}elseif($quantity -lt 14){'Failed'}else{'Passed'}}else{@{Pass='Passed';Fail='Failed';Investigate='Investigate'}[$outcome]}
+                        if($r.Result -cne $expected){throw "Retention mode regression: $($case.Id) $mode $quantity"}
+                        $retentionModeChecks++
+                    }
+                }
+            }
+        }
+        $case=Get-VbrControlScenario -Control 3007 -Outcome Pass
+        $case.Operations.GetBackupObjectRestorePointsWithFiltering=@($case.Operations.GetBackupObjectRestorePointsWithFiltering|Select-Object -First 4)
+        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $case
+        $settings=@{};foreach($key in $case.Policy.Keys){if($key -notin @('MinimumVersion','RequiredRecoveryDays')){$settings['VBR.'+$key]=$case.Policy[$key]}}
+        $defaultDates=Invoke-MtTest -Id MP.VBR.3007 -Config @{GlobalSettings=$settings}
+        if($defaultDates.Result -cne 'Failed' -or $defaultDates.ResultDetail.TestResult -notmatch '\*\*14\*\* before today' -or $defaultDates.ResultDetail.TestResult -match 'Not configured|Not collected'){throw 'Native fourteen-date coverage default was not assessed'}
+        $shortDates=Invoke-MtTest -Id MP.VBR.3007 -Parameter @{RequiredRecoveryDays=1} -Config @{GlobalSettings=$settings}
+        if($shortDates.Result -cne 'Passed'){throw 'Native UTC-date runtime override was not applied'}
+        $disabledDates=Invoke-MtTest -Id MP.VBR.3007 -Parameter @{RequiredRecoveryDays=0} -Config @{GlobalSettings=$settings}
+        if($disabledDates.Result -cne 'Investigate' -or $disabledDates.ResultDetail.TestResult -notmatch 'Not collected'){throw 'Native explicit UTC-date opt-out is unclear'}
+        $optoutSettings=$settings.Clone();$optoutSettings['VBR.RequiredRecoveryDays']=0
+        & $module {$script:qaEvidenceOperations=[collections.generic.List[string]]::new()}
+        try{
+            $globalOptout=Invoke-MtTest -Id MP.VBR.3007 -Config @{GlobalSettings=$optoutSettings}
+            $requests=& $module {$script:qaEvidenceOperations.Count}
+            if($globalOptout.Result -cne 'Investigate' -or $globalOptout.ResultDetail.TestResult -notmatch 'Not collected' -or $requests -ne 0){throw 'Native GlobalSettings zero opt-out was not preserved'}
+        }finally{& $module {$script:qaEvidenceOperations=$null}}
+        $weekdays = @('Monday','Tuesday','Wednesday','Thursday','Friday')
+        foreach ($control in @('2003','2012')) {
+            $case = Get-VbrControlScenario -Control $control -Outcome Pass
+            if ($control -eq '2003') { $case.Operations.GetConfigBackupOptions.schedule.daily.dailyKind = 'WeekDays'; $setting = 'RequiredConfigurationBackupDays' }
+            else { $case.Operations.GetJob.schedule.daily.dailyKind = 'WeekDays'; $setting = 'RequiredJobBackupDays' }
+            & $module { param($case) $script:qaScenario = $case; Set-VbrMaesterState } $case
+            $settings = @{}
+            foreach ($key in $case.Policy.Keys) { if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $case.Policy[$key] } }
+            $defaultSchedule = Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
+            if ($defaultSchedule.Result -ne 'Failed') { throw 'Native seven-day schedule default was not enforced.' }
+            $settings["VBR.$setting"] = $weekdays
+            $configuredSchedule = Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
+            if ($configuredSchedule.Result -ne 'Passed') { throw 'Native required-day setting override was not applied.' }
+            $runtimeDays = @{}; $runtimeDays[$setting] = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+            $runtimeSchedule = Invoke-MtTest -Id $case.Id -Parameter $runtimeDays -Config @{GlobalSettings=$settings}
+            if ($runtimeSchedule.Result -ne 'Failed') { throw 'Native runtime schedule override precedence was not applied.' }
+        }
+        # A complete native report demonstrates good, bad and unresolved states.
+        # Synthetic evidence only: this does not replace an authorized live rerun.
+        $preview = Get-VbrControlScenario -Control 4011 -Outcome Pass
+        $preview.Operations.GetJob.storage.advancedSettings.storageData.encryption.isEnabled = $false
+        $preview.Policy.ClassifiedApplicationJobIds = @()
+        & $module { param($case) $script:qaScenario = $case; Set-VbrMaesterState } $preview
+        $settings = @{}
+        foreach ($key in $preview.Policy.Keys) { if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $preview.Policy[$key] } }
+        $fullReportFolder = Join-Path $run 'full-pack-preview'
+        $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
+        $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
+        if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'Skipped','NotRun','Error').Count) { throw 'Full native report did not execute every control.' }
+        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
+        foreach ($row in $fullRows) {
+            $key=$row.Id.Substring('MP.VBR.'.Length)
+            if(-not $expectedFull.ContainsKey($key)){throw "Missing explicit full-report expectation: $($row.Id)"}
+            $expected=$expectedFull[$key]
+            if ($row.Result -ne $expected -or $row.Product -ne 'Veeam Backup & Replication' -or -not $row.Area) { throw "Full native report mismatch: $($row.Id)" }
+            if ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
+        }
+        $htmlReports = @(Get-ChildItem -LiteralPath $fullReportFolder -Filter '*.html' -File)
+        if ($htmlReports.Count -ne 1 -or [IO.File]::ReadAllText($htmlReports[0].FullName) -notmatch 'data:image/svg\+xml;base64,') { throw 'Full native report product icon missing.' }
+        $fullEnvelope=Get-Content ([IO.Path]::ChangeExtension($htmlReports[0].FullName,'.json')) -Raw|ConvertFrom-Json
+        if(@($fullEnvelope.Frameworks).Count){throw 'Evidence tags unexpectedly produced framework compliance scoring.'}
+        $preview.Operations.GetJob.guestProcessing.appAwareProcessing.isEnabled = $false
+        $preview.Operations.GetAllSessions[0].result.isCanceled = $true
+        & $module { param($case) $script:qaScenario = $case } $preview
+        $adverseFolder = Join-Path $run 'known-failure-preview'
+        $adverse = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $adverseFolder -PassThru
+        foreach ($id in @('MP.VBR.3002','MP.VBR.4011')) {
+            if (($adverse.Tests | Where-Object Id -EQ $id).Result -ne 'Failed') { throw 'Known cancellation/application-aware failure was hidden.' }
+        }
+        $adverseReport = @(Get-ChildItem -LiteralPath $adverseFolder -Filter '*.html' -File)[0].FullName
+        $multi = Get-VbrControlScenario -Control 4010 -Outcome Pass
+        $jobIds=@('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333')
+        $repoIds=@('44444444-4444-4444-4444-444444444444','55555555-5555-5555-5555-555555555555','66666666-6666-6666-6666-666666666666')
+        $objectIds=@('77777777-7777-7777-7777-777777777777','88888888-8888-8888-8888-888888888888','99999999-9999-9999-9999-999999999999')
+        $jobsById=@{};$sessionsByJob=@{};$pointsByObject=@{};$repoStates=@();$backups=@()
+        for($i=0;$i -lt 3;$i++){
+            $case=Get-VbrControlScenario -Control 4010 -Outcome Pass
+            $job=$case.Operations.GetJob;$job.id=$jobIds[$i];$job.name='Synthetic multi job '+($i+1)
+            $job.storage.retentionPolicy.quantity=@(14,7,28)[$i]
+            if($i -eq 1){$job.storage.advancedSettings.storageData.encryption.isEnabled=$false}
+            $jobsById[$jobIds[$i]]=$job
+            $session=$case.Operations.GetAllSessions[0];$session.id=[guid]::NewGuid().ToString();$session.originalSessionId=$session.id;$session.jobId=$jobIds[$i];$session.name=$job.name
+            $sessionsByJob[$jobIds[$i]]=@($session)
+            $backupId=[guid]::NewGuid().ToString();$backups+=@([pscustomobject]@{id=$backupId;jobId=$jobIds[$i]})
+            $history=@([pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=$multi.AcquiredAt.AddHours(-2).ToString('o')})
+            if($i -lt 2){
+                $history+=@(1..14|Where-Object{$i -eq 0 -or $_ -ne 2}|ForEach-Object{[pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=([DateTimeOffset]::new($multi.AcquiredAt.UtcDateTime.Date,[TimeSpan]::Zero)).AddDays(-$_).AddHours(12).ToString('o')}})
+            }else{$history[0].creationTime=$multi.AcquiredAt.AddHours(1).ToString('o')}
+            $pointsByObject[$objectIds[$i]]=$history
+            $repoStates+=@([pscustomobject]@{id=$repoIds[$i];isOnline=($i -ne 1);isOutOfDate=$false;capacityGB=100;freeGB=25})
+        }
+        $multi|Add-Member JobsById $jobsById;$multi|Add-Member SessionsByJob $sessionsByJob;$multi|Add-Member PointsByObject $pointsByObject
+        $multi.Operations.GetAllJobs=@($jobIds|ForEach-Object{[pscustomobject]@{id=$_}})
+        $multi.Operations.GetAllBackups=$backups;$multi.Operations.GetAllRepositoriesStates=$repoStates
+        $multi.Operations.GetAllRepositories=@($repoIds|ForEach-Object{[pscustomobject]@{id=$_;name='Synthetic multi repository '+$_.Substring(0,4)}})
+        $multi.Operations.GetAllBackupObjects=@($objectIds|ForEach-Object{[pscustomobject]@{id=$_;name='Synthetic multi protected resource '+$_.Substring(0,4)}})
+        $multi.Policy.ExpectedJobIds=$jobIds;$multi.Policy.ExpectedRepositoryIds=$repoIds;$multi.Policy.ExpectedProtectedObjectIds=$objectIds
+        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $multi
+        $settings=@{};foreach($key in $multi.Policy.Keys){if($key -ne 'MinimumVersion'){$settings['VBR.'+$key]=$multi.Policy[$key]}}
+        $multipleFolder=Join-Path $run 'multiple-preview'
+        $multiple=Invoke-VbrAssessment -Config @{GlobalSettings=$settings} -OutputFolder $multipleFolder -PassThru
+        foreach($id in @('MP.VBR.1002','MP.VBR.2010','MP.VBR.4010')){
+            $row=$multiple.Tests|Where-Object Id -EQ $id
+            if($row.Result -ne 'Failed' -or $row.ResultDetail.TestResult -notmatch '✅ Passed' -or $row.ResultDetail.TestResult -notmatch '❌ Failed'){throw 'Native multiple-item formatting mismatch'}
+        }
+        $daily=$multiple.Tests|Where-Object Id -EQ 'MP.VBR.3007'
+        if($daily.Result -ne 'Failed' -or $daily.ResultDetail.TestResult -notmatch '✅ Passed' -or $daily.ResultDetail.TestResult -notmatch '❌ Failed' -or $daily.ResultDetail.TestResult -notmatch '🔎 Investigate'){throw 'Native default UTC-date coverage did not preserve per-object outcomes'}
+        $multipleReport=@(Get-ChildItem -LiteralPath $multipleFolder -Filter '*.html' -File)[0].FullName
+        foreach ($file in Get-ChildItem -Path $run -Recurse -File | Where-Object Extension -In '.json','.html','.md') {
+            if ([IO.File]::ReadAllText($file.FullName) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)') { throw 'Synthetic secret appeared in native artifacts.' }
+        }
+        $description = & $module { Get-VbrConnectionDescription | ConvertTo-Json }
+        $state = Get-MtConnectionState -Service VBR.RestApi | ConvertTo-Json -Depth 5
+        if (($description + $state) -match '(SENTINEL|SYNTHETIC)_') { throw 'Synthetic secret appeared in connection metadata.' }
+        [pscustomobject]@{ NativeOutcomes = $actual; CacheRequestsAcrossTwoRuns = 2
+            DirectCallsUncached = $true; NativePrecedence = $true; AllControlScenarios = $matrix.Count
+            AllControlIds = @($allControlIds | ForEach-Object { "MP.VBR.$_" }); ControlMatrix = $matrix
+            FullReportControlCount = $fullRows.Count; FullReport = $htmlReports[0].FullName
+            KnownFailureReport = $adverseReport
+            MultipleReport = $multipleReport
+            NativeScheduleOverrides = $true
+            RetentionModeRegressionChecks = $retentionModeChecks
+            UtcCoverageDefaultChecks = 4
+            NativeInventoryRoundTrip = $true
+            InstalledPackExcludesArchive = $true
+            NativeConnectionOptIns = $true; NativeConnectionLifecycleRequests = 8; StringOptInSentNoRequests = $true
+            Artifacts = $run; LiveVerified = $false }
+    } finally {
+        if ($module) { & $module { if ($script:VbrSession) { $script:VbrSession.Client.Dispose() }; $script:VbrSession = $null; Clear-VbrCache; $script:VbrScope = $null } }
+        Clear-MtConnectionState -Service VBR.RestApi -ErrorAction SilentlyContinue
+        $env:MAESTER_PACK_HOME = $oldHome; $env:MAESTER_DISABLE_TELEMETRY = $oldTelemetry
+        Pop-Location
+    }
+}

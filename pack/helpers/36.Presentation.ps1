@@ -1,0 +1,394 @@
+# Plain Markdown only: the pinned report escapes HTML and parses table cells inline.
+function Get-VbrFindingItemLabel {
+    param([string]$Control)
+    switch ($Control) {
+        '1001' { 'Backup server' }
+        '1002' { 'Repository availability' }
+        '2001' { 'Configuration backup' }
+        '2002' { 'Configuration backup retention' }
+        '2003' { 'Configuration backup schedule' }
+        '2010' { 'Day-based job retention' }
+        '2011' { 'Restore-point-count job retention' }
+        '2012' { 'Job schedule' }
+        '2013' { 'Backup health checks' }
+        '3001' { 'Protected-object restore-point freshness' }
+        '3002' { 'Latest backup-session outcome' }
+        '3003' { 'Active backup-session duration' }
+        '3004' { 'Repository free space' }
+        '3005' { 'Last successful configuration backup' }
+        '3006' { 'Listed restore-point quantity' }
+        '3007' { 'Complete UTC-date restore-point coverage' }
+        '4001' { 'Configuration backup encryption' }
+        '4010' { 'Job encryption' }
+        '4011' { 'Application-aware processing' }
+        default { 'Expected protection scope' }
+    }
+}
+
+function Format-VbrFindingBoolean {
+    param($Value, [string]$Yes = 'Yes', [string]$No = 'No')
+    if ($Value -isnot [bool]) { return '_Not verifiable_' }
+    return '**' + $(if ($Value) { $Yes } else { $No }) + '**'
+}
+
+function Format-VbrFindingScalar {
+    param($Value)
+    $text = Format-VbrReportValue $Value
+    if ($text.StartsWith('_')) { return $text }
+    return '**' + $text.Trim('*') + '**'
+}
+
+function Get-VbrFindingWeekdayGrid {
+    param([object[]]$Days, [switch]$Required)
+    $week = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+    $known = $Days.Count -gt 0 -and @($Days | Where-Object { $_ -cnotin $week }).Count -eq 0
+    $cells = foreach ($day in $week) {
+        if (-not $known) { '🔎' }
+        elseif ($day -cin $Days) { '✅' }
+        elseif ($Required) { '—' }
+        else { '❌' }
+    }
+    return @('', '| Mo | Tu | We | Th | Fr | Sa | Su |', '| :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
+        ('| ' + ($cells -join ' | ') + ' |'), '',
+        $(if ($Required) { '✅ Required · — Not required · 🔎 Not verifiable' } else { '✅ Scheduled · ❌ Not scheduled · 🔎 Not verifiable' }))
+}
+
+function Format-VbrHistoryWindow {
+    param($Row)
+    $start=Get-VbrField $Row @('WindowStart');$end=Get-VbrField $Row @('WindowEnd')
+    if($start -isnot [DateTimeOffset] -or $end -isnot [DateTimeOffset]){return '_Not verifiable_'}
+    return '**'+$start.UtcDateTime.ToString('yyyy-MM-dd',[cultureinfo]::InvariantCulture)+' to '+$end.UtcDateTime.ToString('yyyy-MM-dd',[cultureinfo]::InvariantCulture)+' UTC**'
+}
+
+function Format-VbrHistoryCounts {
+    param($Row,$Names,[string]$Control)
+    $parts=@()
+    foreach($history in @(Get-VbrField $Row @('HistoryCounts'))){
+        if($null -eq $history){continue}
+        $job=Format-VbrFindingTableIdentifier (Get-VbrField $history @('JobId')) $Names
+        $count=if($Control -eq '3006'){Get-VbrField $history @('PointCount')}else{Get-VbrField $history @('CoveredDayCount')}
+        $status=switch(Get-VbrField $history @('ItemStatus')){'Pass'{'✅ Passed'}'Fail'{'❌ Failed'}default{'🔎 Investigate'}}
+        $parts+=@($job+': '+(Format-VbrFindingScalar $count)+' ('+$status+')')
+    }
+    if(-not $parts.Count){return '_Not verifiable_'}
+    return $parts -join ' · '
+}
+
+function Get-VbrFindingCurrentLines {
+    param([string]$Control, $Row, $Verdict)
+    $value = Get-VbrField $Row @('Value')
+    if ($null -eq $value -and ($Row -is [ValueType] -or $Row -is [string])) { $value = $Row }
+    switch ($Control) {
+        '1001' { return @('- Build: ' + (Format-VbrFindingScalar $value)) }
+        { $_ -in @('2001','4001','4010','2013') } {
+            return @('- ' + (Format-VbrFindingBoolean $value 'Enabled' 'Disabled'))
+        }
+        { $_ -in @('2002','2010','2011') } {
+            $unit = Get-VbrField $Row @('Unit')
+            if ($Control -eq '2002') { $unit = 'RestorePoints' }
+            $display = if ($unit -ceq 'Days') { '**Days**' } elseif ($unit -ceq 'RestorePoints') { '**Restore points**' } else { '_Not verifiable_' }
+            $result = @(('- Retention mode: ' + $display), ('- Configured quantity: ' + (Format-VbrFindingScalar $value)))
+            if (($Control -eq '2010' -and $unit -ceq 'RestorePoints') -or ($Control -eq '2011' -and $unit -ceq 'Days')) {
+                $result += '- **Not comparable to this control:** the configured retention mode uses a different unit. Days and restore-point counts are not interchangeable.'
+            }
+            return $result
+        }
+        { $_ -in @('1002','3004') } {
+            $result = @(('- Repository: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('Online')) 'Online' 'Offline')),
+                ('- Components: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('OutOfDate')) 'Out of date' 'Current')))
+            if ($Control -eq '3004') { $result += @(('- Free space (API GB): ' + (Format-VbrFindingScalar (Get-VbrField $Row @('FreeGB')))), ('- Free space (%): ' + (Format-VbrFindingScalar (Get-VbrField $Row @('FreePercent'))))) }
+            return $result
+        }
+        { $_ -in @('2003','2012') } {
+            if ($Control -eq '2003') { $result = @(('- Scheduling: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('Enabled')) 'Enabled' 'Disabled')), ('- Day-based schedule: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('DailyEnabled')) 'Enabled' 'Disabled'))) }
+            else {
+                $disabled = Get-VbrField $Row @('Disabled')
+                $enabled = if ($disabled -is [bool]) { -not $disabled } else { $null }
+                $result = @(('- Job: ' + (Format-VbrFindingBoolean $enabled 'Enabled' 'Disabled')), ('- Day-based schedule: ' + (Format-VbrFindingBoolean $value 'Enabled' 'Disabled')), ('- Automatic execution: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('Automatic')) 'Enabled' 'Disabled')))
+            }
+            $days = @(Get-VbrField $Row @('ScheduledDays'))
+            $result += '- Scheduled weekdays:'
+            $result += Get-VbrFindingWeekdayGrid -Days $days
+            return $result
+        }
+        '3001' { return @(('- Correlated restore-point age (hours): ' + (Format-VbrFindingScalar (Get-VbrField $Row @('AgeHours')))), ('- Latest correlated restore point (UTC): ' + (Format-VbrFindingScalar (Get-VbrField $Row @('PointTime'))))) }
+        '3002' { return @(('- Terminal result: ' + (Format-VbrFindingScalar (Get-VbrField $Row @('Result')))), ('- Canceled: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('Canceled')))), ('- Completed (UTC): ' + (Format-VbrFindingScalar (Get-VbrField $Row @('EndTime'))))) }
+        '3003' {
+            if ((Get-VbrField $Row @('NoActiveSessions')) -eq $true) { return @('- No active backup sessions in the visible expected-job history.') }
+            $hours = Get-VbrField $Row @('RunningHours')
+            if ($null -ne $hours) { return @('- Active duration (hours): ' + (Format-VbrFindingScalar $hours)) }
+            return @($(if ($Verdict.Status -eq 'Pass') { '- No active backup sessions in the visible expected-job history.' } else { '- Active duration (hours): _Not verifiable_' }))
+        }
+        '3005' {
+            $observed=Get-VbrField $Row @('ObservedTime')
+            $result=@('- Last successful backup age (hours): ' + (Format-VbrFindingScalar $value))
+            if ($null -ne $observed) { $result+=@('- Reported success timestamp (UTC): ' + (Format-VbrFindingScalar $observed)) }
+            return $result
+        }
+        {$_ -in @('3006','3007')} {
+            if ($Control -eq '3007' -and (Get-VbrField $Verdict @('Policy','RequiredRecoveryDays')) -eq 0) {
+                return @('- UTC-date coverage policy: **Not configured (0 days)**.', '- Restore-point history: **Not collected** because no required lookback was configured.')
+            }
+            $names=Get-VbrField $Verdict @('JobNames')
+            $best=Get-VbrField $Row @('BestJobId')
+            $job=if(Test-VbrGuid $best){Format-VbrObjectIdentifier $best $names}else{'_Not verifiable_'}
+            $result=@('- Selected clean job history: '+$job)
+            if($Control -eq '3006'){$result+=@('- Listed points: '+(Format-VbrFindingScalar (Get-VbrField $Row @('AvailablePointCount'))))}
+            else{$result+=@(('- Covered complete UTC dates: '+(Format-VbrFindingScalar (Get-VbrField $Row @('CoveredDayCount')))),('- UTC window: '+(Format-VbrHistoryWindow $Row)))}
+            $result+=@('- Per-job histories (never summed): '+(Format-VbrHistoryCounts $Row $names $Control))
+            return $result
+        }
+        '4011' { return @(('- Application-aware setting: ' + (Format-VbrFindingBoolean $value 'Enabled' 'Disabled')), ('- Application classification: ' + (Format-VbrFindingBoolean (Get-VbrField $Row @('Classified')) 'Configured' 'Not configured'))) }
+        default { return @('- Current state: _Not verifiable_') }
+    }
+}
+
+function Get-VbrFindingRequiredLines {
+    param([string]$Control, $Policy, [string]$Fallback)
+    if ($Policy -isnot [collections.IDictionary]) { return @('- ' + $(if ($Fallback) { $Fallback } else { 'The configured protection requirement must be verifiable.' })) }
+    switch ($Control) {
+        '1001' { return @(('- Build: at least **' + $Policy.MinimumVersion + '**'), '- Qualified family: **VBR 13.1**') }
+        '1002' { return @('- Repository: **Online**', '- Components: **Current**') }
+        { $_ -in @('2001','4001','4010','2013') } { return @('- **Enabled**') }
+        '2002' { return @('- Retention mode: **Restore points**', ('- Configured quantity: at least **' + $Policy.MinimumConfigurationBackupRestorePoints + '**')) }
+        { $_ -in @('2010','2011') } {
+            $unit = if ($Control -eq '2010') { 'Days' } else { 'Restore points' }
+            $minimum = if ($Control -eq '2010') { $Policy.MinimumRetentionDays } else { $Policy.MinimumRestorePoints }
+            return @(('- Retention mode: **' + $unit + '**'), ('- Configured quantity: at least **' + $minimum + '**'))
+        }
+        { $_ -in @('2003','2012') } {
+            $days = if ($Control -eq '2003') { $Policy.RequiredConfigurationBackupDays } else { $Policy.RequiredJobBackupDays }
+            if (-not (Test-VbrRequiredScheduleDays $days)) { return @('- Required weekday policy: _Invalid_') }
+            $result = if ($Control -eq '2003') { @('- Scheduling: **Enabled**', '- Day-based schedule: **Enabled**') } else { @('- Job: **Enabled**', '- Day-based schedule: **Enabled**', '- Automatic execution: **Enabled**') }
+            $result += '- Scheduled weekdays:'
+            $result += Get-VbrFindingWeekdayGrid -Days $days -Required
+            return $result
+        }
+        '3001' { return @(('- Correlated restore-point age (hours): at most **' + $Policy.MaximumRestorePointAgeHours + '**'), '- Correlated evidence for every expected job and protected object.') }
+        '3002' { return @('- Terminal result: **Success**', '- Canceled: **No**') }
+        '3003' { return @('- Active duration (hours): at most **' + $Policy.MaximumRunningSessionHours + '**') }
+        '3004' { return @('- Repository: **Online**', '- Components: **Current**', ('- Free space (API GB): at least **' + $Policy.MinimumFreeSpaceGB + '**'), ('- Free space (%): at least **' + $Policy.MinimumFreeSpacePercent + '**')) }
+        '3005' { return @('- Last successful backup age (hours): at most **' + $Policy.MaximumConfigurationBackupAgeHours + '**') }
+        '3006' { return @('- Listed points: at least **'+$Policy.MinimumAvailableRestorePoints+'** in one clean job history.', '- Correlated evidence for every expected job and object; never sum jobs.') }
+        '3007' {
+            if($Policy.RequiredRecoveryDays -eq 0){return @('- Complete UTC-date policy: **Not configured**. Choose days explicitly; no daily expectation is inferred.')}
+            return @('- Covered complete UTC dates: **'+$Policy.RequiredRecoveryDays+'** before today in one clean job history.', '- Correlated evidence for every expected job and object; today is excluded.')
+        }
+        '4011' { return @('- Application-aware setting: **Enabled**', '- Application classification: **Configured**') }
+        default { return @('- ' + $Fallback) }
+    }
+}
+
+function Format-VbrFindingTableIdentifier {
+    param([string]$Id,$Names)
+    $text=Format-VbrObjectIdentifier $Id $Names
+    if((Test-VbrGuid $Id) -and $text.StartsWith('**')) {
+        return $text.Replace((' (Object ID: `'+$Id+'`)'),(' (`'+([guid]$Id).ToString('N').Substring(24)+'`)'))
+    }
+    return $text
+}
+
+function ConvertTo-VbrFindingTableCell {
+    param([string[]]$Lines)
+    $parts=@()
+    $week=@('Mo','Tu','We','Th','Fr','Sa','Su')
+    foreach($line in $Lines) {
+        if($line -match '^\|.*[✅❌🔎—].*\|$') {
+            $cells=@($line.Trim('|').Split('|')|ForEach-Object{$_.Trim()})
+            if($cells.Count -eq 7){
+                $marks=(0..6|ForEach-Object{$week[$_]+' '+$cells[$_]}) -join ' '
+                if($parts.Count -and $parts[-1] -eq 'Scheduled weekdays:'){$parts[-1]+=' '+$marks}else{$parts+=@($marks)}
+            }
+        } elseif($line.StartsWith('- ')) {
+            $parts+=@($line.Substring(2))
+        }
+    }
+    $text=($parts -join ' · ') -replace '[\r\n]+',' '
+    return [regex]::Replace($text,'(?<!\\)\|','\|')
+}
+
+function Format-VbrFindingRetentionText {
+    param($Unit,$Quantity,[switch]$Minimum)
+    $unitText=switch -CaseSensitive ($Unit){'Days'{'days'}'RestorePoints'{'restore points'}default{$null}}
+    $number=Get-VbrTypedNumber $Quantity
+    if(-not $unitText -or $number.State -ne 'Supported'){return '_Not verifiable_'}
+    $text='**'+$number.Value.ToString('0.##',[cultureinfo]::InvariantCulture)+' '+$unitText+'**'
+    if($Minimum){return 'at least '+$text}
+    return $text
+}
+
+function Get-VbrFindingWeekdayMarks {
+    param([object[]]$Days,[switch]$Required)
+    $grid=Get-VbrFindingWeekdayGrid -Days $Days -Required:$Required
+    return @($grid[3].Trim('|').Split('|')|ForEach-Object{$_.Trim()})
+}
+
+function Get-VbrFindingUsefulReason {
+    param([string]$Reason)
+    return ([regex]::Replace($Reason,'(?i)\s*Unresolved (?:objects|jobs)\s*=\s*0(?=\.?(?:\s|$))\.?','')).Trim().TrimEnd([char[]]';,')
+}
+
+function ConvertTo-VbrMultiFindingTable {
+    param([string]$Control,[object[]]$Rows,$Verdict,$Names)
+    $policy=Get-VbrField $Verdict @('Policy')
+    $required=@(Get-VbrFindingRequiredLines $Control $policy (Get-VbrField $Verdict @('PolicyDescription')))
+    $retention=$Control -in @('2010','2011')
+    $itemLabel=if($Control -in @('1002','3004')){'Repository'}elseif($Control -eq '3001'){'Item / associated jobs'}elseif($Control -in @('3002','3003')){'Job / session'}else{'Job'}
+    $lines=[collections.generic.List[string]]::new()
+    $lines.Add('### '+(Get-VbrFindingItemLabel $Control));$lines.Add('')
+    $lines.Add('**Current state / Required state**');$lines.Add('')
+    if($retention){
+        $lines.Add('| Job | Result | Retention |')
+        $lines.Add('| --- | --- | --- |')
+    }elseif($Control -eq '2012'){
+        $lines.Add('| Job | Result | Job enabled | Day-based schedule | Automatic execution | Mo | Tu | We | Th | Fr | Sa | Su |')
+        $lines.Add('| --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |')
+    }elseif($Control -eq '3004'){
+        $lines.Add('| Repository | Result | Availability | Components | Free space (API GB) | Free space (%) |')
+        $lines.Add('| --- | --- | --- | --- | ---: | ---: |')
+    }elseif($Control -eq '1002'){
+        $lines.Add('| Repository | Result | Availability | Components |');$lines.Add('| --- | --- | --- | --- |')
+    }elseif($Control -in @('2013','4010')){
+        $setting=if($Control -eq '2013'){'Health checks'}else{'Encryption'}
+        $lines.Add('| Job | Result | '+$setting+' |');$lines.Add('| --- | --- | --- |')
+    }elseif($Control -eq '4011'){
+        $lines.Add('| Job | Result | Application-aware processing | Application classification |');$lines.Add('| --- | --- | --- | --- |')
+    }elseif($Control -eq '3001'){
+        $lines.Add('| Protected object / expected identifier | Associated jobs | Result | Age (hours) | Latest restore point (UTC) |');$lines.Add('| --- | --- | --- | ---: | --- |')
+    }elseif($Control -eq '3002'){
+        $lines.Add('| Job | Session | Result | Terminal result | Canceled | Completed (UTC) |');$lines.Add('| --- | --- | --- | --- | --- | --- |')
+    }elseif($Control -eq '3003'){
+        $lines.Add('| Job | Session | Result | Activity | Duration (hours) |');$lines.Add('| --- | --- | --- | --- | ---: |')
+    }elseif($Control -in @('3006','3007')){
+        $label=if($Control -eq '3006'){'Listed points'}else{'Covered UTC dates'}
+        $lines.Add('| Protected object | Result | Selected clean job | '+$label+' | UTC window | Per-job histories |');$lines.Add('| --- | --- | --- | ---: | --- | --- |')
+    }else{
+        $lines.Add('| '+$itemLabel+' | Result | Current state | Required state |')
+        $lines.Add('| --- | --- | --- | --- |')
+    }
+    $ids=[collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $mismatch=$false
+    foreach($row in $Rows){
+        $id=Get-VbrField $row @('Id');$jobs=@(Get-VbrField $row @('JobIds')|Where-Object{Test-VbrGuid $_});$session=Get-VbrField $row @('SessionId')
+        $item=Format-VbrFindingTableIdentifier $id $Names
+        if($Control -eq '3001'){
+            $item=$(if($jobs.Count){'Protected object: '}else{'Expected identifier: '})+$item
+        }
+        $sessionText=if(Test-VbrGuid $session){Format-VbrFindingTableIdentifier $session $Names}else{'—'}
+        foreach($identifier in @($id)+@($jobs)+@($session)){if(Test-VbrGuid $identifier){$null=$ids.Add($identifier)}}
+        $status=switch([string](Get-VbrField $row @('ItemStatus'))){'Pass'{'✅ Passed'}'Fail'{'❌ Failed'}default{'🔎 Investigate'}}
+        $current=@(Get-VbrFindingCurrentLines $Control $row $Verdict)
+        if($Control -eq '3003' -and (Get-VbrField $row @('NoActiveSessions')) -ne $true -and $null -eq (Get-VbrField $row @('RunningHours'))){
+            $current=@('- Active duration (hours): _Not verifiable_')
+        }
+        if($retention){
+            $actual=Format-VbrFindingRetentionText (Get-VbrField $row @('Unit')) (Get-VbrField $row @('Value'))
+            $unit=if($Control -eq '2010'){'Days'}else{'RestorePoints'}
+            $minimum=if($Control -eq '2010'){Get-VbrField $policy @('MinimumRetentionDays')}else{Get-VbrField $policy @('MinimumRestorePoints')}
+            $target=Format-VbrFindingRetentionText $unit $minimum -Minimum
+            if($current.Count -gt 2){$actual+=' *Not comparable*';$mismatch=$true}
+            $cells=@($item,$status,$actual)
+        }elseif($Control -eq '2012'){
+            $disabled=Get-VbrField $row @('Disabled');$enabled=if($disabled -is [bool]){-not $disabled}else{$null}
+            $marks=Get-VbrFindingWeekdayMarks -Days @(Get-VbrField $row @('ScheduledDays'))
+            $cells=@($item,$status,(Format-VbrFindingBoolean $enabled 'Enabled' 'Disabled'),(Format-VbrFindingBoolean (Get-VbrField $row @('Value')) 'Enabled' 'Disabled'),(Format-VbrFindingBoolean (Get-VbrField $row @('Automatic')) 'Enabled' 'Disabled'))+@($marks)
+        }elseif($Control -eq '3004'){
+            $cells=@($item,$status,(Format-VbrFindingBoolean (Get-VbrField $row @('Online')) 'Online' 'Offline'),(Format-VbrFindingBoolean (Get-VbrField $row @('OutOfDate')) 'Out of date' 'Current'),(Format-VbrFindingScalar (Get-VbrField $row @('FreeGB'))),(Format-VbrFindingScalar (Get-VbrField $row @('FreePercent'))))
+        }elseif($Control -eq '1002'){
+            $cells=@($item,$status,(Format-VbrFindingBoolean (Get-VbrField $row @('Online')) 'Online' 'Offline'),(Format-VbrFindingBoolean (Get-VbrField $row @('OutOfDate')) 'Out of date' 'Current'))
+        }elseif($Control -in @('2013','4010')){
+            $cells=@($item,$status,(Format-VbrFindingBoolean (Get-VbrField $row @('Value')) 'Enabled' 'Disabled'))
+        }elseif($Control -eq '4011'){
+            $cells=@($item,$status,(Format-VbrFindingBoolean (Get-VbrField $row @('Value')) 'Enabled' 'Disabled'),(Format-VbrFindingBoolean (Get-VbrField $row @('Classified')) 'Configured' 'Not configured'))
+        }elseif($Control -eq '3001'){
+            $jobText=if($jobs.Count){(@($jobs|ForEach-Object{Format-VbrFindingTableIdentifier $_ $Names})-join ' · ')}else{'—'}
+            $cells=@($item,$jobText,$status,(Format-VbrFindingScalar (Get-VbrField $row @('AgeHours'))),(Format-VbrFindingScalar (Get-VbrField $row @('PointTime'))))
+        }elseif($Control -eq '3002'){
+            $cells=@($item,$sessionText,$status,(Format-VbrFindingScalar (Get-VbrField $row @('Result'))),(Format-VbrFindingBoolean (Get-VbrField $row @('Canceled'))),(Format-VbrFindingScalar (Get-VbrField $row @('EndTime'))))
+        }elseif($Control -eq '3003'){
+            $none=(Get-VbrField $row @('NoActiveSessions')) -eq $true
+            $hours=Get-VbrField $row @('RunningHours')
+            $activity=if($none){'**No active backup sessions**'}elseif($null -ne $hours){'**Active**'}else{'_Not verifiable_'}
+            $duration=if($none){'—'}else{Format-VbrFindingScalar $hours}
+            $cells=@($item,$sessionText,$status,$activity,$duration)
+        }elseif($Control -in @('3006','3007')){
+            $best=Get-VbrField $row @('BestJobId');$job=if(Test-VbrGuid $best){Format-VbrFindingTableIdentifier $best $Names}else{'—'}
+            $number=if($Control -eq '3006'){Get-VbrField $row @('AvailablePointCount')}else{Get-VbrField $row @('CoveredDayCount')}
+            $window=if($Control -eq '3006'){'—'}else{Format-VbrHistoryWindow $row}
+            $cells=@($item,$status,$job,(Format-VbrFindingScalar $number),$window,(Format-VbrHistoryCounts $row $Names $Control))
+        }else{
+            $cells=@($item,$status,(ConvertTo-VbrFindingTableCell $current),(ConvertTo-VbrFindingTableCell $required))
+        }
+        $safe=@($cells|ForEach-Object{[regex]::Replace(($_ -replace '[\r\n]+',' '),'(?<!\\)\|','\|')})
+        $lines.Add('| '+($safe -join ' | ')+' |')
+    }
+    if($Control -eq '2012'){
+        $marks=Get-VbrFindingWeekdayMarks -Days @(Get-VbrField $policy @('RequiredJobBackupDays')) -Required
+        $lines.Add('| **Required state** | — | **Enabled** | **Enabled** | **Enabled** | '+($marks -join ' | ')+' |')
+    }elseif($Control -eq '3004'){
+        $lines.Add('| **Required state** | — | **Online** | **Current** | at least '+(Format-VbrFindingScalar (Get-VbrField $policy @('MinimumFreeSpaceGB')))+' | at least '+(Format-VbrFindingScalar (Get-VbrField $policy @('MinimumFreeSpacePercent')))+' |')
+    }elseif($retention){
+        $lines.Add('| **Required state** | — | '+$target+' |')
+    }elseif($Control -eq '1002'){
+        $lines.Add('| **Required state** | — | **Online** | **Current** |')
+    }elseif($Control -in @('2013','4010')){
+        $lines.Add('| **Required state** | — | **Enabled** |')
+    }elseif($Control -eq '4011'){
+        $lines.Add('| **Required state** | — | **Enabled** | **Configured** |')
+    }elseif($Control -eq '3001'){
+        $lines.Add('| **Required state** | Every expected job | — | at most '+(Format-VbrFindingScalar (Get-VbrField $policy @('MaximumRestorePointAgeHours')))+' | Correlated restore-point evidence |')
+    }elseif($Control -eq '3002'){
+        $lines.Add('| **Required state** | Latest terminal session | — | **Success** | **No** | — |')
+    }elseif($Control -eq '3003'){
+        $lines.Add('| **Required state** | — | — | No sessions exceeding the limit | at most '+(Format-VbrFindingScalar (Get-VbrField $policy @('MaximumRunningSessionHours')))+' |')
+    }elseif($Control -in @('3006','3007')){
+        $minimum=if($Control -eq '3006'){'at least '+(Format-VbrFindingScalar $policy.MinimumAvailableRestorePoints)}else{Format-VbrFindingScalar $policy.RequiredRecoveryDays}
+        $window=if($Control -eq '3006'){'—'}else{Format-VbrHistoryWindow $Rows[0]}
+        $lines.Add('| **Required state** | — | One single-job history | '+$minimum+' | '+$window+' | Never summed across jobs |')
+    }
+    if($Control -eq '2012'){$lines.Add('');$lines.Add('Weekday marks: ✅ Scheduled/required · ❌ Not scheduled · — Not required · 🔎 Not verifiable.')}
+    if($mismatch){$lines.Add('');$lines.Add('**Not comparable to this control:** Days and restore-point counts are not interchangeable.')}
+    if($ids.Count){
+        $lines.Add('');$lines.Add('**Full identifiers**');$lines.Add('')
+        foreach($identifier in $ids){$lines.Add('- '+(Format-VbrObjectIdentifier $identifier $Names))}
+    }
+    if($Verdict.Status -ne 'Pass'){$lines.Add('');$lines.Add('**Explanation:** '+(Get-VbrFindingUsefulReason $Verdict.Reason))}
+    return $lines -join "`n"
+}
+
+function ConvertTo-VbrReadableFinding {
+    param([Parameter(Mandatory)]$Verdict)
+    $control = [string](Get-VbrField $Verdict @('Control'))
+    $names = Get-VbrField $Verdict @('JobNames')
+    $rows = [collections.generic.List[object]]::new()
+    $displayed = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in @($Verdict.Measured)) { if ($null -ne $row) { $rows.Add($row); $id=Get-VbrField $row @('Id'); if (Test-VbrGuid $id) { $null=$displayed.Add($id) } } }
+    foreach ($id in $Verdict.ObjectIds) { if ((Test-VbrGuid $id) -and $displayed.Add($id)) { $rows.Add([pscustomobject]@{Id=$id}) } }
+    if (-not $rows.Count) { $rows.Add([pscustomobject]@{}) }
+    if($rows.Count -gt 1 -and $control -in @('1002','2010','2011','2012','2013','3001','3002','3003','3004','3006','3007','4010','4011')){
+        return ConvertTo-VbrMultiFindingTable -Control $control -Rows $rows.ToArray() -Verdict $Verdict -Names $names
+    }
+    $lines = [collections.generic.List[string]]::new()
+    foreach ($row in $rows) {
+        if ($lines.Count) { $lines.Add(''); $lines.Add('---'); $lines.Add('') }
+        $marker = ''
+        if ($rows.Count -gt 1) {
+            $marker = switch ([string](Get-VbrField $row @('ItemStatus'))) {
+                'Pass' { '✅ Passed — ' }
+                'Fail' { '❌ Failed — ' }
+                default { '🔎 Investigate — ' }
+            }
+        }
+        $lines.Add('### ' + $marker + (Get-VbrFindingItemLabel $control)); $lines.Add('')
+        $id=Get-VbrField $row @('Id'); $jobs=Get-VbrField $row @('JobIds'); $session=Get-VbrField $row @('SessionId')
+        if ($jobs) { foreach ($job in $jobs) { $lines.Add('- **Job:** ' + (Format-VbrObjectIdentifier $job $names)) } }
+        if (Test-VbrGuid $id) { $lines.Add('- **' + $(if ($jobs) { 'Protected object' } elseif (Test-VbrGuid $session) { 'Job' } else { 'Item' }) + ':** ' + (Format-VbrObjectIdentifier $id $names)) }
+        if (Test-VbrGuid $session) { $lines.Add('- **Session:** ' + (Format-VbrObjectIdentifier $session $names)) }
+        $lines.Add(''); $lines.Add('**Current state**'); $lines.Add('')
+        foreach ($line in Get-VbrFindingCurrentLines $control $row $Verdict) { $lines.Add($line) }
+        $lines.Add(''); $lines.Add('**Required state**'); $lines.Add('')
+        foreach ($line in Get-VbrFindingRequiredLines $control (Get-VbrField $Verdict @('Policy')) (Get-VbrField $Verdict @('PolicyDescription'))) { $lines.Add($line) }
+    }
+    if ($Verdict.Status -ne 'Pass') { $lines.Add(''); $lines.Add('**Explanation:** ' + (Get-VbrFindingUsefulReason $Verdict.Reason)) }
+    return $lines -join "`n"
+}

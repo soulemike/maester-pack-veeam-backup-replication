@@ -1,1 +1,3 @@
-helpers/assets/*.svg -text
+pack/helpers/assets/*.svg -text
+pack/docs/coverage.md text eol=lf
+pack/catalog/*.json text eol=lf

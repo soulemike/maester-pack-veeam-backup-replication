@@ -1,0 +1,96 @@
+function Get-VbrControlScenario {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
+    )
+    # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
+    $now = [DateTimeOffset]::UtcNow
+    $jobId = '11111111-1111-1111-1111-111111111111'
+    $objectId = '22222222-2222-2222-2222-222222222222'
+    $backupId = '33333333-3333-3333-3333-333333333333'
+    $repositoryId = '44444444-4444-4444-4444-444444444444'
+    $sessionId = '66666666-6666-6666-6666-666666666666'
+    $job = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures/agent-windows.json') -Raw | ConvertFrom-Json
+    $job | Add-Member -NotePropertyName name -NotePropertyValue 'Synthetic backup job' -Force
+    $config = [pscustomobject]@{
+        isEnabled = $true; restorePointsToKeep = 14; encryption = [pscustomobject]@{ isEnabled = $true }
+        schedule = [pscustomobject]@{ isEnabled = $true; daily = [pscustomobject]@{ isEnabled = $true; dailyKind = 'Everyday' } }
+        lastSuccessfulBackup = [pscustomobject]@{ lastSuccessfulTime = $now.AddHours(-2).ToString('o') }
+    }
+    $repo = [pscustomobject]@{ id = $repositoryId; isOnline = $true; isOutOfDate = $false; capacityGB = 100; freeGB = 25 }
+    $backup = [pscustomobject]@{ id = $backupId; jobId = $jobId }
+    $point = [pscustomobject]@{ id='88888888-8888-8888-8888-888888888888'; backupId = $backupId; creationTime = $now.AddHours(-2).ToString('o') }
+    $session = [pscustomobject]@{ id = $sessionId; originalSessionId = $sessionId; jobId = $jobId
+        name = 'Synthetic backup session'
+        sessionType = 'BackupJob'; creationTime = $now.AddHours(-3).ToString('o')
+        endTime = $now.AddHours(-2).ToString('o'); state = 'Stopped'; result = [pscustomobject]@{ result = 'Success'; isCanceled = $false } }
+    $server = [pscustomobject]@{ vbrId = '55555555-5555-5555-5555-555555555555'; buildVersion = '13.1.2.57' }
+    $policy = @{ ExpectedJobIds = @($jobId); ExpectedRepositoryIds = @($repositoryId)
+        ExpectedProtectedObjectIds = @($objectId); ClassifiedApplicationJobIds = @($jobId)
+        MinimumVersion = [version]'13.1.2.57'; MinimumServerBuild = '13.1.2.57'
+        MinimumConfigurationBackupRestorePoints = 14; MaximumConfigurationBackupAgeHours = 48
+        MinimumRetentionDays = 14; MinimumRestorePoints = 14; MaximumRestorePointAgeHours = 26
+        MaximumRunningSessionHours = 12; MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20
+        WarningHandling = 'Investigate' }
+    $policy.MinimumAvailableRestorePoints=14;$policy.RequiredRecoveryDays=14
+    $history=@($point)
+    if($Control -in @('3006','3007')){
+        $history=@($point)+@(1..13|ForEach-Object{[pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=([DateTimeOffset]::new($now.UtcDateTime.Date,[TimeSpan]::Zero)).AddDays(-$_).AddHours(12).ToString('o')}})
+        if($Control -eq '3007'){$policy.RequiredRecoveryDays=3}
+        if($Outcome -eq 'Fail'){
+            if($Control -eq '3006'){$history=@($history|Select-Object -First 13)}
+            else{$missing=$now.UtcDateTime.Date.AddDays(-2);$history=@($history|Where-Object{([DateTimeOffset]$_.creationTime).UtcDateTime.Date -ne $missing})}
+        }
+        if($Outcome -eq 'Investigate'){$history[0].creationTime=$now.AddHours(1).ToString('o')}
+    }
+
+    if ($Outcome -ne 'Pass') {
+        switch ($Control) {
+            '1001' { $server.buildVersion = if ($Outcome -eq 'Fail') { '13.1.2.56' } else { $null } }
+            '1002' { $repo.isOnline = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '2001' { $config.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '2002' { $config.restorePointsToKeep = if ($Outcome -eq 'Fail') { 13 } else { $null } }
+            '2003' { $config.schedule.daily.dailyKind = if ($Outcome -eq 'Fail') { 'WeekDays' } else { $null } }
+            '2010' { $job.storage.retentionPolicy.quantity = if ($Outcome -eq 'Fail') { 13 } else { $null } }
+            '2011' {
+                $job.storage.retentionPolicy.type = 'RestorePoints'
+                $job.storage.retentionPolicy.quantity = if ($Outcome -eq 'Fail') { 13 } else { $null }
+            }
+            '2012' { $job.schedule.runAutomatically = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '2013' { $job.storage.advancedSettings.backupHealth.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '3001' {
+                if ($Outcome -eq 'Fail') { $point.creationTime = $now.AddHours(-27).ToString('o') }
+                else { $point.backupId = '77777777-7777-7777-7777-777777777777' }
+            }
+            '3002' { $session.result.result = if ($Outcome -eq 'Fail') { 'Failed' } else { 'Unknown' } }
+            '3003' {
+                $session.state = if ($Outcome -eq 'Fail') { 'Working' } else { 'Unrecognized' }
+                $session.endTime = $null
+                $session.creationTime = $now.AddHours($(if ($Outcome -eq 'Fail') { -13 } else { -2 })).ToString('o')
+            }
+            '3004' { $repo.freeGB = if ($Outcome -eq 'Fail') { 10 } else { $null } }
+            '3005' {
+                $config.lastSuccessfulBackup.lastSuccessfulTime = if ($Outcome -eq 'Fail') {
+                    $now.AddHours(-49).ToString('o')
+                } else { $now.AddHours(-2).ToString('yyyy-MM-ddTHH:mm:ss') }
+            }
+            '4001' { $config.encryption.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '4010' { $job.storage.advancedSettings.storageData.encryption.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
+            '4011' { $job.guestProcessing.appAwareProcessing.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
+        }
+    }
+    if ($Control -eq '2011' -and $Outcome -eq 'Pass') { $job.storage.retentionPolicy.type = 'RestorePoints' }
+    if ($Control -eq '3003' -and $Outcome -eq 'Pass') { $session.state = 'Working'; $session.endTime = $null }
+    $operations = @{
+        GetServerInfo = $server; GetConfigBackupOptions = $config
+        GetAllRepositories = @([pscustomobject]@{id=$repositoryId;name='Synthetic repository'})
+        GetAllBackupObjects = @([pscustomobject]@{id=$objectId;name='Synthetic protected computer'})
+        GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId })
+        GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
+        GetAllSessions = @($session)
+    }
+    [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
+        ExpectedStatus = $Outcome; Policy = $policy; Operations = $operations
+        JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
+}

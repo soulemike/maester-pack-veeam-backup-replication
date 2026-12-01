@@ -1,0 +1,20 @@
+{
+  "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
+  "Summary": "Read-only Veeam Backup & Replication 13.1 posture assessment with 19 controls. Discover candidate IDs, approve scope, then review actionable findings. See the compatibility guide for the exact validated configuration and limits.",
+  "Prerequisites": [
+    {"Text":"PowerShell 7.4+ and Maester 3.0.0-rc83; install the repository's /pack subfolder."},
+    {"Text":"VBR 13.1 REST API 1.3-rev2, a reachable approved HTTPS endpoint, trusted certificate and dedicated VBR integration account. VBR 13.1 prefers 443; 9419 remains compatible.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"}
+  ],
+  "Connect": {
+    "Steps":[{"Text":"Check the REST service, port and certificate, then connect using the approved VBR account.","Command":"Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net'; Credential = (Get-Credential); Profile = 'OperationalReader' }"}],
+    "Notes":["Backup Viewer is the reader profile; administrator-only checks Investigate without elevation. Separately approved administrator assessments require ComprehensiveAdministrator and AllowAdministrator.","REST is noninteractive: configure the approved integration account's service-account/MFA exception only. Keep human MFA enabled and passwords out of configuration."],
+    "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"
+  },
+  "Run": {
+    "Commands":[{"Text":"Select expected job, repository and protected-object IDs before running all VBR checks.","Command":"Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'"}],
+    "Notes":["Use the installed public Get-VbrInventory helper to find candidate IDs, then approve scope explicitly. Empty or incomplete scope is not implicit coverage of everything.","The public Invoke-VbrAssessment wrapper adds the Veeam icon and shares read evidence within a run. Current defaults include 14-day/point policies; align them with approved site requirements, not a desired pass rate."],
+    "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/baseline.md"
+  },
+  "AppOnly":{"Supported":false,"Text":"VBR uses its own password/refresh OAuth lifecycle. Microsoft Graph application credentials and Azure managed identity do not authenticate to VBR."},
+  "Support":{"Pack":"https://github.com/soulemike/maester-pack-veeam-backup-replication/issues"}
+}
