@@ -6,6 +6,8 @@ import tempfile
 import datetime as dt
 import json
 import zipfile
+import hashlib
+import shutil
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'lab/scripts'))
@@ -115,11 +117,28 @@ class RetainedAssessmentGuards(unittest.TestCase):
     def test_real_bundle_matches_exact_pack_shape_and_runtime_allowlist(self):
         with self.temp_folder() as temp:
             folder=pathlib.Path(temp)
-            with patch.object(retained.lab,'load_plan',return_value={}),patch.object(retained.lab,'private_json'):
-                bundle=retained.report_bundle(folder/'manifest.json')
+            repo_root=retained.lab.ROOT
             pack_root=retained.lab.PACK_ROOT
+            fixture_root=folder/'repository'
+            tools=fixture_root/'.tools';tools.mkdir(parents=True)
+            versions=json.loads((repo_root/'archive/qa/versions.json').read_text())
+            # Packaging needs bytes and pinned digests, not executable modules.
+            # Keep this offline guard independent of downloads or a local cache.
+            for name in ('Maester','Microsoft.Graph.Authentication','Pester'):
+                package=tools/f"{name}-{versions[name]['Version']}.nupkg"
+                with zipfile.ZipFile(package,'w') as archive:
+                    archive.writestr(name+'.nuspec','<package><metadata><id>'+name+'</id></metadata></package>')
+                versions[name]['Sha256']=hashlib.sha256(package.read_bytes()).hexdigest()
+            versions_path=fixture_root/'archive/qa/versions.json'
+            versions_path.parent.mkdir(parents=True)
+            versions_path.write_text(json.dumps(versions))
+            guest_root=fixture_root/'archive/lab/guest';guest_root.mkdir(parents=True)
+            for name in ('Invoke-RetainedAssessment.ps1','Invoke-NativeAssessment.ps1'):
+                shutil.copyfile(repo_root/'archive/lab/guest'/name,guest_root/name)
+            with patch.object(retained.lab,'ROOT',fixture_root),patch.object(retained.lab,'PACK_ROOT',pack_root), \
+                 patch.object(retained.lab,'load_plan',return_value={}),patch.object(retained.lab,'private_json'):
+                bundle=retained.report_bundle(folder/'manifest.json')
             expected={'pack/'+p.relative_to(pack_root).as_posix() for p in pack_root.rglob('*') if p.is_file()}
-            versions=json.loads((retained.lab.ROOT/'archive/qa/versions.json').read_text())
             expected.update({'guest/Invoke-RetainedAssessment.ps1','guest/Invoke-NativeAssessment.ps1','versions.json'})
             expected.update({'runtime/'+name+'.nupkg' for name in ('Maester','Microsoft.Graph.Authentication','Pester')})
             with zipfile.ZipFile(bundle) as archive:
@@ -128,10 +147,18 @@ class RetainedAssessmentGuards(unittest.TestCase):
                 self.assertIn('pack/tests/suite.json',expected)
                 self.assertEqual(json.loads(archive.read('versions.json'))['Maester']['Version'],'3.0.0')
                 for name in ('Maester','Microsoft.Graph.Authentication','Pester'):
-                    import hashlib
                     self.assertEqual(hashlib.sha256(archive.read('runtime/'+name+'.nupkg')).hexdigest(),versions[name]['Sha256'])
                 self.assertFalse(any(x.startswith('guest/') and x not in
                     ('guest/Invoke-RetainedAssessment.ps1','guest/Invoke-NativeAssessment.ps1') for x in expected))
+            with patch.object(retained.lab,'ROOT',fixture_root),patch.object(retained.lab,'PACK_ROOT',pack_root), \
+                 patch.object(retained.lab,'load_plan',return_value={}),patch.object(retained.lab,'private_json'):
+                package=tools/f"Maester-{versions['Maester']['Version']}.nupkg"
+                package.write_bytes(b'corrupt runtime fixture')
+                with self.assertRaisesRegex(RuntimeError,'Lab.RuntimePackageIntegrity'):
+                    retained.report_bundle(folder/'manifest.json','-00000001')
+                package.unlink()
+                with self.assertRaisesRegex(RuntimeError,'Lab.RuntimePackageIntegrity'):
+                    retained.report_bundle(folder/'manifest.json','-00000002')
 
     def test_service_class_policy_must_partition_approved_ids(self):
         scope = {'JobIds': [f'00000000-0000-0000-0000-{n:012x}' for n in (1,2,3)]}
