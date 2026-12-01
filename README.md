@@ -3,7 +3,7 @@
 Read-only community Maester Pack with **22 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
-[Demo](./mp.vbr.gif)
+![Demo](./mp.vbr.gif)
 
 ## 1. Prepare
 
