@@ -17,6 +17,11 @@ Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
 ```
 
+`Connect-Maester` prompts for your **VBR account username and password**; no
+credential variable is needed. Use the approved VBR integration account, not
+your Azure or Microsoft 365 credentials. For unattended runs, see
+[supplying credentials](docs/setup.md#supplying-credentials).
+
 Review Maester's pack approval prompt before allowing its code to run.
 `VBR` selects the installed pack when running tests; installation still needs
 the repository source. This repository currently has no releases, so a first

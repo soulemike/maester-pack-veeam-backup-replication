@@ -21,7 +21,9 @@ The second downloads and checks the pack; review its approval prompt. The third
 connects to the VBR API and prompts for credentials. The last creates the report.
 If the pack is blocked by cooldown, use the instructions below before continuing.
 
-Credentials are prompted for; the default profile is **OperationalReader**.
+On a fresh connection, `Connect-Maester` prompts for the **VBR account username
+and password** when `Credential` is omitted. You do not need to define a
+credential variable for this interactive run. The default profile is **OperationalReader**.
 No `$config` variable, wrapper or helper loading is required. Maester uses its
 defaults and any saved configuration. Without declared scope, job/repository
 checks Investigate; the default reader also Investigates administrator-only
@@ -189,7 +191,17 @@ For an explicitly approved temporary certificate diagnostic, add
 Warnings and findings then identify unverified transport. Reconnect without it
 after correcting trust. Do not persist the bypass or use it as the normal setup.
 
-Connect Maester after the endpoint, trust, and identity are approved:
+## Supplying credentials
+
+For an interactive run, omit `Credential` and enter the approved VBR account's
+username and password at the prompt. The connector does not automatically use
+your signed-in Windows, Azure or Microsoft 365 identity.
+
+For unattended runs, retrieve a **PSCredential** from your approved secret
+manager and pass it as `Credential` inside `-ServiceSetting`. Supplying it avoids
+the credential prompt; do not put passwords in scripts or configuration files.
+
+To supply a credential explicitly in an interactive session:
 
 ```powershell
 $credential = Get-Credential
