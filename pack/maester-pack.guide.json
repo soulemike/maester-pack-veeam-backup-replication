@@ -1,8 +1,8 @@
 {
   "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
-  "Summary": "Read-only Veeam Backup & Replication 13.1 assessment with 22 controls on Maester 3.0.0 GA. Install, connect and run Invoke-Maester with defaults; declare scope, hypervisor tag preference, service classes and a catch-all job afterward.",
+  "Summary": "Install the latest stable Maester, install this VBR pack from its GitHub /pack source, connect to the VBR API, and run Invoke-Maester to generate a report. Declare scope and customize policy afterward. See compatibility for validated versions.",
   "Prerequisites": [
-    {"Text":"PowerShell 7.4+ and Maester 3.0.0 GA; install the repository's /pack subfolder and review the setup steps."},
+    {"Text":"PowerShell 7.4+ and Maester 3+. Install-PSResource -Name Maester -Scope CurrentUser selects the latest stable module. Install this community pack using its GitHub /pack source; VBR is its run selector, not an install alias.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#pack-installation-and-cooldown"},
     {"Text":"VBR 13.1 REST API 1.3-rev2, a reachable approved HTTPS endpoint, trusted certificate and dedicated VBR integration account. VBR 13.1 prefers 443; 9419 remains compatible.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"}
   ],
   "Connect": {

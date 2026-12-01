@@ -10,14 +10,19 @@ trusted HTTPS endpoint on **VBR 13.1**. Replace the example server below.
 The install commands are one-time setup; skip them if already installed.
 
 ```powershell
-Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -IncludeRecent
+# Install the latest stable Maester and the VBR checks.
+Install-PSResource -Name Maester -Scope CurrentUser
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
+# Connect to your VBR server; enter credentials when prompted.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
 ```
 
-Maester prompts for credentials and pack approval. `-IncludeRecent` allows
-immediate installation before its commit cooldown expires. Use `:9419` if that
-is your configured API port instead of 443. Connection problems? See [setup](docs/setup.md).
+Review Maester's pack approval prompt before allowing its code to run.
+`VBR` selects the installed pack when running tests; installation still needs
+the repository source. This repository currently has no releases, so a first
+installation encounters Maester's cooldown. See [pack installation help](docs/setup.md#pack-installation-and-cooldown)
+for waiting or a reviewed exception.
+For API ports, certificates and account setup, see [connection setup](docs/setup.md#rest-endpoint-and-tls).
 
 ## 2. Run
 
@@ -25,8 +30,8 @@ is your configured API port instead of 443. Connection problems? See [setup](doc
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
-No wrapper, helper loading, `$config` variable, or `-Config` argument is required.
-Maester uses defaults and any saved configuration, then generates the report.
+This runs only the VBR checks and generates an HTML report using defaults and
+saved configuration. No wrapper or `$config` variable is required.
 
 ## 3. Read the results
 
@@ -38,10 +43,22 @@ with **Required state**.
 - **Investigate:** scope/policy is missing, evidence is unclear, or administrator access is needed.
 - **Error:** collection or execution failed; use [troubleshooting](docs/troubleshooting.md).
 
-A first run with the default reader account can return **Investigate for every
-control**: job/repository checks need declared scope, and server-level checks
-need separately approved administrator evidence. This is not proof that all
-resources are protected. Skipped/NotRun are not passes either.
+If every result is **Investigate**, [declare the intended scope](docs/baseline.md)
+and review [account permissions](docs/setup.md#vbr-identity). A first reader
+run with no scope can have this outcome. Passing a rule does not prove that every
+asset is protected or that a restore will succeed.
+
+## Command help
+
+For examples and parameter descriptions, use PowerShell's help:
+
+```powershell
+Get-Help Install-MtPack -Examples
+Get-Help Invoke-Maester -Full
+```
+
+Use the same commands with `Install-PSResource` or `Connect-Maester` to learn
+about installation or connection options.
 
 ## Next steps
 

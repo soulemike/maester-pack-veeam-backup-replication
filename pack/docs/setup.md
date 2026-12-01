@@ -1,6 +1,8 @@
 # Setup
 
-Use PowerShell 7.4 or newer, Maester **3.0.0 GA**, and VBR 13.1 with REST API `1.3-rev2`. The pack's minimum-build baseline is `13.1.2.57`; verify current Veeam patch guidance and your edition before deployment. See [compatibility](compatibility.md) for qualification limits.
+Use PowerShell **7.4+** and VBR **13.1 / REST 1.3-rev2**. Install the latest stable
+Maester; [compatibility](compatibility.md) lists the versions actually validated
+and the pack's minimum-build policy.
 
 ## Minimum install, connection and run
 
@@ -8,13 +10,16 @@ In a fresh PowerShell session, install Maester and the repository's `pack`
 subfolder, connect to the approved endpoint, and run:
 
 ```powershell
-Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -IncludeRecent
+Install-PSResource -Name Maester -Scope CurrentUser
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
-`-IncludeRecent` opts into a recent commit before the standard cooldown has expired; inspect and accept any risk prompt interactively. Do not use automatic high-risk acceptance. For an existing Maester project, keep its existing project setup and install the pack into that project. The subfolder source is important: the repository root is not the pack.
+The first command installs the latest stable Maester for your user account.
+The second downloads and checks the pack; review its approval prompt. The third
+connects to the VBR API and prompts for credentials. The last creates the report.
+If the pack is blocked by cooldown, use the instructions below before continuing.
 
 Credentials are prompted for; the default profile is **OperationalReader**.
 No `$config` variable, wrapper or helper loading is required. Maester uses its
@@ -24,13 +29,54 @@ checks. A completely unconfigured reader run can therefore produce 22
 Investigate results. Add scope or separately approved administrator evidence
 afterward to obtain evaluated findings—not an automatic assessment of all assets.
 
+## Upgrades and existing installations
+
 For Maester 2.x, follow the [official upgrade guide](https://maester.dev/docs/upgrading-from-2x)
 before installing 3.x. Restart PowerShell after changing module versions so a
 previously loaded prerelease cannot silently remain active. `Get-Module Maester`
-should show version **3.0.0** from the intended installation.
+shows the version loaded in the current session.
 
-If several module versions are installed, explicitly load the validated one in
-that fresh session with `Import-Module Maester -RequiredVersion '3.0.0'`.
+To reproduce the validated engine instead of using the latest stable release,
+install with `Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser`
+and load it with `Import-Module Maester -RequiredVersion '3.0.0'` in a fresh session.
+This version pin is optional, not a first-run requirement.
+
+If the pack was previously installed from the repository root, reinstall using
+the `/pack` source above. Let Maester update its configuration and lock files;
+do not edit pinned files by hand.
+
+## Pack installation and cooldown
+
+**Why not `Install-MtPack -Source VBR`?** In Maester 3.0.0, short-name community
+pack installation is not supported. `VBR` works with `Invoke-Maester -Pack VBR`
+after installation. `Install-MtPack` needs this repository's `/pack` source;
+using the repository root would include the archive and miss the manifest.
+
+**Why omit `@main`?** With no branch or version specified, Maester chooses a
+stable release when available, otherwise the repository's default branch.
+
+This repository currently has no GitHub releases. A fresh computer therefore
+sees the branch commit for the first time and must wait through cooldown, or
+use a deliberately reviewed exception. This is a distribution-policy constraint,
+not an API or credential problem. An immutable release older than the cooldown
+would allow immediate first installation without `-IncludeRecent`.
+
+**If Maester reports a cooldown:** do not treat it as a connection failure.
+The default policy waits 72 hours. For a branch or a mutable release, that clock
+starts when your computer first sees the commit—not when GitHub says it was
+published. Only an eligible immutable release can use its publication age.
+
+Wait for the reported cooldown and retry the same source. If you have reviewed
+the source and deliberately accept installing it sooner, use:
+
+```powershell
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack' -IncludeRecent
+```
+
+`-IncludeRecent` bypasses cooldown only; pack verification and approval still
+apply. Do not disable pack policy or automatically accept high risk to suppress
+an installation error. Use `Get-Help Install-MtPack -Examples` or
+`Get-Help Install-MtPack -Full` for source, version and policy options.
 
 ### Optional: project-local installation
 
@@ -39,7 +85,7 @@ If you want a separate assessment directory and project-local pack registration:
 ```powershell
 New-Item -ItemType Directory -Path './Assessment' -Force | Out-Null
 Set-Location './Assessment'
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -Scope Project -IncludeRecent
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack' -Scope Project
 ```
 
 With no explicit `-Scope`, Maester uses an existing project configuration when

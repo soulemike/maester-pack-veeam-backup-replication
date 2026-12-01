@@ -7,7 +7,7 @@ This community pack is not affiliated with or endorsed by Veeam Software. Compat
 | Component | Documented target | Notes |
 | --- | --- | --- |
 | PowerShell | 7.4 or newer | Required by the setup instructions. |
-| Maester | **3.0.0 GA** | Install with `Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser`; import that exact version. 3.1 previews are not the validated GA target. |
+| Maester | **3.0.0 GA validated; Maester 3+ required** | Getting started installs the latest stable module without a version pin. Use `-Version '3.0.0'` only to reproduce the validated engine; later versions are not automatically claimed as tested. |
 | VBR | 13.1; pack minimum-build baseline `13.1.2.57` | Recheck current Veeam patch guidance, edition features, and licensing before use. The baseline is a dated policy value, not a vendor support statement. |
 | REST API | `1.3-rev2` | VBR 13.1 prefers HTTPS 443; 9419 remains backward compatible. Confirm the listener configured at the site. |
 
@@ -72,10 +72,14 @@ This pack targets the VBR REST API. It does not target Veeam Backup Enterprise M
 The pack is in the repository's `pack` subfolder. For a new project, use the documented source:
 
 ```powershell
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -Scope Project -IncludeRecent
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack' -Scope Project
 ```
 
-`-IncludeRecent` opts in to a commit newer than the normal cooldown window. Review and accept risk prompts interactively; do not automatically accept high risk. The source identifies the repository's current `main` subfolder, not a fixed release or commit qualification. Existing projects should use `Install-MtPack` to update the source through the supported workflow; the old root-level manifest location has moved under `pack`. Do not edit a lock file by hand. If preserving an older pinned commit, verify the installed source and behavior before changing it.
+With no ref specified, Maester selects a stable release when available, otherwise
+the default branch. This does not pin a previously validated commit. If cooldown
+blocks installation, follow [install help](setup.md#pack-installation-and-cooldown);
+`-IncludeRecent` is an explicit exception, not the normal command. Use `Install-MtPack`
+to migrate old root-level sources to `/pack`, rather than editing lock files by hand.
 
 See [setup](setup.md) for installation, identity, and connection steps and [troubleshooting](troubleshooting.md) for first-line checks.
 
