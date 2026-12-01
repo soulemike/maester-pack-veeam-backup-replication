@@ -14,7 +14,11 @@ The install commands are one-time setup; skip them if already installed.
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 # Connect to your VBR server; enter credentials when prompted.
-Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    Server = 'https://vbr.example.net'
+    Profile = 'ComprehensiveAdministrator'
+    AllowAdministrator = $true
+}
 ```
 
 `Connect-Maester` prompts for your **VBR account username and password**; no
