@@ -151,6 +151,12 @@ def local_exact_bundle_preflight(bundle, path):
             if any(PurePosixPath(x.filename).is_absolute() or '..' in PurePosixPath(x.filename).parts for x in archive.infolist()):
                 raise RuntimeError('Lab.UnsafePreflightPackage')
             archive.extractall(modules/name)
+    catalog=json.loads((root/'pack/catalog/coverage.json').read_text())
+    expected_ids=[row['TestId'] for row in catalog['Controls']]
+    actual_ids=[file.stem.removeprefix('Test.') for file in (root/'pack/tests').glob('Test.MP.VBR.*.ps1')]
+    if not expected_ids or len(set(expected_ids))!=len(expected_ids) or set(expected_ids)!=set(actual_ids):
+        raise RuntimeError('Lab.GaLocalInstallMismatch')
+    expected_count=len(expected_ids)
     script=("$ErrorActionPreference='Stop';"
         f"Import-Module '{modules}/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1' -Force;"
         f"Import-Module '{modules}/Pester/Pester.psd1' -Force;"
@@ -160,16 +166,16 @@ def local_exact_bundle_preflight(bundle, path):
         f"Set-Location '{root}';Install-MtPack -Source '{root}/pack' -Scope Project -NonInteractive -AcceptRisk High -IncludeRecent|Out-Null;"
         "$version=[string](Get-Module Maester).Version;"
         f"$testCount=@(Get-ChildItem '{root}/pack/tests' -Filter 'Test.MP.VBR.*.ps1' -File).Count;"
-        "if($version -cne '3.0.0' -or $testCount -ne 21){throw 'Lab.GaLocalInstallMismatch'};"
+        f"if($version -cne '3.0.0' -or $testCount -ne {expected_count}){{throw 'Lab.GaLocalInstallMismatch'}};"
         "[pscustomobject]@{State='Installed';Engine=$version;TestCount=$testCount}|ConvertTo-Json -Compress")
     output=e2e.local(['pwsh','-NoProfile','-NonInteractive','-Command',script],240,
                      diagnostic_path=folder/'local-ga-preflight-error.json')
     try:rows=[json.loads(line) for line in output.splitlines() if line.startswith('{')]
     except ValueError:rows=[]
-    if len(rows)!=1 or rows[0]!={'State':'Installed','Engine':'3.0.0','TestCount':21}:
+    if len(rows)!=1 or rows[0]!={'State':'Installed','Engine':'3.0.0','TestCount':expected_count}:
         raise RuntimeError('Lab.GaLocalInstallMismatch')
     lab.private_json(folder/'local-ga-preflight-receipt.json',{'bundleSha256':hashlib.sha256(bundle.read_bytes()).hexdigest(),
-        'engine':'3.0.0','tests':21,'installed':True})
+        'engine':'3.0.0','tests':expected_count,'installed':True})
 
 
 def new_window(source, policy=None, hours=2):
@@ -262,9 +268,9 @@ def validate_complete_native_report(summary, catalog, test_ids):
     except (KeyError, TypeError, ValueError):
         raise RuntimeError('Lab.RetainedNativeReportIncomplete') from None
     if (summary.get('ErrorCode') is not None or summary.get('AllControlsExecuted') is not True or
-        summary.get('NativeMaesterVersion') != '3.0.0' or summary.get('AllControlCount') != 21 or
-        len(ids) != 21 or len(set(ids)) != 21 or set(ids) != set(test_ids) or
-        len(results) != 21 or len({item[0] for item in results}) != 21 or
+        summary.get('NativeMaesterVersion') != '3.0.0' or summary.get('AllControlCount') != len(ids) or
+        not ids or len(set(ids)) != len(ids) or len(test_ids) != len(ids) or set(ids) != set(test_ids) or
+        len(results) != len(ids) or len({item[0] for item in results}) != len(ids) or
         {item[0] for item in results} != set(ids) or
         any(item[1] not in ('Passed','Failed','Investigate','Error') for item in results)):
         raise RuntimeError('Lab.RetainedNativeReportIncomplete')
@@ -579,7 +585,7 @@ def run(path):
             reader_matrix=reader.get('ReaderAllControlMatrix',[])
             if reader.get('ReaderReportComplete') is True:
                 if (reader.get('ReaderAllControlsExecuted') is not True or not isinstance(reader_matrix,list) or
-                    len(reader_matrix)!=21 or {row.get('Id') for row in reader_matrix}!={row['TestId'] for row in catalog['Controls']} or
+                    len(reader_matrix)!=len(catalog['Controls']) or {row.get('Id') for row in reader_matrix}!={row['TestId'] for row in catalog['Controls']} or
                     any(row.get('Result') not in ('Passed','Failed','Investigate','Error') for row in reader_matrix)):
                     raise RuntimeError('Lab.RetainedReaderReceiptInvalid')
             elif (reader.get('ReaderErrorCode') not in ('Lab.ReaderAssessmentIncomplete',) and

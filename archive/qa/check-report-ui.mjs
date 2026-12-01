@@ -51,7 +51,7 @@ try {
       if (!hasComparison) throw new Error(`${test.Id}: unexpected finding table`);
       if (await tables.count() !== 1) throw new Error(`${test.Id}: expected one multi-item comparison table`);
       const rowCount = await tables.locator('tbody tr').count();
-      const optOut = ['MP.VBR.2014', 'MP.VBR.2015'].includes(test.Id) && test.Result === 'Investigate' && rowCount === 1;
+      const optOut = ['MP.VBR.2014', 'MP.VBR.2015', 'MP.VBR.2016'].includes(test.Id) && test.Result === 'Investigate' && rowCount === 1;
       const minimumRows = test.Id === 'MP.VBR.2014' ? 2 : 3;
       if (!optOut && rowCount < minimumRows) throw new Error(`${test.Id}: comparison table has too few evaluated items plus the required row`);
       if (!optOut && !/✅ Passed|❌ Failed|🔎 Investigate/u.test(await tables.innerText())) throw new Error(`${test.Id}: missing per-item results`);

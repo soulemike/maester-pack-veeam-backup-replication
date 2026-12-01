@@ -9,7 +9,7 @@ try {
   const findings = [];
   for (const file of process.argv.slice(2)) {
     const data = JSON.parse(fs.readFileSync(file.replace(/\.html$/, '.json'), 'utf8'));
-    const selected = data.Tests.filter(test => /^MP\.VBR\.201[45]$/.test(test.Id) && test.Result === 'Passed');
+    const selected = data.Tests.filter(test => /^MP\.VBR\.201[456]$/.test(test.Id) && test.Result === 'Passed');
     if (selected.length !== 1) throw new Error('Expected one configured, passing design control');
     const page = await browser.newPage();
     try {
@@ -26,7 +26,7 @@ try {
       findings.push({ File: file, RenderedTables: await tables.count(), Verified: true });
     } finally { await page.close(); }
   }
-  if (findings.length !== 2) throw new Error('Expected both job-design reports');
+  if (findings.length !== 4) throw new Error('Expected four configured job-design reports');
   fs.writeFileSync('.tools/ga-job-design-ui.json', JSON.stringify(findings, null, 2));
-  console.log('Browser verified both configured job-design tables and full identifiers.');
+  console.log('Browser verified four configured job-design tables and full identifiers.');
 } finally { await browser.close(); }

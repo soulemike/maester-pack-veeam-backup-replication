@@ -110,5 +110,6 @@ function ConvertTo-VbrJobCapability {
         Daily = $daily; ScheduleDays = $scheduleDays; Automatic = $auto; Disabled = $disabled
         ApplicationAware = Get-VbrTypedBoolean (Get-VbrField $Job @('guestProcessing', 'appAwareProcessing', 'isEnabled'))
         VmwareSelection = $(if ($family -eq 'VMware') { Get-VbrVmwareSelection $Job } else { $null })
+        HypervisorSelection = $(if ($family -in @('VMware','HyperV')) { Get-VbrHypervisorSelection $Job $family } else { $null })
     }
 }

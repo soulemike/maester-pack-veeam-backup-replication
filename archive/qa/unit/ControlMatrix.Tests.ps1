@@ -44,6 +44,62 @@ function InvokeVbrControlMatrixTests {
             $script:details[0].Investigate | Should -Be ($Outcome -eq 'Investigate')
             $script:details[0].Result | Should -Not -Match 'SENTINEL_|\\bAccessToken\\b'
         }
+        It 'does not collect on an unconfigured or malformed catch-all designation' {
+            $script:scenario=Get-VbrControlScenario 2016 Pass
+            foreach($policy in @(@{},@{CatchAllJobName='  '},@{CatchAllJobId='bad-id'},
+                @{CatchAllJobId='{11111111-1111-1111-1111-111111111111}'},@{CatchAllJobName="bad`nname"})) {
+                $script:details=@()
+                (Invoke-VbrNativeControl 2016 $policy)|Should -BeNullOrEmpty
+                $script:details[0].Investigate|Should -BeTrue
+            }
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
+        }
+        It 'keeps the private catch-all resolver unconfigured without a discovery request' {
+            (Get-VbrDesignatedCatchAllJob).Verdict.Status|Should -Be 'Investigate'
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
+        }
+        It 'resolves an explicitly designated ID independently of expected-job scope' {
+            $script:scenario=Get-VbrControlScenario 2016 Pass
+            $policy=@{CatchAllJobId=$script:scenario.JobId.ToUpperInvariant();ExpectedJobIds=@('99999999-9999-9999-9999-999999999999')}
+            (Invoke-VbrNativeControl 2016 $policy)|Should -BeTrue
+            $policy.ExpectedJobIds[0]|Should -Be '99999999-9999-9999-9999-999999999999'
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetAllJobs'}
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetJob' -and $Parameters.id -ceq $script:scenario.JobId}
+        }
+        It 'resolves one literal exact name or canonical ID with one list and one detail request' {
+            $script:scenario=Get-VbrControlScenario 2016 Pass
+            $script:scenario.Operations.GetJob.name='Production * [backup]'
+            $script:scenario.Operations.GetAllJobs[0].name='Production * [backup]'
+            $script:details=@()
+            (Invoke-VbrNativeControl 2016 @{CatchAllJobName='production * [BACKUP]'})|Should -BeTrue
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetJob' -and $Parameters.id -ceq $script:scenario.JobId}
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetAllJobs'}
+        }
+        It 'rejects name collisions, absent IDs and mismatched selectors without a detail request' {
+            $script:scenario=Get-VbrControlScenario 2016 Pass
+            $script:scenario.Operations.GetAllJobs+=@([pscustomobject]@{id='99999999-9999-9999-9999-999999999999';name='SYNTHETIC BACKUP JOB'})
+            foreach($policy in @(@{CatchAllJobName='Synthetic backup job'},
+                @{CatchAllJobId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'},
+                @{CatchAllJobId=$script:scenario.JobId;CatchAllJobName='different'})) {
+                $script:details=@()
+                (Invoke-VbrNativeControl 2016 $policy)|Should -BeNullOrEmpty
+                $script:details[0].Investigate|Should -BeTrue
+            }
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0 -ParameterFilter{$OperationId -eq 'GetJob'}
+        }
+        It 'does not treat a detail rename race as configured catch-all protection' {
+            $script:scenario=Get-VbrControlScenario 2016 Pass
+            $script:scenario.Operations.GetJob.name='Renamed job'
+            (Invoke-VbrNativeControl 2016 @{CatchAllJobName='Synthetic backup job'})|Should -BeNullOrEmpty
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetJob'}
+        }
+        It 'generic hypervisor Unconfigured overrides legacy Tags without collecting' {
+            $script:scenario=Get-VbrControlScenario 2014 Pass
+            $policy=@{PreferredVmwareAssignment='Tags';PreferredHypervisorAssignment='Unconfigured';ExpectedJobIds=@($script:scenario.JobId)}
+            (Invoke-VbrNativeControl 2014 $policy)|Should -BeNullOrEmpty
+            $script:details[-1].Result|Should -Match 'Assignment preference: \*\*Not configured\*\*'
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
+        }
         It 'rejects collection permission errors for every control without leaking private error text' -ForEach @($cases | Where-Object Outcome -EQ Pass) {
             $script:scenario = Get-VbrControlScenario -Control $Control -Outcome Pass
             Mock Get-VbrAssessmentEvidence { throw 'VBR.PermissionDenied' }

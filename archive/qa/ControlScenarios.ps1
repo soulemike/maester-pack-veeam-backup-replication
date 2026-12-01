@@ -1,7 +1,7 @@
 function Get-VbrControlScenario {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','2014','2015','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
         [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
     )
     # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
@@ -49,6 +49,13 @@ function Get-VbrControlScenario {
         MaximumRunningSessionHours = 12; MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20
         WarningHandling = 'Investigate' }
     $policy.MinimumAvailableRestorePoints=14;$policy.RequiredRecoveryDays=14
+    if ($Control -eq '2016') {
+        $policy.CatchAllJobName = $job.name
+        $policy.CatchAllJobId = $jobId
+        $policy.ExpectedJobIds = @()
+        if ($Outcome -eq 'Fail') { $job.isDisabled = $true }
+        if ($Outcome -eq 'Investigate') { $job.storage.retentionPolicy.type = 'RestorePoints' }
+    }
     if ($Control -eq '2014') { $policy.PreferredVmwareAssignment = 'Tags' }
     if ($Control -eq '2015') {
         $policy.ExpectedJobIds = @($jobId,$secondJobId)
@@ -111,7 +118,7 @@ function Get-VbrControlScenario {
         GetServerInfo = $server; GetConfigBackupOptions = $config
         GetAllRepositories = @([pscustomobject]@{id=$repositoryId;name='Synthetic repository'})
         GetAllBackupObjects = @([pscustomobject]@{id=$objectId;name='Synthetic protected computer'})
-        GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId })
+        GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId; name = $job.name })
         GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
         GetAllSessions = @($session)
     }

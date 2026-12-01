@@ -133,6 +133,7 @@ function Invoke-VbrNativeValidation {
                     $script:qaEvidenceOperations = $null
                     function script:Get-VbrAssessmentEvidence {
                         param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
+                        if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.Profile -ne 'ComprehensiveAdministrator'){throw 'VBR.AdminProfileRequired'}
                         if($null -ne $script:qaEvidenceOperations){$script:qaEvidenceOperations.Add($OperationId)}
                         if($script:qaScenario.PSObject.Properties['JobsById']){
                             $data = switch($OperationId){
@@ -174,14 +175,14 @@ function Invoke-VbrNativeValidation {
         }
         if ($matrix.Count -ne (3*$allControlIds.Count) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
         $designReports=@()
-        foreach($control in @('2014','2015')) {
+        foreach($control in @('2014','2015','2016')) {
             $case=Get-VbrControlScenario -Control $control -Outcome Pass
             & $module {param($scenario)$script:qaScenario=$scenario;$script:qaEvidenceOperations=[collections.generic.List[string]]::new();Set-VbrMaesterState} $case
             $settings=@{'VBR.ExpectedJobIds'=$case.Policy.ExpectedJobIds}
             $default=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
             $requests=& $module {$script:qaEvidenceOperations.Count}
             if($default.Result -cne 'Investigate' -or $requests -ne 0){throw "Native $control opt-in default collected jobs or changed status"}
-            $name=if($control -eq '2014'){'PreferredVmwareAssignment'}else{'ServiceClassPolicyJson'}
+            $name=switch($control){'2014'{'PreferredVmwareAssignment'}'2015'{'ServiceClassPolicyJson'}'2016'{'CatchAllJobName'}}
             $settings['VBR.'+$name]=$case.Policy[$name]
             $configured=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
             if($configured.Result -cne 'Passed'){throw "Native $control GlobalSettings opt-in was not applied"}
@@ -191,7 +192,15 @@ function Invoke-VbrNativeValidation {
             if($testSpecific.Result -cne 'Passed'){throw "Native $control documented TestSettings shape did not bind"}
             $runtime=@{};$runtime[$name]=if($control -eq '2014'){'Unconfigured'}else{''}
             $override=Invoke-MtTest -Id $case.Id -Parameter $runtime -Config @{GlobalSettings=$settings}
-            if($override.Result -cne 'Investigate'){throw "Native $control runtime opt-out did not take precedence"}
+            if($control -eq '2016') {
+                # The single-name opt-out has no ID in this test's settings.
+                if($override.Result -cne 'Investigate'){throw 'Native 2016 name runtime opt-out did not take precedence'}
+                $byId=@{'VBR.CatchAllJobId'=$case.Policy.CatchAllJobId}
+                $idResult=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$byId}
+                if($idResult.Result -cne 'Passed'){throw 'Native 2016 ID-only designation failed'}
+                $idOverride=Invoke-MtTest -Id $case.Id -Parameter @{CatchAllJobId='';CatchAllJobName=$case.Policy.CatchAllJobName} -Config @{GlobalSettings=@{'VBR.CatchAllJobId'='ffffffff-ffff-ffff-ffff-ffffffffffff'}}
+                if($idOverride.Result -cne 'Passed'){throw 'Native 2016 runtime name/ID precedence failed'}
+            } elseif($override.Result -cne 'Investigate'){throw "Native $control runtime opt-out did not take precedence"}
             & $module {$script:qaEvidenceOperations=$null}
             $designFolder=Join-Path $run ('design-'+$control)
             $design=Invoke-VbrAssessment -TestId $case.Id -Config @{GlobalSettings=$settings} -OutputFolder $designFolder -PassThru
@@ -199,6 +208,22 @@ function Invoke-VbrNativeValidation {
             if($designRow.Count -ne 1 -or $designRow[0].Result -cne 'Passed'){throw "Native $control design report was not Passed"}
             $designReports+=@(Get-ChildItem -LiteralPath $designFolder -Filter '*.html' -File|ForEach-Object FullName)
         }
+        $hyper=Get-VbrControlScenario -Control 2014 -Outcome Pass
+        $hyper.Operations.GetJob.type='HyperVBackup'
+        $hyper.Operations.GetJob.virtualMachines.includes=@([pscustomobject]@{platform='HyperV';type='Tag';name='Synthetic SCVMM tag';hostName='Synthetic SCVMM';objectId='tag-1'})
+        & $module {param($case)$script:qaScenario=$case;$script:qaEvidenceOperations=[collections.generic.List[string]]::new();Set-VbrMaesterState} $hyper
+        $hyperSettings=@{'VBR.ExpectedJobIds'=@($hyper.JobId);'VBR.PreferredVmwareAssignment'='Tags';'VBR.PreferredHypervisorAssignment'='Tags'}
+        $hyperResult=Invoke-MtTest -Id MP.VBR.2014 -Config @{GlobalSettings=$hyperSettings}
+        if($hyperResult.Result -cne 'Passed'){throw 'Native generic Hyper-V tag preference did not bind'}
+        $hyperOptOut=Invoke-MtTest -Id MP.VBR.2014 -Parameter @{PreferredHypervisorAssignment='Unconfigured'} -Config @{GlobalSettings=$hyperSettings}
+        if($hyperOptOut.Result -cne 'Investigate'){throw 'Native generic Unconfigured did not override Tags'}
+        $hyperLegacy=Invoke-MtTest -Id MP.VBR.2014 -Config @{GlobalSettings=@{'VBR.ExpectedJobIds'=@($hyper.JobId);'VBR.PreferredVmwareAssignment'='Tags'}}
+        if($hyperLegacy.Result -cne 'Investigate'){throw 'Legacy VMware preference accidentally promoted Hyper-V'}
+        & $module {$script:qaEvidenceOperations=$null}
+        $hyperFolder=Join-Path $run 'design-2014-hyperv'
+        $hyperReport=Invoke-VbrAssessment -TestId MP.VBR.2014 -Config @{GlobalSettings=$hyperSettings} -OutputFolder $hyperFolder -PassThru
+        if(($hyperReport.Tests|Where-Object Id -CEQ MP.VBR.2014).Result -cne 'Passed'){throw 'Native Hyper-V design report failed'}
+        $designReports+=@(Get-ChildItem -LiteralPath $hyperFolder -Filter '*.html' -File|ForEach-Object FullName)
         $inventoryCase=Get-VbrControlScenario -Control 3007 -Outcome Pass
         $inventoryCase.Operations.GetAllJobs=@([pscustomobject]@{id=$inventoryCase.JobId;name='Synthetic job';type='WindowsAgentBackup'})
         $inventoryCase.Operations.GetBackupObjects=@([pscustomobject]@{id=$inventoryCase.ObjectId;name='Synthetic protected object'})
@@ -275,7 +300,7 @@ function Invoke-VbrNativeValidation {
         $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
         $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
         if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'Skipped','NotRun','Error').Count) { throw 'Full native report did not execute every control.' }
-        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
+        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
         foreach ($row in $fullRows) {
             $key=$row.Id.Substring('MP.VBR.'.Length)
             if(-not $expectedFull.ContainsKey($key)){throw "Missing explicit full-report expectation: $($row.Id)"}
@@ -334,6 +359,14 @@ function Invoke-VbrNativeValidation {
         $daily=$multiple.Tests|Where-Object Id -EQ 'MP.VBR.3007'
         if($daily.Result -ne 'Failed' -or $daily.ResultDetail.TestResult -notmatch '✅ Passed' -or $daily.ResultDetail.TestResult -notmatch '❌ Failed' -or $daily.ResultDetail.TestResult -notmatch '🔎 Investigate'){throw 'Native default UTC-date coverage did not preserve per-object outcomes'}
         $multipleReport=@(Get-ChildItem -LiteralPath $multipleFolder -Filter '*.html' -File)[0].FullName
+        # Minimal getting-started command: native execution, no wrapper and no
+        # -Config argument. The installed project configuration has empty scope.
+        & $module {$script:VbrSession.Profile='OperationalReader';Set-VbrMaesterState}
+        $minimumFolder=Join-Path $run 'minimum-reader-preview'
+        $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
+        $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
+        if($minimumRows.Count -ne $allControlIds.Count -or @($minimumRows|Where-Object Result -CNE 'Investigate').Count){throw 'Minimal reader run without config did not preserve unconfigured-scope outcomes'}
+        $minimumReport=@(Get-ChildItem -LiteralPath $minimumFolder -Filter '*.html' -File)[0].FullName
         foreach ($file in Get-ChildItem -Path $run -Recurse -File | Where-Object Extension -In '.json','.html','.md') {
             if ([IO.File]::ReadAllText($file.FullName) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)') { throw 'Synthetic secret appeared in native artifacts.' }
         }
@@ -346,6 +379,7 @@ function Invoke-VbrNativeValidation {
             FullReportControlCount = $fullRows.Count; FullReport = $htmlReports[0].FullName
             KnownFailureReport = $adverseReport
             MultipleReport = $multipleReport
+            MinimumRunWithoutConfig = $true; MinimumReport = $minimumReport
             NativeScheduleOverrides = $true
             RetentionModeRegressionChecks = $retentionModeChecks
             UtcCoverageDefaultChecks = 4

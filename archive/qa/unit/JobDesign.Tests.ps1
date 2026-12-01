@@ -53,7 +53,7 @@ function InvokeVbrJobDesignTests {
             $case.Operations.GetJob.type = 'WindowsAgentBackup'
             $v = Test-VbrVmwareTagPreference @((Get-DesignJob $case)) @($id) Tags
             $v.Status | Should -Be 'Investigate'
-            $v.Measured[0].NotApplicableReason | Should -Be 'Not a VMware backup job.'
+            $v.Measured[0].NotApplicableReason | Should -Be 'Not a hypervisor backup job.'
         }
         It 'ignores typed optional selector metadata without publishing it' {
             $case = Get-VbrControlScenario 2014 Pass
@@ -147,6 +147,71 @@ function InvokeVbrJobDesignTests {
             $v = Test-VbrServiceClasses $jobs $case.Policy.ExpectedJobIds $policy
             $v.Status | Should -Be 'Investigate'
             $v.Measured[0].ItemStatus | Should -Be 'Investigate'
+        }
+        It 'accepts schema-qualified Hyper-V SCVMM Tag and rejects unknown and cross-platform selectors' {
+            $case = Get-VbrControlScenario 2014 Pass
+            $raw = $case.Operations.GetJob
+            $raw.type = 'HyperVBackup'
+            $raw.virtualMachines.includes = @([pscustomobject]@{platform='HyperV';type='Tag';name='SCVMM tag';hostName='scvmm';objectId='tag-1';parentObjectId=$null})
+            $job = ConvertTo-VbrJobCapability $raw $case.AcquiredAt
+            (Test-VbrHypervisorTagPreference @($job) @($id) Tags).Status | Should -Be 'Pass'
+            (Test-VbrVmwareTagPreference @($job) @($id) Tags).Status | Should -Be 'Investigate'
+            $raw.virtualMachines.includes += [pscustomobject]@{platform='HyperV';type='Host';name='Host';hostName='scvmm';objectId='host-1'}
+            (Test-VbrHypervisorTagPreference @((ConvertTo-VbrJobCapability $raw $case.AcquiredAt)) @($id) Tags).Status | Should -Be 'Pass'
+            $raw.virtualMachines.includes[1].objectId = $null
+            (Test-VbrHypervisorTagPreference @((ConvertTo-VbrJobCapability $raw $case.AcquiredAt)) @($id) Tags).Status | Should -Be 'Investigate'
+            $raw.virtualMachines.includes[1].objectId = 'host-1'
+            $raw.virtualMachines.includes[1].platform = 'VSphere'
+            (Test-VbrHypervisorTagPreference @((ConvertTo-VbrJobCapability $raw $case.AcquiredAt)) @($id) Tags).Status | Should -Be 'Investigate'
+            $raw.virtualMachines.includes[1].platform = 'HyperV'
+            $raw.virtualMachines.includes[1].type = 'VirtualMachine'
+            (Test-VbrHypervisorTagPreference @((ConvertTo-VbrJobCapability $raw $case.AcquiredAt)) @($id) Tags).Status | Should -Be 'Fail'
+        }
+        It 'matches the pinned Hyper-V selector contract without assuming host IDs are optional' {
+            $contract=Get-Content "$PSScriptRoot/../fixtures/tag-selector-contract.json" -Raw|ConvertFrom-Json
+            $contract.ApiRevision|Should -Be '1.3-rev2'
+            $model=@($contract.Models|Where-Object Platform -EQ HyperV)[0]
+            $model.RequiredFields|Should -Contain 'objectId'
+            $model.TagType|Should -Be 'Tag'
+            foreach($type in $model.SelectorTypes){
+                $case=Get-VbrControlScenario 2014 Pass
+                $case.Operations.GetJob.type='HyperVBackup'
+                $case.Operations.GetJob.virtualMachines.includes=@(
+                    @{platform='HyperV';type='Tag';name='Tag';hostName='scvmm';objectId='tag-1'},
+                    @{platform='HyperV';type=$type;name='Selected object';hostName='scvmm';objectId='object-1'})
+                $v=Test-VbrHypervisorTagPreference @((Get-DesignJob $case)) @($id) Tags
+                $v.Status|Should -Be $(if($type -ceq 'VirtualMachine'){'Fail'}else{'Pass'})
+            }
+        }
+        It 'checks configured catch-all state across the four qualified job families' {
+            foreach($fixture in @('agent-windows','agent-linux','vmware','hyperv')){
+                $raw=Get-Content "$PSScriptRoot/../fixtures/$fixture.json" -Raw|ConvertFrom-Json
+                $job=ConvertTo-VbrJobCapability $raw ([DateTimeOffset]::UtcNow)
+                (Test-VbrCatchAllJob $job).Status|Should -Be 'Pass'
+            }
+        }
+        It 'distinguishes unknown state from known automatic-schedule and weekday failures' {
+            $case=Get-VbrControlScenario 2016 Pass
+            $case.Operations.GetJob.isDisabled=$null
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status|Should -Be 'Investigate'
+            $case.Operations.GetJob.schedule.runAutomatically=$false
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status|Should -Be 'Fail'
+            $case=Get-VbrControlScenario 2016 Pass
+            $case.Operations.GetJob.schedule.daily.dailyKind='WeekDays'
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status|Should -Be 'Fail'
+            (Test-VbrCatchAllJob (Get-DesignJob $case) -RequiredJobBackupDays @('Monday','Tuesday','Wednesday','Thursday','Friday')).Status|Should -Be 'Pass'
+            (Test-VbrCatchAllJob (Get-DesignJob $case) -MinimumRetentionDays 0).Status|Should -Be 'Investigate'
+        }
+        It 'keeps designated catch-all policy independent of global expected scope and reports known failures first' {
+            $case = Get-VbrControlScenario 2016 Pass
+            $job = Get-DesignJob $case
+            (Test-VbrCatchAllJob $job).Status | Should -Be 'Pass'
+            $case.Operations.GetJob.storage.retentionPolicy.type = 'RestorePoints'
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status | Should -Be 'Investigate'
+            $case.Operations.GetJob.isDisabled = $true
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status | Should -Be 'Fail'
+            $case.Operations.GetJob.type = 'UnknownModel'
+            (Test-VbrCatchAllJob (Get-DesignJob $case)).Status | Should -Be 'Investigate'
         }
     }
 }

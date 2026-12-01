@@ -169,6 +169,12 @@ class RetainedAssessmentGuards(unittest.TestCase):
             for name in ('Seed-Vbr.ps1','Seed-MultiScope.ps1','Install-Vbr.ps1','Start-E2E.ps1','Invoke-DirectMulti.ps1'):
                 self.assertNotIn(name, text)
 
+    def test_reader_inventory_uses_catalog_count_instead_of_historical_twenty_one(self):
+        guest = (pathlib.Path(retained.__file__).resolve().parents[1] / 'guest/Invoke-RetainedAssessment.ps1').read_text()
+        self.assertIn('$readerIds.Count -ne $readerCatalogIds.Count', guest)
+        self.assertIn('$readerCatalogIds|Where-Object{$_ -cnotin $readerIds}', guest)
+        self.assertNotIn('$readerIds.Count -ne 21', guest)
+
     def test_partial_access_open_failure_still_closes_access_and_deallocates(self):
         with self.temp_folder() as temp:
             folder = pathlib.Path(temp)

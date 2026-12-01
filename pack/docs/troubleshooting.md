@@ -5,11 +5,17 @@ Start with the specific warning or failed control, then check the relevant step 
 ## Inventory is empty or incomplete
 
 For new design controls, an empty service-class policy or an unconfigured
-VMware preference is Investigate, not a collection failure. A non-VMware job
-cannot supply VMware-selector evidence; scope 2014 to approved VMware jobs using
+hypervisor preference is Investigate, not a collection failure. A job outside
+the qualified VMware/Hyper-V models cannot supply tag-selector evidence; scope 2014 using
 per-test settings. Conflicting/duplicate class assignments or indistinguishable
 class requirements need policy correction, not a naming convention. See
 [job-design configuration](job-design.md).
+
+For 2016, supply either `VBR.CatchAllJobName` or `VBR.CatchAllJobId`. Names are
+literal, exact and case-insensitively matched; use an ID if the name is ambiguous.
+If both are supplied, they must agree. A missing or invisible job Investigates,
+not an automatic pass or a role-elevation request. Passing checks only that
+designated job's configured state, not whether every asset belongs to it.
 
 - Confirm you are connected to the intended VBR server and that the identity can see the expected jobs and repositories. Backup Viewer is the default assessment role; ask the VBR administrator to verify permissions and visibility.
 - An empty candidate list is not an “assess everything” result. Check the server, identity, and intended scope before proceeding.

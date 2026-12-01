@@ -15,8 +15,8 @@ function Get-VbrRawJobField {
     return $null
 }
 
-function Get-VbrVmwareSelection {
-    param($Job)
+function Get-VbrHypervisorSelection {
+    param($Job, [ValidateSet('VMware','HyperV')][string]$Family)
     $scope = Get-VbrField $Job @('virtualMachines')
     $includes = Get-VbrRawJobField $scope 'includes'
     $result = [pscustomobject]@{ State = 'Unknown'; TagCount = 0; ExplicitCount = 0
@@ -30,12 +30,15 @@ function Get-VbrVmwareSelection {
         $keys = if ($selector -is [collections.IDictionary]) { @($selector.Keys) }
             elseif ($null -ne $selector -and $selector -isnot [string] -and $selector -isnot [ValueType]) { @($selector.PSObject.Properties.Name) }
             else { @() }
-        if (-not $keys.Count -or @($keys | Where-Object { $_ -cnotin @('platform','type','hostName','name','objectId','size','urn','powerState','metadata','aclInfo') }).Count -or
+        $allowed = if ($Family -eq 'HyperV') { @('platform','type','hostName','name','objectId','size','urn','parentObjectId','aclInfo') }
+            else { @('platform','type','hostName','name','objectId','size','urn','powerState','metadata','aclInfo') }
+        if (-not $keys.Count -or @($keys | Where-Object { $_ -cnotin $allowed }).Count -or
             ($null -ne (Get-VbrRawJobField $selector 'metadata') -and (Get-VbrRawJobField $selector 'metadata') -isnot [array]) -or
             ($null -ne (Get-VbrField $selector @('aclInfo')) -and (Get-VbrField $selector @('aclInfo')) -isnot [collections.IDictionary] -and (Get-VbrField $selector @('aclInfo')) -isnot [pscustomobject]) -or
             ($null -ne (Get-VbrField $selector @('size')) -and -not (Test-VbrSafeSelectorText (Get-VbrField $selector @('size')))) -or
             ($null -ne (Get-VbrField $selector @('urn')) -and -not (Test-VbrSafeSelectorText (Get-VbrField $selector @('urn')))) -or
-            ($null -ne (Get-VbrField $selector @('powerState')) -and (Get-VbrField $selector @('powerState')) -cnotin @('PoweredOn','PoweredOff','Suspended'))) {
+            ($null -ne (Get-VbrField $selector @('powerState')) -and (Get-VbrField $selector @('powerState')) -cnotin @('PoweredOn','PoweredOff','Suspended')) -or
+            ($null -ne (Get-VbrField $selector @('parentObjectId')) -and -not (Test-VbrSafeSelectorText (Get-VbrField $selector @('parentObjectId'))))) {
             $result.UnknownCount++; continue
         }
         $platform = Get-VbrField $selector @('platform')
@@ -43,11 +46,14 @@ function Get-VbrVmwareSelection {
         $name = Get-VbrField $selector @('name')
         $hostName = Get-VbrField $selector @('hostName')
         $objectId = Get-VbrField $selector @('objectId')
-        if ($platform -cne 'VSphere' -or $platform -isnot [string] -or $type -isnot [string] -or
-            $type -cnotin @('Tag','VirtualMachine','vCenterServer','Datacenter','Cluster','Host','ResourcePool','Folder','Template','Datastore','DatastoreCluster') -or
+        $types = if ($Family -eq 'HyperV') { @('VMGroup','ManagementGroup','HostGroup','Scvmm','Cluster','Host','VirtualMachine','Network','Volume','CSV','Tag','ClusterVolume') }
+            else { @('Tag','VirtualMachine','vCenterServer','Datacenter','Cluster','Host','ResourcePool','Folder','Template','Datastore','DatastoreCluster') }
+        $expectedPlatform = if ($Family -eq 'HyperV') { 'HyperV' } else { 'VSphere' }
+        if ($platform -cne $expectedPlatform -or $platform -isnot [string] -or $type -isnot [string] -or
+            $type -cnotin $types -or
             -not (Test-VbrSafeSelectorText $name) -or -not (Test-VbrSafeSelectorText $hostName) -or
             ($null -ne $objectId -and -not (Test-VbrSafeSelectorText $objectId)) -or
-            ($type -cnotin @('Host','vCenterServer') -and -not (Test-VbrSafeSelectorText $objectId))) {
+            (($Family -eq 'HyperV' -or $type -cnotin @('Host','vCenterServer')) -and -not (Test-VbrSafeSelectorText $objectId))) {
             $result.UnknownCount++; continue
         }
         switch -CaseSensitive ($type) {
@@ -65,7 +71,8 @@ function Get-VbrVmwareSelection {
     } else {
         $excludeKeys = if ($excludes -is [collections.IDictionary]) { @($excludes.Keys) } else { @($excludes.PSObject.Properties.Name) }
         $templates = Get-VbrRawJobField $excludes 'templates'
-        if (@($excludeKeys | Where-Object { $_ -cnotin @('vms','disks','templates') }).Count -or
+        $allowedExcludes = if ($Family -eq 'HyperV') { @('vms','disks') } else { @('vms','disks','templates') }
+        if (@($excludeKeys | Where-Object { $_ -cnotin $allowedExcludes }).Count -or
             ($null -ne $templates -and $templates -isnot [collections.IDictionary] -and $templates -isnot [pscustomobject])) {
             $result.UnknownCount++
         }
@@ -82,21 +89,26 @@ function Get-VbrVmwareSelection {
     return $result
 }
 
-function Test-VbrVmwareTagPreference {
-    param([object[]]$Jobs, [string[]]$ExpectedJobIds, [string]$Preference)
-    if ($Preference -cne 'Tags') { return (New-VbrVerdict Investigate 'VMware assignment preference is not configured (select Tags explicitly).') }
+function Get-VbrVmwareSelection {
+    param($Job)
+    return Get-VbrHypervisorSelection $Job 'VMware'
+}
+
+function Test-VbrHypervisorTagPreference {
+    param([object[]]$Jobs, [string[]]$ExpectedJobIds, [string]$Preference, [switch]$VmwareOnly)
+    if ($Preference -cne 'Tags') { return (New-VbrVerdict Investigate 'Hypervisor assignment preference is not configured (select Tags explicitly).') }
     if ($ExpectedJobIds.Count -gt 1000 -or @($ExpectedJobIds | Where-Object { -not (Test-VbrGuid $_) }).Count -or
         @($ExpectedJobIds | ForEach-Object { ([guid]$_).ToString('D') } | Select-Object -Unique).Count -ne $ExpectedJobIds.Count) {
-        return (New-VbrVerdict Investigate 'Expected VMware job identifiers must be valid and unique.')
+        return (New-VbrVerdict Investigate 'Expected hypervisor job identifiers must be valid and unique.')
     }
     $inventory = Test-VbrInventory $ExpectedJobIds $Jobs
     if ($inventory.Status -ne 'Pass') { return $inventory }
     $rows = @(); $failed = @(); $unknown = @()
     foreach ($id in $ExpectedJobIds) {
         $job = @($Jobs | Where-Object { $_.Id -eq $id })[0]
-        $selection = $job.VmwareSelection
-        $notApplicable = $job.Family -in @('AgentWindows','AgentLinux','HyperV')
-        $status = if ($notApplicable -or $job.Family -ne 'VMware') { 'Investigate' }
+        $selection = if ($VmwareOnly) { $job.VmwareSelection } else { $job.HypervisorSelection }
+        $notApplicable = $job.Family -in @('AgentWindows','AgentLinux') -or ($VmwareOnly -and $job.Family -eq 'HyperV')
+        $status = if ($notApplicable -or $job.Family -notin @('VMware','HyperV')) { 'Investigate' }
             elseif ($null -eq $selection) { 'Investigate' }
             elseif ($selection.ExplicitCount -gt 0) { 'Fail' }
             elseif ($selection.State -ne 'Supported') { 'Investigate' }
@@ -107,12 +119,46 @@ function Test-VbrVmwareTagPreference {
             UnknownCount = $(if ($selection) { $selection.UnknownCount } else { $null });
             ExcludedVmCount = $(if ($selection) { $selection.ExcludedVmCount } else { $null });
             ExcludedDiskCount = $(if ($selection) { $selection.ExcludedDiskCount } else { $null });
-            NotApplicableReason = $(if ($notApplicable) { 'Not a VMware backup job.' } elseif ($job.Family -ne 'VMware') { 'Job family is unsupported or unknown.' } else { $null }); ItemStatus = $status }
+            Family = $job.Family; NotApplicableReason = $(if ($VmwareOnly -and $job.Family -eq 'HyperV') { 'Legacy VMware preference does not apply to Hyper-V.' } elseif ($notApplicable) { 'Not a hypervisor backup job.' } elseif ($job.Family -notin @('VMware','HyperV')) { 'Job family is unsupported or unknown.' } else { $null }); ItemStatus = $status }
         if ($status -eq 'Fail') { $failed += $id } elseif ($status -eq 'Investigate') { $unknown += $id }
     }
-    if ($failed.Count) { return (New-VbrVerdict Fail 'A VMware job lacks a tag selector or explicitly includes a VM/template; other jobs may remain unresolved.' @($failed + $unknown) $rows 'Tags') }
-    if ($unknown.Count) { return (New-VbrVerdict Investigate 'Job selection is unresolved or a selected job is not applicable to VMware tag preference.' $unknown $rows 'Tags') }
-    return (New-VbrVerdict Pass 'Every selected VMware job uses a tag selector without explicit VM/template inclusion.' $ExpectedJobIds $rows 'Tags')
+    if ($failed.Count) { return (New-VbrVerdict Fail 'A hypervisor job lacks a tag selector or explicitly includes a VM/template; other jobs may remain unresolved.' @($failed + $unknown) $rows 'Tags') }
+    if ($unknown.Count) { return (New-VbrVerdict Investigate 'Job selection is unresolved or a selected job is not applicable to tag preference.' $unknown $rows 'Tags') }
+    return (New-VbrVerdict Pass 'Every selected hypervisor job uses a tag selector without explicit VM/template inclusion.' $ExpectedJobIds $rows 'Tags')
+}
+
+function Test-VbrVmwareTagPreference {
+    param([object[]]$Jobs, [string[]]$ExpectedJobIds, [string]$Preference)
+    return Test-VbrHypervisorTagPreference $Jobs $ExpectedJobIds $Preference -VmwareOnly
+}
+
+function Test-VbrCatchAllJob {
+    param($Job, [int]$MinimumRetentionDays = 14,
+        [string[]]$RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'))
+    if (-not (Test-VbrRequiredScheduleDays $RequiredJobBackupDays) -or $MinimumRetentionDays -lt 1 -or $MinimumRetentionDays -gt 9999) {
+        return (New-VbrVerdict Investigate 'Catch-all job policy has invalid retention or weekdays.')
+    }
+    $id = $Job.Id
+    $r = $Job.Retention
+    $days = if ($Job.ScheduleDays.State -eq 'Supported') { @($Job.ScheduleDays.Days) } else { @() }
+    $failed = ($r.State -eq 'Supported' -and $r.Unit -ceq 'Days' -and $r.Value -lt $MinimumRetentionDays) -or
+        ($Job.Daily.State -eq 'Supported' -and -not $Job.Daily.Value) -or
+        ($Job.Automatic.State -eq 'Supported' -and -not $Job.Automatic.Value) -or
+        ($Job.Disabled.State -eq 'Supported' -and $Job.Disabled.Value) -or
+        ($Job.ScheduleDays.State -eq 'Supported' -and @($RequiredJobBackupDays | Where-Object { $_ -cnotin $days }).Count -gt 0)
+    $unknown = $Job.Family -eq 'Unknown' -or $r.State -ne 'Supported' -or $r.Unit -cne 'Days' -or
+        $Job.Daily.State -ne 'Supported' -or $Job.Automatic.State -ne 'Supported' -or
+        $Job.Disabled.State -ne 'Supported' -or $Job.ScheduleDays.State -ne 'Supported'
+    $status = if ($Job.Family -eq 'Unknown') { 'Investigate' } elseif ($failed) { 'Fail' } elseif ($unknown) { 'Investigate' } else { 'Pass' }
+    $row = [pscustomobject]@{ Id = $id; MinimumRetentionDays = $MinimumRetentionDays; RequiredJobBackupDays = @($RequiredJobBackupDays)
+        RetentionUnit = $r.Unit; RetentionQuantity = $r.Value; Daily = $Job.Daily.Value; Automatic = $Job.Automatic.Value
+        Disabled = $Job.Disabled.Value; ScheduledDays = $days; ItemStatus = $status }
+    $reason = switch ($status) {
+        'Fail' { 'Designated catch-all job has a known retention or enabled automatic schedule shortfall.' }
+        'Pass' { 'Designated catch-all job meets configured day-based retention and enabled automatic weekday schedule.' }
+        default { 'Designated catch-all job configuration or retention unit cannot be verified.' }
+    }
+    return (New-VbrVerdict $status $reason @($id) @($row))
 }
 
 function Get-VbrServiceClassPolicy {

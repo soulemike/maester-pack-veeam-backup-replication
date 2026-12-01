@@ -11,8 +11,10 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 
 | Setting (`VBR.` prefix) | Default | Meaning |
 | --- | --- | --- |
-| PreferredVmwareAssignment | Unconfigured | 2014 opt-in `Tags` preference; per-test VMware scope recommended. |
+| PreferredHypervisorAssignment | Empty | 2014: `Tags` checks VMware and Hyper-V/SCVMM; `Unconfigured` explicitly opts out; empty preserves the legacy VMware-only setting. |
+| PreferredVmwareAssignment | Unconfigured | Legacy VMware-only 2014 preference; retained for existing configurations. |
 | ServiceClassPolicyJson | Empty | 2015 explicit JSON classes and job assignments; no inferred tiers. |
+| CatchAllJobId / CatchAllJobName | Empty | 2016: explicitly designate one job by UUID or uniquely matched literal name; check configured retention and schedule, not universal coverage. |
 | MinimumServerBuild | 13.1.2.57 | Dated four-part pack default from the reviewed build baseline; revalidate patch guidance. |
 | MinimumRetentionDays | 14 | Day-based retention only. |
 | MinimumRestorePoints | 14 | Point-count retention only; not equivalent to days. |
@@ -30,6 +32,13 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 Native parameter ranges are enforced. The pinned engine supports integer policy settings; fractional hour/GB overrides are not exposed by this milestone.
 
 ## First-run scope selection
+
+This is optional follow-up to the minimal `Invoke-Maester -Pack VBR -SkipBuiltIn`
+run. A config variable is not required to generate a report; explicit scope is
+needed to evaluate the intended jobs, repositories and protected objects. Load
+the [optional inventory helper](setup.md#optional-inventory-discovery-and-scoped-policy)
+before using `Get-VbrInventory` below. The resulting `$config` is an overlay, not
+a mandatory pack bootstrap step; saved Maester configuration is also supported.
 
 Inventory is a starting point for operator selection, not an instruction to assess everything returned. The initial inventory returns candidate jobs and repositories. Protected-object candidates are retrieved separately for selected jobs and may include historical objects; they are not an authoritative current-asset inventory. Empty inventory is possible and is Investigate, not evidence that everything is protected.
 
@@ -89,9 +98,10 @@ $config = @{
 An explicit scope is important: an empty expected list is not an implicit “all assets” selection. Revisit the selected names and IDs whenever the approved assessment scope changes.
 
 See [job assignment and service classes](job-design.md) for the opt-in tag
-preference and explicit class-policy examples. Their defaults Investigate;
-these new controls do not change the existing global thresholds or prove
-catch-all protection.
+preference, explicit class-policy and designated catch-all examples. Their
+unconfigured defaults Investigate. The catch-all check uses the existing
+MinimumRetentionDays and RequiredJobBackupDays policy for its selected job;
+none of these checks prove universal asset protection.
 
 ### Configured retention versus listed history
 

@@ -11,7 +11,7 @@ This community pack is not affiliated with or endorsed by Veeam Software. Compat
 | VBR | 13.1; pack minimum-build baseline `13.1.2.57` | Recheck current Veeam patch guidance, edition features, and licensing before use. The baseline is a dated policy value, not a vendor support statement. |
 | REST API | `1.3-rev2` | VBR 13.1 prefers HTTPS 443; 9419 remains backward compatible. Confirm the listener configured at the site. |
 
-The pack has 21 native controls. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a hypervisor connection. The opt-in tag-preference check is VMware-specific. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
+The pack has 22 native controls. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
 
 VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target are not claimed as qualified. Do not infer compatibility from a successful connection alone.
 
@@ -19,14 +19,14 @@ VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target
 
 | Configuration | Evidence |
 | --- | --- |
-| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | Expanded pack installs as Ready with 21 controls; synthetic/native regression and all-21 HTML rendering verified. |
+| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | Current expanded pack is validated locally; the 22-control qualification is separate from the retained 21-control live run. |
 | Maester **3.0.0 GA**, PowerShell **7.7.0**, Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419** | Read-only retained-lab E2E completed **2026-12-01**. Both native reports executed all 21 controls and passed browser checks; eight diagnostic GETs returned 200. |
 | Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419**, VBR-managed Windows Agent backups | Live connection and scoped assessment verified. This is a controlled lab, not production certification. |
 | Historical Maester **3.0.0-rc83** (module version 3.0.0), PowerShell **7.6.4** on the assessment host | Previous local installation, native execution, regression and report checks; not evidence for GA by itself. |
 | VMware, Hyper-V and Linux Agent job models | Synthetic capability/contract tests; not live workload validation. |
 | Linux VBR appliance and REST on **443** | Vendor-documented setup; not live-validated here. |
 | Inventory helper and the active 14-date default of 3007 | Live GA run verified the approved job/repository/object IDs and their job associations. The 14-date check ran and **Failed** on retained history; it was not opted out or forced green. |
-| VMware tag preference (2014) and service classes (2015) | Synthetic evaluator/native tests, including configured findings. Both were **Investigate / unconfigured** in the live GA run; that run is not positive live qualification of either new control. |
+| Hypervisor tag preference (2014), service classes (2015), designated catch-all state (2016) | Local schema/evaluator/native tests, including configured findings. 2014/2015 were **Investigate / unconfigured** in the retained live GA run; Hyper-V tag support and 2016 were added afterward and have no live qualification. |
 
 Other versions may work but are not claimed as tested. No API-write support,
 restore execution or full production readiness is implied.
@@ -34,11 +34,14 @@ restore execution or full production readiness is implied.
 The stable Maester pin is **3.0.0**, from the
 [official release](https://github.com/maester365/maester/releases/tag/3.0.0)
 and [PowerShell Gallery](https://www.powershellgallery.com/packages/Maester/3.0.0).
-The historical prerelease run is not reused as GA proof. VMware tag-selection
+The historical prerelease run is not reused as GA proof. VMware/Hyper-V tag-selection
 semantics remain schema/synthetic-qualified; the retained Windows Agent lab cannot
 validate effective VMware tag membership or catch-all asset coverage.
 
 ### Interpreting the live GA evidence
+
+This retained run used **v0.3.0 with 21 controls**. It is immutable evidence, not
+a claim that the subsequent 22-control pack or Hyper-V tag extension ran live.
 
 The approved retained scope was **3 jobs, 3 repositories and 2 protected objects**,
 not an inventory of every possible asset. The administrator run returned

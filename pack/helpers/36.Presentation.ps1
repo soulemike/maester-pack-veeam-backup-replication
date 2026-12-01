@@ -11,8 +11,9 @@ function Get-VbrFindingItemLabel {
         '2011' { 'Restore-point-count job retention' }
         '2012' { 'Job schedule' }
         '2013' { 'Backup health checks' }
-        '2014' { 'VMware tag-based job inclusion preference' }
+        '2014' { 'Hypervisor tag-based job inclusion preference' }
         '2015' { 'Declared service classes for expected jobs' }
+        '2016' { 'Designated catch-all job configuration' }
         '3001' { 'Protected-object restore-point freshness' }
         '3002' { 'Latest backup-session outcome' }
         '3003' { 'Active backup-session duration' }
@@ -239,7 +240,9 @@ function Format-VbrClassName {
 function ConvertTo-VbrJobDesignFinding {
     param([string]$Control, $Verdict, $Names)
     if (-not @($Verdict.Measured | Where-Object { $null -ne $_ }).Count) {
-        $requirement = if ($Control -eq '2014' -and (Get-VbrField $Verdict @('Policy','PreferredVmwareAssignment')) -cne 'Tags') {
+        $genericPreference=Get-VbrField $Verdict @('Policy','PreferredHypervisorAssignment')
+        $effectivePreference=if($null -eq $genericPreference -or $genericPreference -ceq ''){Get-VbrField $Verdict @('Policy','PreferredVmwareAssignment')}else{$genericPreference}
+        $requirement = if ($Control -eq '2014' -and $effectivePreference -cne 'Tags') {
             'Assignment preference: **Not configured**. Approve Tags explicitly before evaluating this preference.'
         } else { Get-VbrField $Verdict @('PolicyDescription') }
         return @(('### ' + (Get-VbrFindingItemLabel $Control)), '', '**Current state**',
@@ -250,11 +253,16 @@ function ConvertTo-VbrJobDesignFinding {
     $lines.Add('### ' + (Get-VbrFindingItemLabel $Control)); $lines.Add('')
     $lines.Add('**Current state** / **Required state**'); $lines.Add('')
     if ($Control -eq '2014') {
-        $lines.Add('| Job | Result | Tag inclusions | Explicit VM/template inclusions | Other containers | Unresolved selectors | Excluded VMs/disks | Applicability |')
+        $lines.Add('| Job | Result | Tag inclusions | Explicit VM/template inclusions | Other selectors | Unresolved selectors | Excluded VMs/disks | Applicability |')
         $lines.Add('| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |')
     } else {
-        $lines.Add('| Job | Class | Result | Retention | Current schedule | Required class policy |')
-        $lines.Add('| --- | --- | --- | --- | --- | --- |')
+        if ($Control -eq '2016') {
+            $lines.Add('| Job | Result | Retention | Current schedule | Required state |')
+            $lines.Add('| --- | --- | --- | --- | --- |')
+        } else {
+            $lines.Add('| Job | Class | Result | Retention | Current schedule | Required class policy |')
+            $lines.Add('| --- | --- | --- | --- | --- | --- |')
+        }
     }
     $ids = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in @($Verdict.Measured)) {
@@ -266,8 +274,8 @@ function ConvertTo-VbrJobDesignFinding {
         if ($Control -eq '2014') {
             $excluded = if ($null -eq $row.ExcludedVmCount -or $null -eq $row.ExcludedDiskCount) { '_Not verifiable_' }
                 else { (Format-VbrFindingScalar $row.ExcludedVmCount) + ' / ' + (Format-VbrFindingScalar $row.ExcludedDiskCount) }
-            $applicable = if ($row.NotApplicableReason -eq 'Not a VMware backup job.') { 'Not applicable: not VMware' }
-                elseif ($row.NotApplicableReason) { 'Unknown job family' } else { 'VMware selection' }
+            $applicable = if ($row.NotApplicableReason -eq 'Legacy VMware preference does not apply to Hyper-V.') { 'Legacy VMware scope: not Hyper-V' }
+                elseif ($row.NotApplicableReason) { 'Not applicable or unknown family' } else { $row.Family + ' selection' }
             $cells = @($job,$result,(Format-VbrFindingScalar $row.TagCount),(Format-VbrFindingScalar $row.ExplicitCount),
                 (Format-VbrFindingScalar $row.ContainerCount),(Format-VbrFindingScalar $row.UnknownCount),$excluded,$applicable)
         } else {
@@ -277,15 +285,20 @@ function ConvertTo-VbrJobDesignFinding {
                 $(if ($row.ScheduledDays.Count) { (@($row.ScheduledDays | Where-Object { $_ -cin @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday') }) -join ', ') } else { '_Not verifiable_' })
             $required = (Format-VbrFindingRetentionText 'Days' $row.MinimumRetentionDays -Minimum) + '; enabled automatic daily schedule: ' +
                 $(if ($row.RequiredJobBackupDays.Count) { $row.RequiredJobBackupDays -join ', ' } else { '_Not verifiable_' })
-            $cells = @($job,(Format-VbrClassName $row.ClassName),$result,
-                (Format-VbrFindingRetentionText $row.RetentionUnit $row.RetentionQuantity),$current,$required)
+            $cells = if ($Control -eq '2016') { @($job,$result,
+                (Format-VbrFindingRetentionText $row.RetentionUnit $row.RetentionQuantity),$current,$required) }
+                else { @($job,(Format-VbrClassName $row.ClassName),$result,
+                    (Format-VbrFindingRetentionText $row.RetentionUnit $row.RetentionQuantity),$current,$required) }
         }
         $safe = @($cells | ForEach-Object { [regex]::Replace(($_ -replace '[\r\n]+',' '),'(?<!\\)\|','\|') })
         $lines.Add('| ' + ($safe -join ' | ') + ' |')
     }
     if ($Control -eq '2014') {
-        $lines.Add('| **Required state** | — | **At least one Tag** | **None** | Allowed with Tag | **None** | Counts only | VMware jobs only |')
+        $lines.Add('| **Required state** | — | **At least one Tag** | **None** | Allowed with Tag | **None** | Counts only | VMware / Hyper-V (legacy preference: VMware only) |')
         $lines.Add(''); $lines.Add('Selector and exclusion counts are configuration evidence, not proof of resolved membership or complete protected-asset coverage.')
+    } elseif ($Control -eq '2016') {
+        $lines.Add('| **Required state** | — | At least configured minimum in **days** | **Enabled**, automatic, required weekdays | Only the explicitly designated job; no asset-coverage claim |')
+        $lines.Add(''); $lines.Add('Catch-all is a user designation, not an API job class or proof of protected-asset coverage.')
     } else {
         $lines.Add('| **Required state** | At least **two distinct assigned classes** | — | Each class minimum in **days** | Enabled automatic weekday schedule | Every expected job assigned exactly once; meets its declared class requirement |')
         $lines.Add(''); $lines.Add('Day-based retention and schedule configuration are not actual backup execution, recovery assurance or a business RPO.')
@@ -430,7 +443,7 @@ function ConvertTo-VbrReadableFinding {
     param([Parameter(Mandatory)]$Verdict)
     $control = [string](Get-VbrField $Verdict @('Control'))
     $names = Get-VbrField $Verdict @('JobNames')
-    if ($control -in @('2014','2015')) { return ConvertTo-VbrJobDesignFinding $control $Verdict $names }
+    if ($control -in @('2014','2015','2016')) { return ConvertTo-VbrJobDesignFinding $control $Verdict $names }
     $rows = [collections.generic.List[object]]::new()
     $displayed = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in @($Verdict.Measured)) { if ($null -ne $row) { $rows.Add($row); $id=Get-VbrField $row @('Id'); if (Test-VbrGuid $id) { $null=$displayed.Add($id) } } }

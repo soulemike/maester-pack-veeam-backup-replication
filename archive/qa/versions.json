@@ -4,5 +4,6 @@
   "Maester": {"Version":"3.0.0","Commit":"c176c6631ed37fcd3bfbc8ae2182d45a05888a3c","Sha256":"56803c2bfe4091dd25f9a3e2be5b946805ddc8794d08c24c9835b096ef663c10"},
   "Pester": {"Version":"5.7.1","Sha256":"4a27904c6814a5fbe4758f8e49861f6a1994aee77b71165a5c43c0371ba6c580"},
   "Microsoft.Graph.Authentication": {"Version":"2.27.0","Sha256":"7ac68868f2e12afb6c35df19542b1dfdd07b848bc69f6b45eca3a618e2143f78"},
-  "VbrPublicSchema": {"Version":"1.3-rev2","Source":"https://helpcenter.veeam.com/references/vbr/13/rest/redocly-state-c8a5c2e0a3423230a6b3b9ef1115cb19961f16c0.js","ExtractedJsonSha256":"689e843f05a693897e8b12e98e7eb2894480b3c477865573656b137b7f89d5b0","TargetInstalledSchemaVerified":false,"LiveVerified":false}
+  "VbrPublicSchema": {"Version":"1.3-rev2","Source":"https://helpcenter.veeam.com/references/vbr/13/rest/redocly-state-c8a5c2e0a3423230a6b3b9ef1115cb19961f16c0.js","ExtractedJsonSha256":"689e843f05a693897e8b12e98e7eb2894480b3c477865573656b137b7f89d5b0","TargetInstalledSchemaVerified":false,"LiveVerified":false},
+  "VbrTagSelectorSchema": {"Version":"1.3-rev2","Source":"https://helpcenter.veeam.com/references/vbr/13/rest/redocly-state-fb4ce363289eba0544a5fdf077401c5d5d4210c8.js","CanonicalSpecSha256":"da71094e8b124b9aca2c19c069eabee384c611dd76b2b230c8784128ba6aeabf","Contract":"fixtures/tag-selector-contract.json","LiveVerified":false}
 }

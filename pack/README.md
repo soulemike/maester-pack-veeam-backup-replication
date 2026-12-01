@@ -1,54 +1,54 @@
 # Veeam Backup & Replication Checks
 
-Community project; not affiliated with or endorsed by Veeam Software.
-This read-only pack has **21 native controls** grouped under Implementation,
-Configuration, Operations and Security.
+Read-only community Maester Pack with **22 controls**. Not affiliated with or
+endorsed by Veeam Software.
 
 ## 1. Prepare
 
-Use PowerShell **7.4+**, Maester **3.0.0 GA** and VBR **13.1 / REST 1.3-rev2**.
-Follow [setup](docs/setup.md) to install this pack, confirm the REST service and
-port, establish certificate trust, and connect an approved integration account.
-Then use [baseline and scope selection](docs/baseline.md#first-run-scope-selection)
-to review candidate IDs and create `$config` with explicit expected scope.
-No hypervisor login, automatic asset selection or configuration changes are needed.
-See [compatibility](docs/compatibility.md) for exact tested boundaries.
-
-## 2. Invoke
-
-Once the installed helpers are loaded and you are connected:
+Use a fresh **PowerShell 7.4+** session, an approved VBR REST account, and a
+trusted HTTPS endpoint on **VBR 13.1**. Replace the example server below.
+The install commands are one-time setup; skip them if already installed.
 
 ```powershell
-Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
+Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -IncludeRecent
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
 ```
 
-Or run natively:
+Maester prompts for credentials and pack approval. `-IncludeRecent` allows
+immediate installation before its commit cooldown expires. Use `:9419` if that
+is your configured API port instead of 443. Connection problems? See [setup](docs/setup.md).
+
+## 2. Run
 
 ```powershell
-Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
+Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
-The wrapper adds the [Veeam icon](helpers/assets/NOTICE.md) and shares read
-evidence within the assessment. It does not modify Maester or existing reports.
-It never creates jobs, starts backups, alters VBR settings or grants roles.
+No wrapper, helper loading, `$config` variable, or `-Config` argument is required.
+Maester uses defaults and any saved configuration, then generates the report.
 
-## 3. Understand the report
+## 3. Read the results
 
-Open the generated HTML and expand each control. Compare **Current state** with
-**Required state**, including every item's result and full identifier.
+Open the generated HTML report and expand a control to compare **Current state**
+with **Required state**.
 
-- **Passed:** visible expected items meet this rule—not global coverage or a verified restore.
-- **Failed:** known evidence is below the approved policy; remediate the affected items.
-- **Investigate:** unconfigured scope/policy, ambiguous evidence, non-applicability or administrator-only evidence. Read the explanation.
-- **Error:** collection/execution failed; use [troubleshooting](docs/troubleshooting.md).
-- **Skipped/NotRun:** no passing assessment conclusion.
+- **Passed:** the assessed items meet this rule.
+- **Failed:** known evidence is below policy.
+- **Investigate:** scope/policy is missing, evidence is unclear, or administrator access is needed.
+- **Error:** collection or execution failed; use [troubleshooting](docs/troubleshooting.md).
 
-The default reader profile does not elevate. Administrator-only checks require
-separate approval and an approved Backup Administrator identity. Keep human MFA
-enabled; only the integration account may have an approved noninteractive exception.
+A first run with the default reader account can return **Investigate for every
+control**: job/repository checks need declared scope, and server-level checks
+need separately approved administrator evidence. This is not proof that all
+resources are protected. Skipped/NotRun are not passes either.
 
-[Baseline policy](docs/baseline.md) keeps days and point counts separate, and
-checks 14 complete UTC dates by default. Approve site policy rather than changing
-thresholds to obtain passes. [Job-design checks](docs/job-design.md) add opt-in
-VMware tag preference and explicit service classes; neither asserts catch-all
-asset coverage. Framework references are evidence contributions, not certification.
+## Next steps
+
+- [Declare scope and adjust policy](docs/baseline.md) to get evaluated job,
+  repository and restore-point findings.
+- [Detailed setup](docs/setup.md) covers certificate trust, account roles,
+  project-local installation, inventory discovery and the optional report wrapper.
+- [Job-design checks](docs/job-design.md) cover hypervisor tag preference,
+  service classes and an explicitly designated catch-all job.
+- [Compatibility and validated versions](docs/compatibility.md).

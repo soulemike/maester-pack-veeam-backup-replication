@@ -112,7 +112,10 @@ try {
             . ($bundle+'/pack/public/Invoke-VbrAssessment.ps1')
             $readerIds=@(Get-ChildItem -LiteralPath ($bundle+'/pack/tests') -Filter 'Test.MP.VBR.*.ps1' -File|
                 ForEach-Object{$_.BaseName.Substring(5)}|Sort-Object)
-            if($readerIds.Count -ne 21){throw 'Lab.ReaderTestInventoryMismatch'}
+            $readerCatalogIds=@((Get-Content -LiteralPath ($bundle+'/pack/catalog/coverage.json') -Raw|ConvertFrom-Json).Controls.TestId)
+            if(-not $readerIds.Count -or $readerIds.Count -ne $readerCatalogIds.Count -or
+                @($readerCatalogIds|Select-Object -Unique).Count -ne $readerCatalogIds.Count -or
+                @($readerCatalogIds|Where-Object{$_ -cnotin $readerIds}).Count){throw 'Lab.ReaderTestInventoryMismatch'}
             $readerOutput='C:/mpvbrlab/reports/'+$config.runId+'-reader-'+$Attempt
             if(Test-Path -LiteralPath $readerOutput){throw 'Lab.ReaderReportReplay'}
             New-Item -Path $readerOutput -ItemType Directory|Out-Null;Set-RetainedAcl $readerOutput

@@ -1,18 +1,18 @@
 {
   "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
-  "Summary": "Read-only Veeam Backup & Replication 13.1 assessment with 21 controls on Maester 3.0.0 GA. Prepare API access and scope, invoke the pack, then compare each item's current and required state. Tag preference and service classes are explicit policy checks, not catch-all coverage proof.",
+  "Summary": "Read-only Veeam Backup & Replication 13.1 assessment with 22 controls on Maester 3.0.0 GA. Install, connect and run Invoke-Maester with defaults; declare scope, hypervisor tag preference, service classes and a catch-all job afterward.",
   "Prerequisites": [
     {"Text":"PowerShell 7.4+ and Maester 3.0.0 GA; install the repository's /pack subfolder and review the setup steps."},
     {"Text":"VBR 13.1 REST API 1.3-rev2, a reachable approved HTTPS endpoint, trusted certificate and dedicated VBR integration account. VBR 13.1 prefers 443; 9419 remains compatible.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"}
   ],
   "Connect": {
-    "Steps":[{"Text":"Check the REST service, port and certificate, then connect using the approved VBR account.","Command":"Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net'; Credential = (Get-Credential); Profile = 'OperationalReader' }"}],
+    "Steps":[{"Text":"Use your approved HTTPS endpoint. Maester prompts for the VBR account credentials.","Command":"Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }"}],
     "Notes":["Backup Viewer is the reader profile; administrator-only checks Investigate without elevation. Separately approved administrator assessments require ComprehensiveAdministrator and AllowAdministrator.","REST is noninteractive: configure the approved integration account's service-account/MFA exception only. Keep human MFA enabled and passwords out of configuration."],
     "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"
   },
   "Run": {
-    "Commands":[{"Text":"Select expected job, repository and protected-object IDs before running all VBR checks.","Command":"Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'"}],
-    "Notes":["Use the installed public Get-VbrInventory helper to find candidate IDs, then approve scope explicitly. Empty or incomplete scope is not implicit coverage of everything.","The public Invoke-VbrAssessment wrapper adds the Veeam icon and shares read evidence within a run. Current defaults include 14-day/point policies; align them with approved site requirements, not a desired pass rate."],
+    "Commands":[{"Text":"Generate the first VBR report; no wrapper or config variable is required.","Command":"Invoke-Maester -Pack VBR -SkipBuiltIn"}],
+    "Notes":["Defaults and saved configuration are used automatically. A first default reader run can return Investigate for every control until scope or separately approved administrator evidence is provided.","Open the HTML report and compare Current state with Required state. Passed meets only that rule; Failed is known below-policy evidence; Investigate needs attention; Error is a collection/execution fault. Declare scope and customize policy using the detailed docs afterward."],
     "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/baseline.md"
   },
   "AppOnly":{"Supported":false,"Text":"VBR uses its own password/refresh OAuth lifecycle. Microsoft Graph application credentials and Azure managed identity do not authenticate to VBR."},

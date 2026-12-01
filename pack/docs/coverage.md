@@ -37,8 +37,9 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.2011 | Configuration | EvidenceContribution | Expected supported jobs meet configured restore-point-count retention. |
 | MP.VBR.2012 | Configuration | EvidenceContribution | Expected supported jobs are enabled, automatic and scheduled on required weekdays. |
 | MP.VBR.2013 | Configuration | EvidenceContribution | Backup health-check configuration is enabled. |
-| MP.VBR.2014 | Configuration | NoDirectAlignment | Opt-in preference compares VMware Tag inclusion with explicit VM/template inclusion in selected job configurations. |
+| MP.VBR.2014 | Configuration | NoDirectAlignment | Opt-in preference compares VMware and Hyper-V Tag inclusion with explicit VM/template inclusion in selected job configurations; legacy opt-in remains VMware-only. |
 | MP.VBR.2015 | Configuration | NoDirectAlignment | Opt-in distinct, explicitly assigned service-class policies compared against per-job retention and schedule settings. |
+| MP.VBR.2016 | Configuration | NoDirectAlignment | Explicitly designated single job has day-based retention and enabled automatic required-weekday schedule. |
 | MP.VBR.3001 | PointInTimeState | EvidenceContribution | Recent restore points for expected protected objects correlated through actual backup/job IDs. |
 | MP.VBR.3002 | PointInTimeState | EvidenceContribution | Latest unambiguous backup-session chain result and cancellation state. |
 | MP.VBR.3003 | PointInTimeState | NoDirectAlignment | No observed active expected-job backup session exceeds the configured duration. |
@@ -172,13 +173,18 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 ### MP.VBR.2014
 
-- Workloads: VMware. Operations: `GetAllJobs`, `GetJob`.
+- Workloads: VMware, HyperV. Operations: `GetAllJobs`, `GetJob`.
 - **NoDirectAlignment:** Tag preference is local configuration, not an authoritative protected-asset inventory, effective tag-membership proof or certification of complete coverage.
 
 ### MP.VBR.2015
 
 - Workloads: Agent, VMware, HyperV. Operations: `GetAllJobs`, `GetJob`.
 - **NoDirectAlignment:** User-declared class differentiation does not establish organization-approved criticality, executed backups, measured RPO or recovery assurance.
+
+### MP.VBR.2016
+
+- Workloads: Agent, VMware, HyperV. Operations: `GetAllJobs`, `GetJob`.
+- **NoDirectAlignment:** Configured state of a user-designated catch-all job does not prove effective asset inclusion, complete protection, execution or recovery.
 
 ### MP.VBR.3001
 

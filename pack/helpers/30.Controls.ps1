@@ -145,6 +145,44 @@ function Get-VbrExpectedJobs {
     return [pscustomobject]@{ Verdict = $inventory; Jobs = $jobs }
 }
 
+function Get-VbrDesignatedCatchAllJob {
+    param([string]$JobId, [string]$JobName)
+    if (-not $JobId -and -not $JobName) {
+        return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Designate a catch-all job by ID or exact name before collecting job evidence.'); Jobs = @() }
+    }
+    if ($JobId -and (-not (Test-VbrGuid $JobId) -or
+        $JobId -cnotmatch '\A[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\z')) {
+        return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Designated catch-all job ID is invalid.'); Jobs = @() }
+    }
+    if ($JobName -and -not (Test-VbrSafeSelectorText $JobName)) {
+        return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Designated catch-all job name is invalid.'); Jobs = @() }
+    }
+    $list = Get-VbrAssessmentEvidence 'GetAllJobs'
+    $visible = @($list.Data)
+    $seen = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $visible) {
+        $id = Get-VbrField $entry @('id')
+        if (-not (Test-VbrGuid $id) -or -not $seen.Add(([guid]$id).ToString('D'))) {
+            return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Visible job inventory has an invalid or duplicate identifier.'); Jobs = @() }
+        }
+    }
+    $byId = if ($JobId) { @($visible | Where-Object { [string]::Equals((Get-VbrField $_ @('id')), $JobId, [StringComparison]::OrdinalIgnoreCase) }) } else { @() }
+    $byName = if ($JobName) { @($visible | Where-Object { [string]::Equals((Get-VbrField $_ @('name')), $JobName, [StringComparison]::OrdinalIgnoreCase) }) } else { @() }
+    if (($JobId -and $byId.Count -ne 1) -or ($JobName -and $byName.Count -ne 1) -or
+        ($JobId -and $JobName -and -not [string]::Equals((Get-VbrField $byId[0] @('id')), (Get-VbrField $byName[0] @('id')), [StringComparison]::OrdinalIgnoreCase))) {
+        return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Designated catch-all job is missing, ambiguous or selectors disagree.'); Jobs = @() }
+    }
+    $selected = if ($JobId) { $byId[0] } else { $byName[0] }
+    $canonical = ([guid](Get-VbrField $selected @('id'))).ToString('D')
+    $detail = Get-VbrAssessmentEvidence 'GetJob' @{ id = $canonical }
+    if ($detail.Data -is [array] -or -not (Test-VbrGuid (Get-VbrField $detail.Data @('id'))) -or
+        ([guid](Get-VbrField $detail.Data @('id'))).ToString('D') -cne $canonical -or
+        ($JobName -and -not [string]::Equals((Get-VbrField $detail.Data @('name')), $JobName, [StringComparison]::OrdinalIgnoreCase))) {
+        return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Designated catch-all job detail identity changed or does not match.'); Jobs = @() }
+    }
+    return [pscustomobject]@{ Verdict = $null; Jobs = @((ConvertTo-VbrJobCapability $detail.Data $detail.AcquiredAt)) }
+}
+
 function Test-VbrRepositoryPolicy {
     param([object[]]$States, [string[]]$ExpectedRepositoryIds, [ValidateSet('Online','Capacity')]$Check,
         [double]$MinimumFreeSpacePercent = 15, [double]$MinimumFreeSpaceGB = 20)
@@ -595,7 +633,8 @@ function Invoke-VbrNativeControl {
             MaximumRunningSessionHours = 12; WarningHandling = 'Investigate'
              RequiredConfigurationBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
              RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
-             PreferredVmwareAssignment = 'Unconfigured'; ServiceClassPolicyJson = '' }
+              PreferredVmwareAssignment = 'Unconfigured'; PreferredHypervisorAssignment = ''; ServiceClassPolicyJson = ''
+              CatchAllJobId = ''; CatchAllJobName = '' }
         foreach ($name in $defaults.Keys) { if (-not $Policy.ContainsKey($name)) { $Policy[$name] = $defaults[$name] } }
         switch ($Control) {
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }
@@ -674,16 +713,19 @@ function Invoke-VbrNativeControl {
                 }
             }
             '2014' {
-                if ($Policy.PreferredVmwareAssignment -cne 'Tags') {
-                    $v = New-VbrVerdict Investigate 'VMware assignment preference is not configured (select Tags explicitly).'; break
+                $preference = if ($Policy.PreferredHypervisorAssignment -ceq '') { $Policy.PreferredVmwareAssignment } else { $Policy.PreferredHypervisorAssignment }
+                if ($preference -cne 'Tags') {
+                    $v = New-VbrVerdict Investigate 'Hypervisor assignment preference is not configured (select Tags explicitly).'; break
                 }
                 if ($Policy.ExpectedJobIds.Count -gt 1000 -or @($Policy.ExpectedJobIds | Where-Object { -not (Test-VbrGuid $_) }).Count -or
                     @($Policy.ExpectedJobIds | ForEach-Object { ([guid]$_).ToString('D') } | Select-Object -Unique).Count -ne $Policy.ExpectedJobIds.Count) {
-                    $v = New-VbrVerdict Investigate 'Expected VMware job identifiers must be valid and unique.'; break
+                    $v = New-VbrVerdict Investigate 'Expected hypervisor job identifiers must be valid and unique.'; break
                 }
                 $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
-                $v = Test-VbrVmwareTagPreference $jobs.Jobs $Policy.ExpectedJobIds $Policy.PreferredVmwareAssignment
+                if ($Policy.PreferredHypervisorAssignment -ceq '') {
+                    $v = Test-VbrVmwareTagPreference $jobs.Jobs $Policy.ExpectedJobIds $preference
+                } else { $v = Test-VbrHypervisorTagPreference $jobs.Jobs $Policy.ExpectedJobIds $preference }
             }
             '2015' {
                 $classPolicy = Get-VbrServiceClassPolicy $Policy.ServiceClassPolicyJson $Policy.ExpectedJobIds
@@ -691,6 +733,21 @@ function Invoke-VbrNativeControl {
                 $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 $v = Test-VbrServiceClasses $jobs.Jobs $Policy.ExpectedJobIds $classPolicy
+            }
+            '2016' {
+                if (-not $Policy.CatchAllJobId -and -not $Policy.CatchAllJobName) {
+                    $v = New-VbrVerdict Investigate 'Designate a catch-all job by ID or exact name before collecting job evidence.'; break
+                }
+                if (($Policy.CatchAllJobId -and (-not (Test-VbrGuid $Policy.CatchAllJobId) -or
+                    $Policy.CatchAllJobId -cnotmatch '\A[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\z')) -or
+                    ($Policy.CatchAllJobName -and -not (Test-VbrSafeSelectorText $Policy.CatchAllJobName)) -or
+                    $Policy.MinimumRetentionDays -isnot [int] -or $Policy.MinimumRetentionDays -lt 1 -or $Policy.MinimumRetentionDays -gt 9999 -or
+                    -not (Test-VbrRequiredScheduleDays $Policy.RequiredJobBackupDays)) {
+                    $v = New-VbrVerdict Investigate 'Catch-all designation or retention/weekday policy is invalid.'; break
+                }
+                $jobs = Get-VbrDesignatedCatchAllJob $Policy.CatchAllJobId $Policy.CatchAllJobName
+                if ($jobs.Verdict) { $v = $jobs.Verdict; break }
+                $v = Test-VbrCatchAllJob $jobs.Jobs[0] $Policy.MinimumRetentionDays $Policy.RequiredJobBackupDays
             }
             default { throw 'VBR.ControlNotImplemented' }
         }
@@ -700,7 +757,7 @@ function Invoke-VbrNativeControl {
         $jobNames = @{}
         if ($jobs) {
             foreach ($job in $jobs.Jobs) {
-                if ((Test-VbrGuid $job.Id) -and $job.Id -in $Policy.ExpectedJobIds -and $job.Name -is [string]) { $jobNames[$job.Id] = $job.Name }
+                if ((Test-VbrGuid $job.Id) -and ($Control -eq '2016' -or $job.Id -in $Policy.ExpectedJobIds) -and $job.Name -is [string]) { $jobNames[$job.Id] = $job.Name }
             }
         }
         foreach ($id in $jobNames.Keys) { $displayNames[$id] = $jobNames[$id] }

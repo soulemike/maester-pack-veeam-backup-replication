@@ -2,35 +2,49 @@
 
 Use PowerShell 7.4 or newer, Maester **3.0.0 GA**, and VBR 13.1 with REST API `1.3-rev2`. The pack's minimum-build baseline is `13.1.2.57`; verify current Veeam patch guidance and your edition before deployment. See [compatibility](compatibility.md) for qualification limits.
 
-## Install and locate the pack
+## Minimum install, connection and run
 
-From an assessment project directory, install Maester and the repository's `pack` subfolder:
+In a fresh PowerShell session, install Maester and the repository's `pack`
+subfolder, connect to the approved endpoint, and run:
 
 ```powershell
 Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser
-Import-Module Maester -RequiredVersion '3.0.0'
-
-New-Item -ItemType Directory -Path './Assessment' -Force | Out-Null
-Set-Location './Assessment'
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -Scope Project -IncludeRecent
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -IncludeRecent
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{ Server = 'https://vbr.example.net' }
+Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
 `-IncludeRecent` opts into a recent commit before the standard cooldown has expired; inspect and accept any risk prompt interactively. Do not use automatic high-risk acceptance. For an existing Maester project, keep its existing project setup and install the pack into that project. The subfolder source is important: the repository root is not the pack.
+
+Credentials are prompted for; the default profile is **OperationalReader**.
+No `$config` variable, wrapper or helper loading is required. Maester uses its
+defaults and any saved configuration. Without declared scope, job/repository
+checks Investigate; the default reader also Investigates administrator-only
+checks. A completely unconfigured reader run can therefore produce 22
+Investigate results. Add scope or separately approved administrator evidence
+afterward to obtain evaluated findings—not an automatic assessment of all assets.
 
 For Maester 2.x, follow the [official upgrade guide](https://maester.dev/docs/upgrading-from-2x)
 before installing 3.x. Restart PowerShell after changing module versions so a
 previously loaded prerelease cannot silently remain active. `Get-Module Maester`
 should show version **3.0.0** from the intended installation.
 
-Get the installed location and load the assessment wrapper and inventory helper:
+If several module versions are installed, explicitly load the validated one in
+that fresh session with `Import-Module Maester -RequiredVersion '3.0.0'`.
+
+### Optional: project-local installation
+
+If you want a separate assessment directory and project-local pack registration:
 
 ```powershell
-$packPath = (Get-MtPack -Id 'soulemike.veeam-backup-replication').Path
-. (Join-Path $packPath 'public/Get-VbrInventory.ps1')
-. (Join-Path $packPath 'public/Invoke-VbrAssessment.ps1')
+New-Item -ItemType Directory -Path './Assessment' -Force | Out-Null
+Set-Location './Assessment'
+Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@main' -Scope Project -IncludeRecent
 ```
 
-The wrapper does not create VBR jobs or backups, change VBR settings, or grant roles.
+With no explicit `-Scope`, Maester uses an existing project configuration when
+present, otherwise the user scope. Neither approach requires an in-memory config
+variable for the first run.
 
 ## VBR identity
 
@@ -39,7 +53,7 @@ Use an approved, dedicated identity. **Backup Viewer** is the default Operationa
 Checks requiring administrator evidence use the ComprehensiveAdministrator profile and **Backup Administrator** role only with explicit `AllowAdministrator = $true`. This role can modify VBR even though the assessment uses read requests. Obtain approval, restrict use and network sources, audit access, and limit the account's lifetime where practical. Do not enable this option just to make every check pass.
 
 For a separately approved full assessment, use a fresh VBR-only PowerShell
-session, load Maester and the installed helpers as above, and connect with an
+session, import Maester and connect with an
 identity that **already** has Backup Administrator:
 
 ```powershell
@@ -49,11 +63,12 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     Profile = 'ComprehensiveAdministrator'
     AllowAdministrator = $true
 }
-Invoke-VbrAssessment -Config $config -OutputFolder './reports-admin' -PassThru
+Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder './reports-admin'
 ```
 
-Recreate/load your approved `$config` in the new session; it contains scope and
-policy, never passwords. Do not silently reuse a reader connection to claim an
+Pass `-Config $config` only if you have prepared an explicit scope/policy overlay;
+otherwise defaults and saved configuration apply. Never store passwords in it.
+Do not silently reuse a reader connection to claim an
 administrator run. In Maester 3.0.0 GA, `Disconnect-Maester` has **no `-Service`
 parameter** and disconnects the session's Maester services; avoid disrupting
 other assessments merely to switch this pack's identity.
@@ -141,21 +156,39 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
 
 Only for a separately approved administrator assessment, set `Profile = 'ComprehensiveAdministrator'` and `AllowAdministrator = $true`. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
 
-## Choose scope and run
+## Optional: inventory discovery and scoped policy
+
+Load the inventory helper only when you are ready to choose explicit scope:
+
+```powershell
+$packPath = (Get-MtPack -Id 'soulemike.veeam-backup-replication').Path
+. (Join-Path $packPath 'public/Get-VbrInventory.ps1')
+```
 
 Inspect jobs and repositories, then retrieve the candidate protected-object list only for the jobs you are considering. Choose the expected job and repository names, and the protected object names or IDs, explicitly; do not select all discovered inventory automatically. Follow the steps and incomplete-inventory safeguards in [baseline and scope](baseline.md).
 
-After setting the approved expected-scope configuration, run either:
+After setting the approved expected-scope configuration, run:
 
 ```powershell
 Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
 ```
 
-or:
+## Optional: report wrapper
+
+`Invoke-VbrAssessment` is not required. It adds the [Veeam icon](../helpers/assets/NOTICE.md)
+and shares read evidence within a run; direct `Invoke-Maester` remains supported.
+To use those extras:
 
 ```powershell
-Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
+$packPath = (Get-MtPack -Id 'soulemike.veeam-backup-replication').Path
+. (Join-Path $packPath 'public/Invoke-VbrAssessment.ps1')
+Invoke-VbrAssessment -OutputFolder './reports' -PassThru
 ```
+
+Add `-Config $config` if you have an explicit overlay. The wrapper does not
+create jobs or backups, change VBR settings, or grant roles.
+
+## When finished
 
 In the dedicated VBR-only session, disconnect when finished with
 `Disconnect-Maester`. Maester 3.0.0 GA disconnects **every Maester service** in

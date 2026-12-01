@@ -16,8 +16,12 @@ function Get-VbrControlPolicyText {
             "Expected jobs are enabled, run automatically, and their schedules cover **$days**."
         }
         '2013' { 'Backup health checks are **enabled**. Frequency and successful execution are not assessed.' }
-        '2014' { 'For explicitly selected VMware backup jobs, prefer **Tag** inclusion with no explicit VirtualMachine/Template selectors. Opt in with **Tags**; non-VMware jobs remain Investigate, not skipped or passed. This is not resolved protection coverage.' }
+        '2014' { 'For explicitly selected VMware and Hyper-V backup jobs, prefer **Tag** inclusion without explicit VM/template selectors. Opt in with generic **Tags**; the legacy VMware-only preference does not apply to Hyper-V. This is not resolved protection coverage.' }
         '2015' { 'Every expected job is assigned exactly once to one of at least **two distinct declared service classes** and meets its own day-based retention and required enabled automatic weekday schedule. Unconfigured class policy is Investigate.' }
+        '2016' {
+            $days = if (Test-VbrRequiredScheduleDays $Policy.RequiredJobBackupDays) { @($Policy.RequiredJobBackupDays) -join ', ' } else { 'invalid weekday policy' }
+            "The explicitly designated catch-all job must be enabled, automatic, retain at least **$($Policy.MinimumRetentionDays) days**, and run on **$days**. This checks only configured job state, not protected-asset coverage."
+        }
         '3001' { "Each expected protected object has a job-correlated restore point no older than **$($Policy.MaximumRestorePointAgeHours) hours**." }
         '3002' { "The latest unambiguous backup run finishes **Success** without cancellation. Warning handling: **$($Policy.WarningHandling)**." }
         '3003' { "No active backup session exceeds **$($Policy.MaximumRunningSessionHours) hours**. Completed sessions are not active." }
