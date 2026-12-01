@@ -3,6 +3,8 @@
 Read-only community Maester Pack with **22 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
+[Demo](./mp.vbr.gif)
+
 ## 1. Prepare
 
 Use a fresh **PowerShell 7.4+** session, an approved VBR REST account, and a
