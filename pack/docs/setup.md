@@ -1,14 +1,14 @@
 # Setup
 
-Use PowerShell 7.4 or newer and VBR 13.1 with REST API `1.3-rev2`. The pack's minimum-build baseline is `13.1.2.57`; verify current Veeam patch guidance and your edition before deployment. Maester `3.0.0-rc83` is a prerelease. See [compatibility](compatibility.md) for qualification limits.
+Use PowerShell 7.4 or newer, Maester **3.0.0 GA**, and VBR 13.1 with REST API `1.3-rev2`. The pack's minimum-build baseline is `13.1.2.57`; verify current Veeam patch guidance and your edition before deployment. See [compatibility](compatibility.md) for qualification limits.
 
 ## Install and locate the pack
 
 From an assessment project directory, install Maester and the repository's `pack` subfolder:
 
 ```powershell
-Install-PSResource Maester -Version '3.0.0-rc83' -Prerelease -Scope CurrentUser
-Import-Module Maester
+Install-PSResource -Name Maester -Version '3.0.0' -Scope CurrentUser
+Import-Module Maester -RequiredVersion '3.0.0'
 
 New-Item -ItemType Directory -Path './Assessment' -Force | Out-Null
 Set-Location './Assessment'
@@ -16,6 +16,11 @@ Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack@mai
 ```
 
 `-IncludeRecent` opts into a recent commit before the standard cooldown has expired; inspect and accept any risk prompt interactively. Do not use automatic high-risk acceptance. For an existing Maester project, keep its existing project setup and install the pack into that project. The subfolder source is important: the repository root is not the pack.
+
+For Maester 2.x, follow the [official upgrade guide](https://maester.dev/docs/upgrading-from-2x)
+before installing 3.x. Restart PowerShell after changing module versions so a
+previously loaded prerelease cannot silently remain active. `Get-Module Maester`
+should show version **3.0.0** from the intended installation.
 
 Get the installed location and load the assessment wrapper and inventory helper:
 
@@ -32,6 +37,26 @@ The wrapper does not create VBR jobs or backups, change VBR settings, or grant r
 Use an approved, dedicated identity. **Backup Viewer** is the default OperationalReader profile; verify that the account can see the inventory in scope. Reader-mode checks requiring administrator access investigate without making that request. An actual required read returning 403 is an error, not a reason for the pack to elevate.
 
 Checks requiring administrator evidence use the ComprehensiveAdministrator profile and **Backup Administrator** role only with explicit `AllowAdministrator = $true`. This role can modify VBR even though the assessment uses read requests. Obtain approval, restrict use and network sources, audit access, and limit the account's lifetime where practical. Do not enable this option just to make every check pass.
+
+For a separately approved full assessment, use a fresh VBR-only PowerShell
+session, load Maester and the installed helpers as above, and connect with an
+identity that **already** has Backup Administrator:
+
+```powershell
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    Server = 'https://vbr.example.net'
+    Credential = (Get-Credential)
+    Profile = 'ComprehensiveAdministrator'
+    AllowAdministrator = $true
+}
+Invoke-VbrAssessment -Config $config -OutputFolder './reports-admin' -PassThru
+```
+
+Recreate/load your approved `$config` in the new session; it contains scope and
+policy, never passwords. Do not silently reuse a reader connection to claim an
+administrator run. In Maester 3.0.0 GA, `Disconnect-Maester` has **no `-Service`
+parameter** and disconnects the session's Maester services; avoid disrupting
+other assessments merely to switch this pack's identity.
 
 REST authentication is noninteractive. Where required, VBR's service-account mode and a specifically approved service account may be needed; an approved exception to MFA applies to that account only. Keep human MFA enabled. Store credentials in an approved secret manager and pass a `PSCredential` in memory; do not put passwords in configuration files, command history, reports, or fixtures. Microsoft Graph credentials and Azure managed identity do not authenticate to VBR.
 
@@ -75,7 +100,7 @@ Use normal certificate-chain and hostname validation. A self-signed certificate 
 For a Windows installation, Veeam's REST documentation lists the service endpoint and API version. A basic unauthenticated API probe is:
 
 ```powershell
-Invoke-RestMethod 'https://vbr.example.net/api/v1/serverTime' -Headers @{'x-api-version' = '1.3-rev2'}
+Invoke-RestMethod 'https://vbr.example.net/api/v1/serverTime' -Headers @{'x-api-version' = '1.3-rev2'} -TimeoutSec 15
 ```
 
 Use port 9419 in the URL if that is the configured listener. A 401 response means the request reached an API that requires authentication; a 403 means the identity lacks permission. Neither is evidence of an API outage. Do not include credentials or tokens in probe commands. Use certificate bypass only for a controlled diagnostic after the endpoint has already been approved; it disables server-identity verification and is not a fix for normal operation.
@@ -83,7 +108,7 @@ Use port 9419 in the URL if that is the configured listener. A 401 response mean
 On a Linux assessment host, the equivalent unauthenticated probe is:
 
 ```sh
-curl -i --connect-timeout 5 -H 'x-api-version: 1.3-rev2' https://vbr.example.net/api/v1/serverTime
+curl -i --connect-timeout 5 --max-time 15 -H 'x-api-version: 1.3-rev2' https://vbr.example.net/api/v1/serverTime
 ```
 
 The default Veeam certificate is self-signed. After verifying an administrator-
@@ -132,4 +157,7 @@ or:
 Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
 ```
 
-Disconnect when finished with `Disconnect-Maester -Service VBR.RestApi`. Review [baseline defaults](baseline.md) and [troubleshooting](troubleshooting.md) when interpreting results.
+In the dedicated VBR-only session, disconnect when finished with
+`Disconnect-Maester`. Maester 3.0.0 GA disconnects **every Maester service** in
+that session; it has no `-Service` parameter. Review [baseline defaults](baseline.md)
+and [troubleshooting](troubleshooting.md) when interpreting results.

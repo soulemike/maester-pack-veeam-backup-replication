@@ -1,7 +1,7 @@
 function Get-VbrControlScenario {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','2014','2015','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
         [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
     )
     # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
@@ -13,6 +13,21 @@ function Get-VbrControlScenario {
     $sessionId = '66666666-6666-6666-6666-666666666666'
     $job = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures/agent-windows.json') -Raw | ConvertFrom-Json
     $job | Add-Member -NotePropertyName name -NotePropertyValue 'Synthetic backup job' -Force
+    $secondJobId = '99999999-9999-9999-9999-999999999999'
+    $jobsById = $null
+    if ($Control -eq '2014') {
+        $job.type = 'VSphereBackup'
+        $job | Add-Member -NotePropertyName virtualMachines -NotePropertyValue ([pscustomobject]@{
+            includes = @([pscustomobject]@{platform='VSphere';type='Tag';hostName='vcenter.example';name='Synthetic tag';objectId='tag-12'})
+            excludes = [pscustomobject]@{vms=@();disks=@()} }) -Force
+        if ($Outcome -eq 'Fail') { $job.virtualMachines.includes[0].type = 'VirtualMachine' }
+        if ($Outcome -eq 'Investigate') { $job.virtualMachines.includes[0].type = 'Multitag' }
+    }
+    if ($Control -eq '2015') {
+        $second = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures/agent-windows.json') -Raw | ConvertFrom-Json
+        $second.id = $secondJobId; $second.name = 'Synthetic standard job'
+        $jobsById = @{ $jobId = $job; $secondJobId = $second }
+    }
     $config = [pscustomobject]@{
         isEnabled = $true; restorePointsToKeep = 14; encryption = [pscustomobject]@{ isEnabled = $true }
         schedule = [pscustomobject]@{ isEnabled = $true; daily = [pscustomobject]@{ isEnabled = $true; dailyKind = 'Everyday' } }
@@ -34,6 +49,16 @@ function Get-VbrControlScenario {
         MaximumRunningSessionHours = 12; MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20
         WarningHandling = 'Investigate' }
     $policy.MinimumAvailableRestorePoints=14;$policy.RequiredRecoveryDays=14
+    if ($Control -eq '2014') { $policy.PreferredVmwareAssignment = 'Tags' }
+    if ($Control -eq '2015') {
+        $policy.ExpectedJobIds = @($jobId,$secondJobId)
+        $policy.ServiceClassPolicyJson = (@{Classes=@(
+            @{Name='Priority';MinimumRetentionDays=14;RequiredJobBackupDays=@('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday');JobIds=@($jobId)},
+            @{Name='Standard';MinimumRetentionDays=7;RequiredJobBackupDays=@('Monday','Wednesday','Friday');JobIds=@($secondJobId)}
+        )} | ConvertTo-Json -Depth 7 -Compress)
+        if ($Outcome -eq 'Fail') { $job.storage.retentionPolicy.quantity = 13 }
+        if ($Outcome -eq 'Investigate') { $job.storage.retentionPolicy.type = 'RestorePoints' }
+    }
     $history=@($point)
     if($Control -in @('3006','3007')){
         $history=@($point)+@(1..13|ForEach-Object{[pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=([DateTimeOffset]::new($now.UtcDateTime.Date,[TimeSpan]::Zero)).AddDays(-$_).AddHours(12).ToString('o')}})
@@ -90,7 +115,10 @@ function Get-VbrControlScenario {
         GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
         GetAllSessions = @($session)
     }
-    [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
+    if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId},[pscustomobject]@{id=$secondJobId}) }
+    $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
         ExpectedStatus = $Outcome; Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
+    if ($jobsById) { $scenario | Add-Member -NotePropertyName JobsById -NotePropertyValue $jobsById }
+    return $scenario
 }

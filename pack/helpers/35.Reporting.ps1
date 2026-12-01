@@ -16,6 +16,8 @@ function Get-VbrControlPolicyText {
             "Expected jobs are enabled, run automatically, and their schedules cover **$days**."
         }
         '2013' { 'Backup health checks are **enabled**. Frequency and successful execution are not assessed.' }
+        '2014' { 'For explicitly selected VMware backup jobs, prefer **Tag** inclusion with no explicit VirtualMachine/Template selectors. Opt in with **Tags**; non-VMware jobs remain Investigate, not skipped or passed. This is not resolved protection coverage.' }
+        '2015' { 'Every expected job is assigned exactly once to one of at least **two distinct declared service classes** and meets its own day-based retention and required enabled automatic weekday schedule. Unconfigured class policy is Investigate.' }
         '3001' { "Each expected protected object has a job-correlated restore point no older than **$($Policy.MaximumRestorePointAgeHours) hours**." }
         '3002' { "The latest unambiguous backup run finishes **Success** without cancellation. Warning handling: **$($Policy.WarningHandling)**." }
         '3003' { "No active backup session exceeds **$($Policy.MaximumRunningSessionHours) hours**. Completed sessions are not active." }
@@ -69,7 +71,8 @@ function ConvertTo-VbrVerdictMarkdown {
 function Set-VbrReportProductIcon {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
-    # Compatibility adapter for the pinned rc83 renderer, which has no custom-icon
+    # Compatibility adapter verified against the pinned Maester 3.0.0 GA renderer,
+    # whose product-image function matches the earlier rc83 template. No custom-icon
     # API. Only the product-image function changes; result data/metadata do not.
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file.LinkType -or $file.Extension -cne '.html' -or $file.Length -gt 16MB) { throw 'VBR.InvalidReportArtifact' }

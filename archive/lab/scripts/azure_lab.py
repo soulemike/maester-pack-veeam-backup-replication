@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PACK_ROOT = ROOT / 'pack'
 UTC = dt.timezone.utc
 PROJECT = "mp.vbr"
+AZ_DIAGNOSTIC_PATH = None  # Set only by a task-owned window before Azure operations.
 
 
 def now():
@@ -78,7 +79,7 @@ def az(args, timeout=120, parse=True):
                         for secret in json.loads(secrets_file.read_text()).values():
                             if isinstance(secret, str):
                                 diagnostic = diagnostic.replace(secret, '[REDACTED]')
-            private_json(ROOT / '.private/e2e/preflight/azure-last-error.json', {'error': diagnostic})
+            private_json(AZ_DIAGNOSTIC_PATH or ROOT / '.private/e2e/preflight/azure-last-error.json', {'error': diagnostic})
             code = re.search(r"ERROR:\s+\(([A-Za-z0-9]+)\)", error)
             if not code:
                 code = re.search(r'"code"\s*:\s*"([A-Za-z0-9]+)"', error)

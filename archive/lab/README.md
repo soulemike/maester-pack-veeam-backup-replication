@@ -120,3 +120,71 @@ completion. A report-copy failure must not delay deallocation; keep the private
 remote copy for recovery. Do not publish live results or outcome summaries without
 the required disclosure authorization. The approved runtime, retention, ownership
 and any explicit spending-cap waiver must be recorded privately for each run.
+
+## Retained report-only assessment (separate operating window)
+
+`scripts/run_retained_assessment.py` is **not** the seed/full E2E runner. Its
+`inspect` phase validates the existing private full-scope report without Azure,
+guest execution or a new operating window:
+
+```sh
+python3 archive/lab/scripts/run_retained_assessment.py inspect --source-window "$APPROVED_PRIVATE_REPORT"
+```
+
+Only after the revised GA package and its offline review are complete, and the
+operator has explicitly approved the two retained VMs' restart, run from an
+existing approved `az login --identity` session with no credential fallback:
+
+```sh
+python3 archive/lab/scripts/run_retained_assessment.py launch --source-window "$APPROVED_PRIVATE_REPORT" --ga-reviewed-and-start-approved
+```
+
+Set `APPROVED_PRIVATE_REPORT` to the approved directory under
+`.private/e2e/<owner-run-id>/` before either command. The launch creates a
+**new** private, single-use window manifest at that moment,
+with an at-most-two-hour deadline and 30-minute cleanup reserve. It selects
+only approved `server`/`vbrReader` REST credentials without rotation (this
+report-only window has explicit waiver of the full-run fresh-credential rule),
+generates a fresh controller-only SSH key,
+verifies exact VM ownership and previously pinned host keys, and starts only
+those two retained VMs. Neither controller private key nor Agent host-key file
+is staged on either guest. The guest installs a positive-allowlist bundle of
+the hash-verified GA pack, Maester/Graph/Pester packages and report-only guest scripts
+in a new attempt directory; it neither invokes `Start-E2E.ps1` nor seeds,
+restores or starts a backup. It checks approved IDs against live
+`Get-VbrInventory` results and runs the complete native pack with the unchanged
+14-day/point policy, including 3007. Optional `--service-class-policy` points
+to an explicitly prepared private JSON file with exactly `Classes` containing
+`Lab14Day`/`Lab28Day` assessment-only labels, 14/28 minimum retention days,
+approved weekday arrays and a disjoint assignment of the selected job IDs.
+Omitting it leaves the service-class control unconfigured/Investigate; do not
+invent an organizational classification. A failure in 3007 is not a reason to
+relax the threshold. GET-only API route receipts record status/revision but
+never bearer tokens or response bodies. Reader-profile inventory has a separate
+receipt from the administrator-only full native assessment. Reports remain
+private and indicate
+only the selected jobs, repositories and historical object candidates, never
+global asset coverage or all-green qualification.
+
+The approved window records a separate supervised-no-independent-timer waiver
+with the acknowledged SIGKILL/supervisor-loss risk; both approval and window
+authorization must contain the waiver before launch. Bundle packaging requires
+`pack/tests/suite.json` and includes only allowlisted pack companions, never
+installer, seeder or full-E2E guest scripts. Completion additionally requires
+a null native error, Maester 3.0.0, and executed matrices covering the exact
+21 IDs in both bundled tests and catalog; individual Fail or Investigate
+results remain evidence, not a reason to change VBR settings.
+
+The foreground runner checks report archive size and SHA-256 and attempts
+guest secret/key cleanup, restricted SCP closure and deallocation of both
+tag-verified retained VMs in `finally` even on report failure. Inspect the
+new window's `deallocation.json` and `completion.json`; if deallocation is
+incomplete, recover immediately using the exact owned VM IDs. As with other
+active-task-only windows, SIGKILL or supervisor loss cannot guarantee cleanup.
+The guest best-effort logs out of its diagnostic REST session and deletes only
+its attempt credential subset; the controller verifies task-owned key/secret
+cleanup on each running VM. A non-running guest receives no cleanup command:
+its stage journal may prove no task-owned staging, otherwise cleanup remains
+unresolved. Pending or unverified-ownership commands are not retired;
+terminal, source-verified failed cleanup commands can be retired as failed evidence.
+Do not run `run_e2e.py` or `run_direct_multi.py` for this report-only task.

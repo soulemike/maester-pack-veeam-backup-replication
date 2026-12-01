@@ -1,33 +1,54 @@
 # Veeam Backup & Replication Checks
 
 Community project; not affiliated with or endorsed by Veeam Software.
+This read-only pack has **21 native controls** grouped under Implementation,
+Configuration, Operations and Security.
 
-This Maester pack assesses VBR implementation, configuration, operations, and security through the VBR REST API. It is read-only: it does not create jobs or backups, alter configuration, or grant permissions.
+## 1. Prepare
 
-## Run an assessment
+Use PowerShell **7.4+**, Maester **3.0.0 GA** and VBR **13.1 / REST 1.3-rev2**.
+Follow [setup](docs/setup.md) to install this pack, confirm the REST service and
+port, establish certificate trust, and connect an approved integration account.
+Then use [baseline and scope selection](docs/baseline.md#first-run-scope-selection)
+to review candidate IDs and create `$config` with explicit expected scope.
+No hypervisor login, automatic asset selection or configuration changes are needed.
+See [compatibility](docs/compatibility.md) for exact tested boundaries.
 
-See [setup](docs/setup.md) for installation and connection steps, [compatibility](docs/compatibility.md) for supported scope, and [troubleshooting](docs/troubleshooting.md) for first-line diagnostics. Before running, review the discovered inventory and explicitly select the expected jobs, repositories, and protected objects as described in [baseline and scope](docs/baseline.md). Candidate protected objects are not an authoritative inventory of current assets.
+## 2. Invoke
 
-Once connected and configured, run the pack with an explicit output folder:
+Once the installed helpers are loaded and you are connected:
+
+```powershell
+Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
+```
+
+Or run natively:
 
 ```powershell
 Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
 ```
 
-Or use the installed pack's report wrapper, which includes all 19 native controls:
+The wrapper adds the [Veeam icon](helpers/assets/NOTICE.md) and shares read
+evidence within the assessment. It does not modify Maester or existing reports.
+It never creates jobs, starts backups, alters VBR settings or grants roles.
 
-```powershell
-. (Join-Path $packPath 'public/Get-VbrInventory.ps1')
-. (Join-Path $packPath 'public/Invoke-VbrAssessment.ps1')
-Invoke-VbrAssessment -Config $config -OutputFolder './reports' -PassThru
-```
+## 3. Understand the report
 
-`$packPath` is the `Path` returned by `Get-MtPack -Id 'soulemike.veeam-backup-replication'`. The wrapper adds the Veeam architecture icon to newly generated HTML; it does not change Maester or existing reports. Direct `Invoke-Maester` uses the standard renderer. See [the icon notice](helpers/assets/NOTICE.md) for attribution and licensing.
+Open the generated HTML and expand each control. Compare **Current state** with
+**Required state**, including every item's result and full identifier.
 
-## Policy and results
+- **Passed:** visible expected items meet this rule—not global coverage or a verified restore.
+- **Failed:** known evidence is below the approved policy; remediate the affected items.
+- **Investigate:** unconfigured scope/policy, ambiguous evidence, non-applicability or administrator-only evidence. Read the explanation.
+- **Error:** collection/execution failed; use [troubleshooting](docs/troubleshooting.md).
+- **Skipped/NotRun:** no passing assessment conclusion.
 
-Baseline `VBR.v0.1` is a site-policy recommendation, not proof of recoverability or framework compliance. The configured retention controls distinguish days from restore-point counts; listed-point count and recovery-window checks are separate. The default recovery window is 14 complete UTC dates, with an explicit zero setting to opt out. Review the [baseline and runtime overrides](docs/baseline.md) before interpreting results.
+The default reader profile does not elevate. Administrator-only checks require
+separate approval and an approved Backup Administrator identity. Keep human MFA
+enabled; only the integration account may have an approved noninteractive exception.
 
-The pack contains 19 controls grouped as **Implementation**, **Configuration**, **Operations**, and **Security**. A passed result satisfies only that configured rule; Error, Investigate, Skipped, and NotRun are not passes. Results do not establish coverage of undeclared jobs or objects, nor prove restore success.
-
-The default reader profile does not elevate. Administrator-only checks require explicit opt-in and an approved Backup Administrator identity. Noninteractive REST access may require a dedicated account with an approved MFA exception for that account only; never disable human MFA globally. See [setup and security tradeoffs](docs/setup.md) and the [per-test permission matrix](docs/permissions.md).
+[Baseline policy](docs/baseline.md) keeps days and point counts separate, and
+checks 14 complete UTC dates by default. Approve site policy rather than changing
+thresholds to obtain passes. [Job-design checks](docs/job-design.md) add opt-in
+VMware tag preference and explicit service classes; neither asserts catch-all
+asset coverage. Framework references are evidence contributions, not certification.

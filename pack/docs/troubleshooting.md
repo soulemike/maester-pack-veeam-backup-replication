@@ -4,6 +4,13 @@ Start with the specific warning or failed control, then check the relevant step 
 
 ## Inventory is empty or incomplete
 
+For new design controls, an empty service-class policy or an unconfigured
+VMware preference is Investigate, not a collection failure. A non-VMware job
+cannot supply VMware-selector evidence; scope 2014 to approved VMware jobs using
+per-test settings. Conflicting/duplicate class assignments or indistinguishable
+class requirements need policy correction, not a naming convention. See
+[job-design configuration](job-design.md).
+
 - Confirm you are connected to the intended VBR server and that the identity can see the expected jobs and repositories. Backup Viewer is the default assessment role; ask the VBR administrator to verify permissions and visibility.
 - An empty candidate list is not an “assess everything” result. Check the server, identity, and intended scope before proceeding.
 - Protected-object candidates are requested for selected jobs and can include historical objects. Review the names and IDs and select only the objects approved for assessment.
@@ -11,6 +18,11 @@ Start with the specific warning or failed control, then check the relevant step 
 - A job may not yet have enough history for the configured point-count or daily-window requirement. 3006 checks the listed-point count; 3007 checks the configured complete UTC-date window. Missing required evidence is not fixed by adding unrelated jobs to scope.
 
 ## Connection fails
+
+Confirm that the loaded engine is **Maester 3.0.0 GA**, not an already-imported
+prerelease. A `Disconnect-Maester -Service ...` parameter error is a GA command
+signature issue, not a VBR outage: GA's disconnect command has no `-Service`
+parameter. Prefer a fresh VBR-only assessment session when changing identities.
 
 `VBR.ConnectionFailed` deliberately hides potentially secret-bearing error
 bodies. Diagnose in this order rather than pasting credential errors into an

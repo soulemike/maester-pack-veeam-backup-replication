@@ -47,8 +47,30 @@ function Invoke-MpvbrLabNativeAssessment {
           [Parameter(Mandatory)][ValidateSet('Days','RestorePoints')][string]$RetentionUnit,
           [ValidatePattern('^[a-z0-9-]{1,32}$')][string]$Scenario = 'baseline',
            [string[]]$ClassifiedApplicationJobIds = @(),
-           [hashtable]$ThresholdOverrides)
+            [hashtable]$ThresholdOverrides,
+            [string]$ServiceClassPolicyJson = '')
     $validatedOverrides = Get-MpvbrNativeThresholdOverrides -ThresholdOverrides $ThresholdOverrides
+    if($ServiceClassPolicyJson){
+        if($ServiceClassPolicyJson.Length -gt 4096){throw 'Lab.InvalidServiceClassPolicy'}
+        try{$servicePolicy=ConvertFrom-Json -InputObject $ServiceClassPolicyJson -ErrorAction Stop}
+        catch{throw 'Lab.InvalidServiceClassPolicy'}
+        $classes=@($servicePolicy.Classes)
+        $names=@($classes|ForEach-Object{$_.Name})
+        $allJobs=@($classes|ForEach-Object{@($_.JobIds)})
+        $days=@('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+        if(@($servicePolicy.PSObject.Properties.Name).Count -ne 1 -or $classes.Count -ne 2 -or
+           @($names|Sort-Object -Unique).Count -ne 2 -or @($names|Where-Object{$_ -cnotin @('Lab14Day','Lab28Day')}).Count -or
+           @($allJobs|Sort-Object -Unique).Count -ne @($ExpectedJobIds).Count -or
+           @($allJobs|Where-Object{$_ -notin $ExpectedJobIds}).Count){throw 'Lab.InvalidServiceClassPolicy'}
+        foreach($class in $classes){
+            if(@($class.PSObject.Properties.Name).Count -ne 4 -or
+               $class.MinimumRetentionDays -ne $(if($class.Name -ceq 'Lab14Day'){14}else{28}) -or
+               @($class.JobIds).Count -lt 1 -or @($class.RequiredJobBackupDays).Count -lt 1 -or
+               @($class.RequiredJobBackupDays).Count -gt 7 -or
+               @($class.RequiredJobBackupDays|Sort-Object -Unique).Count -ne @($class.RequiredJobBackupDays).Count -or
+               @($class.RequiredJobBackupDays|Where-Object{$_ -cnotin $days}).Count){throw 'Lab.InvalidServiceClassPolicy'}
+        }
+    }
     if ($env:COMPUTERNAME -notmatch '^mpvbr-[a-z0-9-]+$' -or
         -not (Test-Path -LiteralPath 'C:\mpvbrlab\owner.json' -PathType Leaf) -or
         (Get-Content -LiteralPath 'C:\mpvbrlab\owner.json' -Raw | ConvertFrom-Json).RunId -cne $RunId -or
@@ -99,6 +121,7 @@ function Invoke-MpvbrLabNativeAssessment {
         . $entry
         $config = @{ GlobalSettings = @{
             'VBR.Server' = $ServerUri.AbsoluteUri
+            'VBR.ServiceClassPolicyJson' = $ServiceClassPolicyJson
             'VBR.ExpectedJobIds' = @($ExpectedJobIds)
             'VBR.ExpectedRepositoryIds' = @($ExpectedRepositoryIds)
             'VBR.ExpectedProtectedObjectIds' = @($ExpectedProtectedObjectIds)
@@ -120,7 +143,7 @@ function Invoke-MpvbrLabNativeAssessment {
         $verdict = Get-MpvbrNativeVerdict -NativeResult ([pscustomobject]@{ Tests = @() }) -RequiredIds $required
         $allVerdict = Get-MpvbrNativeVerdict -NativeResult ([pscustomobject]@{ Tests = @() }) -RequiredIds $allIds
     } finally {
-        try { Disconnect-Maester -Service VBR.RestApi -ErrorAction Stop | Out-Null } catch { }
+        try { Disconnect-Maester -ErrorAction Stop | Out-Null } catch { }
     }
     $summary = [pscustomobject]@{
         RunId = $RunId; Scenario = $Scenario; Status = $verdict.Status; LiveVerified = ($verdict.Status -eq 'Passed' -and $null -eq $errorCode)
@@ -135,6 +158,8 @@ function Invoke-MpvbrLabNativeAssessment {
             MinimumConfigurationBackupRestorePoints = 14; MaximumRestorePointAgeHours = 26
             MaximumConfigurationBackupAgeHours = 48; MinimumFreeSpaceGB = $(if ($validatedOverrides.ContainsKey('MinimumFreeSpaceGB')) { $validatedOverrides.MinimumFreeSpaceGB } else { 20 }) }
         VerificationThresholdOverrides = $validatedOverrides
+        ServiceClassPolicyConfigured = [bool]$ServiceClassPolicyJson
+        ServiceClassPolicyNote = 'Explicit assessment-only classes for approved selected jobs; never a VBR configuration change or organizational classification claim.'
         VerificationThresholdNote = 'Validation-only limits; threshold overrides change assessment policy, not VBR job, repository, or server settings.'
         ExpectedJobCount = $ExpectedJobIds.Count; ExpectedRepositoryCount = $ExpectedRepositoryIds.Count
         ExpectedProtectedObjectCount = $ExpectedProtectedObjectIds.Count

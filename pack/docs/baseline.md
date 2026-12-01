@@ -11,6 +11,8 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 
 | Setting (`VBR.` prefix) | Default | Meaning |
 | --- | --- | --- |
+| PreferredVmwareAssignment | Unconfigured | 2014 opt-in `Tags` preference; per-test VMware scope recommended. |
+| ServiceClassPolicyJson | Empty | 2015 explicit JSON classes and job assignments; no inferred tiers. |
 | MinimumServerBuild | 13.1.2.57 | Dated four-part pack default from the reviewed build baseline; revalidate patch guidance. |
 | MinimumRetentionDays | 14 | Day-based retention only. |
 | MinimumRestorePoints | 14 | Point-count retention only; not equivalent to days. |
@@ -27,7 +29,7 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 
 Native parameter ranges are enforced. The pinned engine supports integer policy settings; fractional hour/GB overrides are not exposed by this milestone.
 
-## Select assessment scope
+## First-run scope selection
 
 Inventory is a starting point for operator selection, not an instruction to assess everything returned. The initial inventory returns candidate jobs and repositories. Protected-object candidates are retrieved separately for selected jobs and may include historical objects; they are not an authoritative current-asset inventory. Empty inventory is possible and is Investigate, not evidence that everything is protected.
 
@@ -85,6 +87,11 @@ $config = @{
 ```
 
 An explicit scope is important: an empty expected list is not an implicit “all assets” selection. Revisit the selected names and IDs whenever the approved assessment scope changes.
+
+See [job assignment and service classes](job-design.md) for the opt-in tag
+preference and explicit class-policy examples. Their defaults Investigate;
+these new controls do not change the existing global thresholds or prove
+catch-all protection.
 
 ### Configured retention versus listed history
 

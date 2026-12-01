@@ -6,6 +6,7 @@ function InvokeVbrControlMatrixTests {
     Describe 'Every shipped control dispatch path (three explicit synthetic outcomes each)' {
         BeforeAll {
             . "$PSScriptRoot/../../../pack/helpers/20.Capabilities.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/28.JobDesign.ps1"
             . "$PSScriptRoot/../../../pack/helpers/00.Foundation.ps1"
             . "$PSScriptRoot/../../../pack/helpers/10.Transport.ps1"
             . "$PSScriptRoot/../../../pack/helpers/30.Controls.ps1"
@@ -16,6 +17,11 @@ function InvokeVbrControlMatrixTests {
             $script:scenario = $null
             $script:details = @()
             Mock Get-VbrAssessmentEvidence {
+                if ($script:scenario.PSObject.Properties['JobsById'] -and $OperationId -eq 'GetJob') {
+                    if (-not $script:scenario.JobsById.ContainsKey($Parameters.id)) { throw 'VBR.UnexpectedFilterScope' }
+                    return [pscustomobject]@{ Data = $script:scenario.JobsById[$Parameters.id]; Complete = $true
+                        ApiRevision = '1.3-rev2'; AcquiredAt = $script:scenario.AcquiredAt; CompletedAt = $script:scenario.AcquiredAt }
+                }
                 if ($OperationId -eq 'GetJob' -and $Parameters.id -ne $script:scenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
                 if ($OperationId -eq 'GetAllSessions' -and $Parameters.jobIdFilter -ne $script:scenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
                 if ($OperationId -eq 'GetBackupObjectRestorePointsWithFiltering' -and $Parameters.id -ne $script:scenario.ObjectId) { throw 'VBR.UnexpectedFilterScope' }

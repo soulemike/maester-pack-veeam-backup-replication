@@ -157,7 +157,7 @@ def reject_unlisted_e2e_execution(path):
             raise RuntimeError('Lab.UnlistedNonTerminalCommand')
 
 
-def bootstrap_ssh(path, vm_id, purpose, public):
+def bootstrap_ssh(path, vm_id, purpose, public, prune=True):
     plan = load_plan(path)
     resource = az(["vm", "show", "--ids", vm_id, "-o", "json"])
     assert_owned(resource, plan, vm_id)
@@ -170,7 +170,8 @@ def bootstrap_ssh(path, vm_id, purpose, public):
         time.sleep(20)
     else:
         raise RuntimeError('Lab.GuestAgentNotReady')
-    prune_completed_lab_commands(path,vm_id)
+    if prune:
+        prune_completed_lab_commands(path,vm_id)
     hostname = vm_id.rsplit("/", 1)[-1]
     controller = " -ControllerIp '" + plan["controllerIp"] + "'" if purpose == "Vbr" else ""
     script = (ROOT / "archive/lab/guest/Initialize-SshStage.ps1").read_text()

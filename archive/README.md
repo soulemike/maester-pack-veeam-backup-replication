@@ -27,5 +27,9 @@ Invoke-VbrNativeValidation -Bundle $validation.Bundle
 ```
 
 Python checks: `python3 -m unittest discover -s archive/qa/unit -p 'test_*.py'`.
+Optional isolated Playwright checks validate the all-control reports with
+`archive/qa/check-report-ui.mjs` and the configured job-design tables with
+`archive/qa/check-job-design-ui.mjs`. Browser dependencies remain under `.tools/`;
+neither is needed to install or run the pack.
 Lab scripts require separate environment approval. Normal pack use never starts,
 changes or deallocates VMs.

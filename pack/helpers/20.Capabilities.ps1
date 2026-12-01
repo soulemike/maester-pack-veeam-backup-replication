@@ -109,5 +109,6 @@ function ConvertTo-VbrJobCapability {
         Retention = $r; Encryption = $encryption; Health = $health
         Daily = $daily; ScheduleDays = $scheduleDays; Automatic = $auto; Disabled = $disabled
         ApplicationAware = Get-VbrTypedBoolean (Get-VbrField $Job @('guestProcessing', 'appAwareProcessing', 'isEnabled'))
+        VmwareSelection = $(if ($family -eq 'VMware') { Get-VbrVmwareSelection $Job } else { $null })
     }
 }

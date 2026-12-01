@@ -173,6 +173,32 @@ function Invoke-VbrNativeValidation {
             }
         }
         if ($matrix.Count -ne (3*$allControlIds.Count) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
+        $designReports=@()
+        foreach($control in @('2014','2015')) {
+            $case=Get-VbrControlScenario -Control $control -Outcome Pass
+            & $module {param($scenario)$script:qaScenario=$scenario;$script:qaEvidenceOperations=[collections.generic.List[string]]::new();Set-VbrMaesterState} $case
+            $settings=@{'VBR.ExpectedJobIds'=$case.Policy.ExpectedJobIds}
+            $default=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
+            $requests=& $module {$script:qaEvidenceOperations.Count}
+            if($default.Result -cne 'Investigate' -or $requests -ne 0){throw "Native $control opt-in default collected jobs or changed status"}
+            $name=if($control -eq '2014'){'PreferredVmwareAssignment'}else{'ServiceClassPolicyJson'}
+            $settings['VBR.'+$name]=$case.Policy[$name]
+            $configured=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
+            if($configured.Result -cne 'Passed'){throw "Native $control GlobalSettings opt-in was not applied"}
+            $testParameters=@{};$testParameters[$name]=$case.Policy[$name]
+            $testConfig=@{GlobalSettings=@{'VBR.ExpectedJobIds'=$case.Policy.ExpectedJobIds};TestSettings=@(@{Id=$case.Id;Parameters=$testParameters})}
+            $testSpecific=Invoke-MtTest -Id $case.Id -Config $testConfig
+            if($testSpecific.Result -cne 'Passed'){throw "Native $control documented TestSettings shape did not bind"}
+            $runtime=@{};$runtime[$name]=if($control -eq '2014'){'Unconfigured'}else{''}
+            $override=Invoke-MtTest -Id $case.Id -Parameter $runtime -Config @{GlobalSettings=$settings}
+            if($override.Result -cne 'Investigate'){throw "Native $control runtime opt-out did not take precedence"}
+            & $module {$script:qaEvidenceOperations=$null}
+            $designFolder=Join-Path $run ('design-'+$control)
+            $design=Invoke-VbrAssessment -TestId $case.Id -Config @{GlobalSettings=$settings} -OutputFolder $designFolder -PassThru
+            $designRow=@($design.Tests|Where-Object Id -CEQ $case.Id)
+            if($designRow.Count -ne 1 -or $designRow[0].Result -cne 'Passed'){throw "Native $control design report was not Passed"}
+            $designReports+=@(Get-ChildItem -LiteralPath $designFolder -Filter '*.html' -File|ForEach-Object FullName)
+        }
         $inventoryCase=Get-VbrControlScenario -Control 3007 -Outcome Pass
         $inventoryCase.Operations.GetAllJobs=@([pscustomobject]@{id=$inventoryCase.JobId;name='Synthetic job';type='WindowsAgentBackup'})
         $inventoryCase.Operations.GetBackupObjects=@([pscustomobject]@{id=$inventoryCase.ObjectId;name='Synthetic protected object'})
@@ -249,7 +275,7 @@ function Invoke-VbrNativeValidation {
         $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
         $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
         if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'Skipped','NotRun','Error').Count) { throw 'Full native report did not execute every control.' }
-        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
+        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
         foreach ($row in $fullRows) {
             $key=$row.Id.Substring('MP.VBR.'.Length)
             if(-not $expectedFull.ContainsKey($key)){throw "Missing explicit full-report expectation: $($row.Id)"}
@@ -324,6 +350,7 @@ function Invoke-VbrNativeValidation {
             RetentionModeRegressionChecks = $retentionModeChecks
             UtcCoverageDefaultChecks = 4
             NativeInventoryRoundTrip = $true
+            JobDesignReports = $designReports
             InstalledPackExcludesArchive = $true
             NativeConnectionOptIns = $true; NativeConnectionLifecycleRequests = 8; StringOptInSentNoRequests = $true
             Artifacts = $run; LiveVerified = $false }

@@ -593,8 +593,9 @@ function Invoke-VbrNativeControl {
             MinimumRestorePoints = 14; ClassifiedApplicationJobIds = @(); ExpectedProtectedObjectIds = @()
             MaximumRestorePointAgeHours = 26; MinimumAvailableRestorePoints = 14; RequiredRecoveryDays = 14
             MaximumRunningSessionHours = 12; WarningHandling = 'Investigate'
-            RequiredConfigurationBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
-            RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday') }
+             RequiredConfigurationBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+             RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
+             PreferredVmwareAssignment = 'Unconfigured'; ServiceClassPolicyJson = '' }
         foreach ($name in $defaults.Keys) { if (-not $Policy.ContainsKey($name)) { $Policy[$name] = $defaults[$name] } }
         switch ($Control) {
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }
@@ -671,6 +672,25 @@ function Invoke-VbrNativeControl {
                 } else {
                     $v = Test-VbrJobPolicy $jobs.Jobs $Policy.ExpectedJobIds $check $minimum $Policy.ClassifiedApplicationJobIds
                 }
+            }
+            '2014' {
+                if ($Policy.PreferredVmwareAssignment -cne 'Tags') {
+                    $v = New-VbrVerdict Investigate 'VMware assignment preference is not configured (select Tags explicitly).'; break
+                }
+                if ($Policy.ExpectedJobIds.Count -gt 1000 -or @($Policy.ExpectedJobIds | Where-Object { -not (Test-VbrGuid $_) }).Count -or
+                    @($Policy.ExpectedJobIds | ForEach-Object { ([guid]$_).ToString('D') } | Select-Object -Unique).Count -ne $Policy.ExpectedJobIds.Count) {
+                    $v = New-VbrVerdict Investigate 'Expected VMware job identifiers must be valid and unique.'; break
+                }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
+                $v = Test-VbrVmwareTagPreference $jobs.Jobs $Policy.ExpectedJobIds $Policy.PreferredVmwareAssignment
+            }
+            '2015' {
+                $classPolicy = Get-VbrServiceClassPolicy $Policy.ServiceClassPolicyJson $Policy.ExpectedJobIds
+                if ($classPolicy.Verdict) { $v = $classPolicy.Verdict; break }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
+                $v = Test-VbrServiceClasses $jobs.Jobs $Policy.ExpectedJobIds $classPolicy
             }
             default { throw 'VBR.ControlNotImplemented' }
         }

@@ -41,7 +41,8 @@ try {
     const multipleCards = (test.ResultDetail.TestResult.match(/^### (?:✅ Passed|❌ Failed|🔎 Investigate)/gm) || []).length > 1;
     if (multipleCards && !hasComparison) throw new Error(`${test.Id}: multi-item finding did not use a comparison table`);
     if (test.Id === 'MP.VBR.2003' || (test.Id === 'MP.VBR.2012' && !hasComparison)) {
-      if (await tables.count() < 2) throw new Error(`${test.Id}: missing current/required weekday grids`);
+      const administratorBlocked = test.Result === 'Investigate' && /Administrator profile is required; no request was sent\./.test(test.ResultDetail.TestResult);
+      if (await tables.count() < (administratorBlocked ? 1 : 2)) throw new Error(`${test.Id}: missing current/required weekday grids`);
       for (const table of await tables.all()) {
         if ((await table.locator('thead th').allTextContents()).join(',') !== 'Mo,Tu,We,Th,Fr,Sa,Su') throw new Error(`${test.Id}: ambiguous weekday headings`);
         if (!/[✅❌🔎—]/u.test(await table.innerText())) throw new Error(`${test.Id}: missing weekday indicators`);
@@ -49,8 +50,11 @@ try {
     } else if (await tables.count()) {
       if (!hasComparison) throw new Error(`${test.Id}: unexpected finding table`);
       if (await tables.count() !== 1) throw new Error(`${test.Id}: expected one multi-item comparison table`);
-      if (await tables.locator('tbody tr').count() < 3) throw new Error(`${test.Id}: comparison table has fewer than two items plus the required row`);
-      if (!/✅ Passed|❌ Failed|🔎 Investigate/u.test(await tables.innerText())) throw new Error(`${test.Id}: missing per-item results`);
+      const rowCount = await tables.locator('tbody tr').count();
+      const optOut = ['MP.VBR.2014', 'MP.VBR.2015'].includes(test.Id) && test.Result === 'Investigate' && rowCount === 1;
+      const minimumRows = test.Id === 'MP.VBR.2014' ? 2 : 3;
+      if (!optOut && rowCount < minimumRows) throw new Error(`${test.Id}: comparison table has too few evaluated items plus the required row`);
+      if (!optOut && !/✅ Passed|❌ Failed|🔎 Investigate/u.test(await tables.innerText())) throw new Error(`${test.Id}: missing per-item results`);
       if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
         const headings = await tables.locator('thead th').allTextContents();
         if (headings.join(',') !== 'Job,Result,Retention') throw new Error(`${test.Id}: retention comparison columns are inconsistent`);

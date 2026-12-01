@@ -2,6 +2,7 @@ function Invoke-VbrCapabilityTests {
 Describe 'Capability contracts' {
 BeforeAll {
     . "$PSScriptRoot/../../../pack/helpers/20.Capabilities.ps1"
+    . "$PSScriptRoot/../../../pack/helpers/28.JobDesign.ps1"
     . "$PSScriptRoot/../../../pack/helpers/30.Controls.ps1"
     . "$PSScriptRoot/../../../pack/helpers/35.Reporting.ps1"
     . "$PSScriptRoot/../../../pack/helpers/36.Presentation.ps1"
