@@ -4,6 +4,17 @@ Start with the specific warning or failed control, then check the relevant step 
 
 ## Inventory is empty or incomplete
 
+The default assessment uses `VBR.ScopeMode = All`; an empty expected-ID list is
+not a request to skip that object type. Check the report's scope disclosure for
+visible counts, excluded job types, orphaned backups, limits and unresolved
+identity. Partial discovery is not a clean pass. If no supported inventory is
+visible, verify the VBR account's permissions and the intended server.
+
+If you deliberately want only declared IDs, set `VBR.ScopeMode = Explicit` and
+provide the applicable lists. To narrow an All-mode assessment, a nonempty ID
+list overrides discovery for that axis. Never substitute a partial candidate
+list just to avoid an Investigate result.
+
 For new design controls, an empty service-class policy or an unconfigured
 hypervisor preference is Investigate, not a collection failure. A job outside
 the qualified VMware/Hyper-V models cannot supply tag-selector evidence; scope 2014 using

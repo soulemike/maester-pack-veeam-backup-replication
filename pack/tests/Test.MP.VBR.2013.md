@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported backup jobs. Nonempty expected job IDs override discovery; Explicit mode requires declared IDs. Incomplete scope cannot produce a clean pass.
+
 - Scope: Current supported backup health-check enablement setting.
 - Observed setting: Enabled, disabled, or unavailable/ambiguous.
 - Requirement: The setting is enabled.

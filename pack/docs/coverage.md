@@ -29,7 +29,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | Test | Evidence kind | Alignment | Observed evidence |
 | --- | --- | --- | --- |
 | MP.VBR.1001 | PointInTimeState | NoDirectAlignment | Configured minimum-build comparison within the qualified VBR version family. |
-| MP.VBR.1002 | PointInTimeState | NoDirectAlignment | Explicit expected repositories are online and have current components. |
+| MP.VBR.1002 | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs) are online and current. |
 | MP.VBR.2001 | Configuration | EvidenceContribution | Server configuration-backup enablement. |
 | MP.VBR.2002 | Configuration | EvidenceContribution | Configured server configuration-backup restore-point retention. |
 | MP.VBR.2003 | Configuration | EvidenceContribution | Enabled configuration-backup schedule covers configured required weekdays. |
@@ -43,7 +43,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.3001 | PointInTimeState | EvidenceContribution | Recent restore points for expected protected objects correlated through actual backup/job IDs. |
 | MP.VBR.3002 | PointInTimeState | EvidenceContribution | Latest unambiguous backup-session chain result and cancellation state. |
 | MP.VBR.3003 | PointInTimeState | NoDirectAlignment | No observed active expected-job backup session exceeds the configured duration. |
-| MP.VBR.3004 | PointInTimeState | NoDirectAlignment | Expected repository availability, component state and both free-space thresholds. |
+| MP.VBR.3004 | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs): availability, component state and free-space thresholds. |
 | MP.VBR.3005 | PointInTimeState | EvidenceContribution | Age of the last successful server configuration backup. |
 | MP.VBR.3006 | PointInTimeState | EvidenceContribution | Unique API-listed restore-point quantity in one correlated expected-job history for each expected protected object. |
 | MP.VBR.3007 | PointInTimeState | EvidenceContribution | At least one correlated point on each required complete UTC date in a single expected-job history per object; approved default is 14 dates. |
@@ -96,7 +96,7 @@ Restore-point count is not independent-copy count. Repository availability/free 
 ### MP.VBR.1002
 
 - Workloads: Common. Operations: `GetAllRepositoriesStates`, `GetAllRepositories`.
-- **NoDirectAlignment:** Availability and component state do not establish copy independence, backup protection or recovery assurance.
+- **NoDirectAlignment:** API-visible state records are not a complete logical repository inventory; availability does not establish copy independence or recovery assurance.
 
 ### MP.VBR.2001
 
@@ -214,7 +214,7 @@ Restore-point count is not independent-copy count. Repository availability/free 
 ### MP.VBR.3004
 
 - Workloads: Common. Operations: `GetAllRepositoriesStates`, `GetAllRepositories`.
-- **NoDirectAlignment:** Capacity headroom does not establish capacity sufficient for business retention/recovery objectives, separate copies or immutability.
+- **NoDirectAlignment:** API-visible state records do not prove complete logical repository coverage; headroom does not establish business recovery objectives or independent copies.
 
 ### MP.VBR.3005
 

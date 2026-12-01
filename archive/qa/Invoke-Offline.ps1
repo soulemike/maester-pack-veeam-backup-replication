@@ -43,6 +43,7 @@ function Invoke-VbrOfflineValidation {
         . "$root/archive/qa/unit/RestoreHistory.Tests.ps1"
         . "$root/archive/qa/unit/Inventory.Tests.ps1"
         . "$root/archive/qa/unit/JobDesign.Tests.ps1"
+        . "$root/archive/qa/unit/AssessmentScope.Tests.ps1"
         Invoke-VbrCapabilityTests
         Invoke-VbrTransportTests
         Invoke-VbrLabGuestTests
@@ -57,6 +58,7 @@ function Invoke-VbrOfflineValidation {
         InvokeVbrRestoreHistoryTests
         InvokeVbrInventoryTests
         InvokeVbrJobDesignTests
+        InvokeVbrAssessmentScopeTests
     } -Data @{ root = $root }
     $result = Invoke-Pester -Container $container -Output Detailed -PassThru
     if ($result.Result -ne 'Passed') { throw 'Offline unit/contract tests failed.' }

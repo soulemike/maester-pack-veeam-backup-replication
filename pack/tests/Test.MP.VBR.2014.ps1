@@ -3,6 +3,7 @@ function Test-Vbr2014 {
     [CmdletBinding()]
     param([MaesterParameter(Setting = 'VBR.ExpectedJobIds')][string[]]$ExpectedJobIds = @(),
         [MaesterParameter(Setting = 'VBR.PreferredVmwareAssignment')][ValidateSet('Unconfigured','Tags', IgnoreCase = $false)][string]$PreferredVmwareAssignment = 'Unconfigured',
-        [MaesterParameter(Setting = 'VBR.PreferredHypervisorAssignment')][ValidateSet('','Unconfigured','Tags', IgnoreCase = $false)][string]$PreferredHypervisorAssignment = '')
-    Invoke-VbrNativeControl '2014' @{ ExpectedJobIds = $ExpectedJobIds; PreferredVmwareAssignment = $PreferredVmwareAssignment; PreferredHypervisorAssignment = $PreferredHypervisorAssignment }
+        [MaesterParameter(Setting = 'VBR.PreferredHypervisorAssignment')][ValidateSet('','Unconfigured','Tags', IgnoreCase = $false)][string]$PreferredHypervisorAssignment = '',
+        [MaesterParameter(Setting = 'VBR.ScopeMode')][ValidateSet('All','Explicit')][string]$ScopeMode = 'All')
+    Invoke-VbrNativeControl '2014' @{ ExpectedJobIds = $ExpectedJobIds; PreferredVmwareAssignment = $PreferredVmwareAssignment; PreferredHypervisorAssignment = $PreferredHypervisorAssignment; ScopeMode = $ScopeMode }
 }

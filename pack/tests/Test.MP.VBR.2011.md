@@ -1,7 +1,7 @@
 ## What this checks
 
 - Scope:
-  - Point-count retention for explicitly expected jobs where that policy mode applies.
+  - Point-count retention for all API-visible supported backup jobs by default. Nonempty expected job IDs override discovery; Explicit mode requires them. Other retention units remain not comparable.
   - In v13, point-based retention is deprecated for new jobs; existing point-based jobs continue after upgrade. This is a legacy-policy check, not a requirement to change new day-based jobs to points.
 - Observed setting:
   - Configured retention unit and value.

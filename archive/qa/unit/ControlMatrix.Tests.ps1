@@ -9,6 +9,8 @@ function InvokeVbrControlMatrixTests {
             . "$PSScriptRoot/../../../pack/helpers/28.JobDesign.ps1"
             . "$PSScriptRoot/../../../pack/helpers/00.Foundation.ps1"
             . "$PSScriptRoot/../../../pack/helpers/10.Transport.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/25.Inventory.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/26.AssessmentScope.ps1"
             . "$PSScriptRoot/../../../pack/helpers/30.Controls.ps1"
             . "$PSScriptRoot/../../../pack/helpers/35.Reporting.ps1"
             . "$PSScriptRoot/../../../pack/helpers/36.Presentation.ps1"
@@ -132,7 +134,7 @@ function InvokeVbrControlMatrixTests {
             $script:scenario.Operations.GetBackupObjectRestorePointsWithFiltering=@($script:scenario.Operations.GetBackupObjectRestorePointsWithFiltering|Select-Object -First 4)
             $script:details=@()
             (Invoke-VbrNativeControl 3007 $script:scenario.Policy)|Should -BeFalse
-            $script:scenario.Policy.RequiredRecoveryDays|Should -Be 14
+            $script:scenario.Policy.ContainsKey('RequiredRecoveryDays')|Should -BeFalse
             $script:details[0].Result|Should -Match 'Covered complete UTC dates:'
             $script:details[0].Result|Should -Match '\*\*14\*\* before today'
             $script:details[0].Result|Should -Not -Match 'Not collected|Not configured'

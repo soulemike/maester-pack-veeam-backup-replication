@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible repository state records. Nonempty expected repository IDs override discovery; Explicit mode requires them. This is not a claim about repository types absent from that API response.
+
 - Scope: Reported free capacity for expected repositories.
 - Observed setting:
   - Online/current state and meaningful free-space percentage and API-reported GB.
@@ -13,7 +15,7 @@
 
 ## Why this matters
 
-- Operational relevance: Capacity headroom does not establish capacity sufficient for business retention/recovery objectives, separate copies or immutability.
+- Operational relevance: API-visible state records do not prove complete logical repository coverage; headroom does not establish business recovery objectives or independent copies.
 
 Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
 

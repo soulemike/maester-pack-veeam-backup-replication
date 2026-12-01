@@ -25,11 +25,13 @@ On a fresh connection, `Connect-Maester` prompts for the **VBR account username
 and password** when `Credential` is omitted. You do not need to define a
 credential variable for this interactive run. The default profile is **OperationalReader**.
 No `$config` variable, wrapper or helper loading is required. Maester uses its
-defaults and any saved configuration. Without declared scope, job/repository
-checks Investigate; the default reader also Investigates administrator-only
-checks. A completely unconfigured reader run can therefore produce 22
-Investigate results. Add scope or separately approved administrator evidence
-afterward to obtain evaluated findings—not an automatic assessment of all assets.
+defaults and any saved configuration. `VBR.ScopeMode` defaults to **All**:
+job, repository-state and protected-object checks discover their API-visible
+supported scope automatically. The default reader still Investigates
+administrator-only checks; no account or role is elevated automatically.
+Site-specific tagging, service-class and catch-all policies remain unconfigured
+until you supply them. Discovery is not a complete inventory of never-protected
+assets, and incomplete or over-limit collection is not evaluated as a clean pass.
 
 ## Upgrades and existing installations
 
@@ -215,6 +217,11 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
 Only for a separately approved administrator assessment, set `Profile = 'ComprehensiveAdministrator'` and `AllowAdministrator = $true`. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
 
 ## Optional: inventory discovery and scoped policy
+
+You do not need this helper for the default all-object assessment. Use it when
+you want to inspect candidates or select a narrower scope. Nonempty expected-ID
+lists override automatic discovery for their object type; use `VBR.ScopeMode =
+Explicit` if empty lists should mean unconfigured instead of automatic scope.
 
 Load the inventory helper only when you are ready to choose explicit scope:
 

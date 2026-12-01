@@ -242,6 +242,7 @@ function Invoke-VbrRestRequest {
             AcquiredAt = $acquired.ToString('o'); CompletedAt = [DateTimeOffset]::UtcNow.ToString('o')
             Profile = $session.Profile; Principal = $session.Principal; ServerIdentity = $session.ServerIdentity
             VerificationStatus = $definition.VerificationStatus; CacheHit = $false
+            ResponseBytes = $aggregateBytes
         }
         if ($scope -and $definition.TtlSeconds -gt 0 -and $definition.Representation -eq 'Json') {
             $json = ConvertTo-Json -InputObject $result -Depth 64 -Compress

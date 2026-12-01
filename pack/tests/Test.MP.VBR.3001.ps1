@@ -3,6 +3,7 @@ function Test-Vbr3001 {
     [CmdletBinding()]
     param([MaesterParameter(Setting = 'VBR.ExpectedJobIds')][string[]]$ExpectedJobIds = @(),
         [MaesterParameter(Setting = 'VBR.ExpectedProtectedObjectIds')][string[]]$ExpectedProtectedObjectIds = @(),
-        [MaesterParameter(Setting = 'VBR.MaximumRestorePointAgeHours')][ValidateRange(1,8760)][int]$MaximumRestorePointAgeHours = 26)
-    Invoke-VbrNativeControl '3001' @{ ExpectedJobIds = $ExpectedJobIds; ExpectedProtectedObjectIds = $ExpectedProtectedObjectIds; MaximumRestorePointAgeHours = $MaximumRestorePointAgeHours }
+        [MaesterParameter(Setting = 'VBR.MaximumRestorePointAgeHours')][ValidateRange(1,8760)][int]$MaximumRestorePointAgeHours = 26,
+        [MaesterParameter(Setting = 'VBR.ScopeMode')][ValidateSet('All','Explicit')][string]$ScopeMode = 'All')
+    Invoke-VbrNativeControl '3001' @{ ExpectedJobIds = $ExpectedJobIds; ExpectedProtectedObjectIds = $ExpectedProtectedObjectIds; MaximumRestorePointAgeHours = $MaximumRestorePointAgeHours; ScopeMode = $ScopeMode }
 }

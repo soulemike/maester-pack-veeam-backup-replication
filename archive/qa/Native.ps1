@@ -140,6 +140,7 @@ function Invoke-VbrNativeValidation {
                                 'GetJob' {$script:qaScenario.JobsById[$Parameters.id]}
                                 'GetAllSessions' {$script:qaScenario.SessionsByJob[$Parameters.jobIdFilter]}
                                 'GetBackupObjectRestorePointsWithFiltering' {$script:qaScenario.PointsByObject[$Parameters.id]}
+                                'GetBackupObjects' {if($script:qaScenario.PSObject.Properties['ObjectsByBackup']){$script:qaScenario.ObjectsByBackup[$Parameters.id]}else{$script:qaScenario.Operations[$OperationId]}}
                                 default {$script:qaScenario.Operations[$OperationId]}
                             }
                             if($null -eq $data){throw 'VBR.UnexpectedFilterScope'}
@@ -148,6 +149,11 @@ function Invoke-VbrNativeValidation {
                         if ($OperationId -eq 'GetJob' -and $Parameters.id -ne $script:qaScenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
                         if ($OperationId -eq 'GetAllSessions' -and $Parameters.jobIdFilter -ne $script:qaScenario.JobId) { throw 'VBR.UnexpectedFilterScope' }
                         if ($OperationId -eq 'GetBackupObjectRestorePointsWithFiltering' -and $Parameters.id -ne $script:qaScenario.ObjectId) { throw 'VBR.UnexpectedFilterScope' }
+                        if ($OperationId -eq 'GetBackupObjects' -and $script:qaScenario.PSObject.Properties['ObjectsByBackup']) {
+                            if (-not $script:qaScenario.ObjectsByBackup.ContainsKey($Parameters.id)) { throw 'VBR.UnexpectedFilterScope' }
+                            $data=$script:qaScenario.ObjectsByBackup[$Parameters.id]
+                            return [pscustomobject]@{Data=$data;Complete=$true;ApiRevision='1.3-rev2';AcquiredAt=$script:qaScenario.AcquiredAt;CompletedAt=$script:qaScenario.AcquiredAt}
+                        }
                         if (-not $script:qaScenario.Operations.ContainsKey($OperationId)) { throw 'VBR.UnregisteredOperation' }
                         [pscustomobject]@{ Data = $script:qaScenario.Operations[$OperationId]; Complete = $true
                             ApiRevision = '1.3-rev2'; AcquiredAt = $script:qaScenario.AcquiredAt; CompletedAt = $script:qaScenario.AcquiredAt }
@@ -325,7 +331,7 @@ function Invoke-VbrNativeValidation {
         $jobIds=@('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333')
         $repoIds=@('44444444-4444-4444-4444-444444444444','55555555-5555-5555-5555-555555555555','66666666-6666-6666-6666-666666666666')
         $objectIds=@('77777777-7777-7777-7777-777777777777','88888888-8888-8888-8888-888888888888','99999999-9999-9999-9999-999999999999')
-        $jobsById=@{};$sessionsByJob=@{};$pointsByObject=@{};$repoStates=@();$backups=@()
+        $jobsById=@{};$sessionsByJob=@{};$pointsByObject=@{};$objectsByBackup=@{};$repoStates=@();$backups=@()
         for($i=0;$i -lt 3;$i++){
             $case=Get-VbrControlScenario -Control 4010 -Outcome Pass
             $job=$case.Operations.GetJob;$job.id=$jobIds[$i];$job.name='Synthetic multi job '+($i+1)
@@ -335,6 +341,7 @@ function Invoke-VbrNativeValidation {
             $session=$case.Operations.GetAllSessions[0];$session.id=[guid]::NewGuid().ToString();$session.originalSessionId=$session.id;$session.jobId=$jobIds[$i];$session.name=$job.name
             $sessionsByJob[$jobIds[$i]]=@($session)
             $backupId=[guid]::NewGuid().ToString();$backups+=@([pscustomobject]@{id=$backupId;jobId=$jobIds[$i]})
+            $objectsByBackup[$backupId]=@([pscustomobject]@{id=$objectIds[$i];name='Synthetic multi protected resource '+($i+1)})
             $history=@([pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=$multi.AcquiredAt.AddHours(-2).ToString('o')})
             if($i -lt 2){
                 $history+=@(1..14|Where-Object{$i -eq 0 -or $_ -ne 2}|ForEach-Object{[pscustomobject]@{id=[guid]::NewGuid().ToString();backupId=$backupId;creationTime=([DateTimeOffset]::new($multi.AcquiredAt.UtcDateTime.Date,[TimeSpan]::Zero)).AddDays(-$_).AddHours(12).ToString('o')}})
@@ -343,7 +350,8 @@ function Invoke-VbrNativeValidation {
             $repoStates+=@([pscustomobject]@{id=$repoIds[$i];isOnline=($i -ne 1);isOutOfDate=$false;capacityGB=100;freeGB=25})
         }
         $multi|Add-Member JobsById $jobsById;$multi|Add-Member SessionsByJob $sessionsByJob;$multi|Add-Member PointsByObject $pointsByObject
-        $multi.Operations.GetAllJobs=@($jobIds|ForEach-Object{[pscustomobject]@{id=$_}})
+        $multi|Add-Member ObjectsByBackup $objectsByBackup
+        $multi.Operations.GetAllJobs=@($jobIds|ForEach-Object{[pscustomobject]@{id=$_;type='WindowsAgentBackup';name=$jobsById[$_].name}})
         $multi.Operations.GetAllBackups=$backups;$multi.Operations.GetAllRepositoriesStates=$repoStates
         $multi.Operations.GetAllRepositories=@($repoIds|ForEach-Object{[pscustomobject]@{id=$_;name='Synthetic multi repository '+$_.Substring(0,4)}})
         $multi.Operations.GetAllBackupObjects=@($objectIds|ForEach-Object{[pscustomobject]@{id=$_;name='Synthetic multi protected resource '+$_.Substring(0,4)}})
@@ -359,13 +367,24 @@ function Invoke-VbrNativeValidation {
         $daily=$multiple.Tests|Where-Object Id -EQ 'MP.VBR.3007'
         if($daily.Result -ne 'Failed' -or $daily.ResultDetail.TestResult -notmatch '✅ Passed' -or $daily.ResultDetail.TestResult -notmatch '❌ Failed' -or $daily.ResultDetail.TestResult -notmatch '🔎 Investigate'){throw 'Native default UTC-date coverage did not preserve per-object outcomes'}
         $multipleReport=@(Get-ChildItem -LiteralPath $multipleFolder -Filter '*.html' -File)[0].FullName
-        # Minimal getting-started command: native execution, no wrapper and no
-        # -Config argument. The installed project configuration has empty scope.
+        # Native no-config execution must discover and actually evaluate reader-visible evidence.
+        $minimumCase=Get-VbrControlScenario -Control 4010 -Outcome Pass
+        $minimumCase.Operations.GetJob.storage.advancedSettings.storageData.encryption.isEnabled=$false
+        $minimumCase.Operations.GetBackupObjects=@([pscustomobject]@{id=$minimumCase.ObjectId;name='Synthetic object'})
+        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $minimumCase
         & $module {$script:VbrSession.Profile='OperationalReader';Set-VbrMaesterState}
         $minimumFolder=Join-Path $run 'minimum-reader-preview'
         $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
         $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
-        if($minimumRows.Count -ne $allControlIds.Count -or @($minimumRows|Where-Object Result -CNE 'Investigate').Count){throw 'Minimal reader run without config did not preserve unconfigured-scope outcomes'}
+        $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
+        if($minimumRows.Count -ne $allControlIds.Count){throw 'Native no-config run omitted controls'}
+        foreach($row in $minimumRows){
+            $key=$row.Id.Substring('MP.VBR.'.Length)
+            $expected=if($expectedMinimum.ContainsKey($key)){$expectedMinimum[$key]}else{'Investigate'}
+            if($row.Result -cne $expected){throw "Native default All assessment mismatch: $($row.Id) $($row.Result) expected $expected"}
+        }
+        $explicit=Invoke-MtTest -Id MP.VBR.2010 -Config @{GlobalSettings=@{'VBR.ScopeMode'='Explicit'}}
+        if($explicit.Result -cne 'Investigate'){throw 'Native Explicit mode without job IDs did not remain Investigate'}
         $minimumReport=@(Get-ChildItem -LiteralPath $minimumFolder -Filter '*.html' -File)[0].FullName
         foreach ($file in Get-ChildItem -Path $run -Recurse -File | Where-Object Extension -In '.json','.html','.md') {
             if ([IO.File]::ReadAllText($file.FullName) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)') { throw 'Synthetic secret appeared in native artifacts.' }

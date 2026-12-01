@@ -1,7 +1,7 @@
 ## What this checks
 
 - Scope:
-  - Day-based retention for explicitly expected managed backup jobs.
+  - Day-based retention for all API-visible supported backup jobs by default; nonempty expected job IDs override discovery, and Explicit mode requires them.
   - Applicability depends on Agent policy mode.
 - Observed setting:
   - Configured retention unit and value.

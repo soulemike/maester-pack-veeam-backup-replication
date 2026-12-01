@@ -4,6 +4,7 @@ function Test-Vbr2012 {
     param([MaesterParameter(Setting = 'VBR.ExpectedJobIds')][string[]]$ExpectedJobIds = @(),
         [MaesterParameter(Setting = 'VBR.RequiredJobBackupDays')]
         [ValidateCount(1,7)][ValidateSet('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')]
-        [string[]]$RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'))
-    Invoke-VbrNativeControl '2012' @{ ExpectedJobIds = $ExpectedJobIds; RequiredJobBackupDays = $RequiredJobBackupDays }
+        [string[]]$RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'),
+        [MaesterParameter(Setting = 'VBR.ScopeMode')][ValidateSet('All','Explicit')][string]$ScopeMode = 'All')
+    Invoke-VbrNativeControl '2012' @{ ExpectedJobIds = $ExpectedJobIds; RequiredJobBackupDays = $RequiredJobBackupDays; ScopeMode = $ScopeMode }
 }

@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported backup jobs. Nonempty expected job IDs override discovery; Explicit mode requires them. Session collection is bounded across jobs, not just per request.
+
 - Scope: Latest terminal session in the latest backup run chain for each expected job, following `originalSessionId` retries.
 - Observed setting:
   - Latest terminal result and cancellation status.

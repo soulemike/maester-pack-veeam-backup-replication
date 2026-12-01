@@ -1,7 +1,7 @@
 ## What this checks
 
 - Scope:
-  - Explicit expected jobs and protected objects; at most 100 unique objects.
+  - All API-visible objects from supported jobs' backups by default; at most 100 unique objects. Nonempty expected lists override discovery; Explicit mode requires them. Explicit objects with automatic jobs use qualified backup membership.
   - Combined point collection is capped at 100,000 records; collection-budget errors are not partial coverage.
   - Agent, VMware and Hyper-V use the same documented backup/restore-point ID correlation.
 - Observed evidence: Unique point IDs listed by the object-scoped API, joined through backup ID to an expected job.

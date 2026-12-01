@@ -35,8 +35,9 @@ For API ports, certificates and account setup, see [connection setup](pack/docs/
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
-This runs only the VBR checks and generates an HTML report using defaults and
-saved configuration. No wrapper or `$config` variable is required.
+This runs the VBR checks against **all API-visible supported jobs, repository
+state records and protected objects** by default. No wrapper, object-ID lists
+or `$config` variable is required. Saved scope overrides and policy still apply.
 
 ## 3. Read the results
 
@@ -45,13 +46,14 @@ with **Required state**.
 
 - **Passed:** the assessed items meet this rule.
 - **Failed:** known evidence is below policy.
-- **Investigate:** scope/policy is missing, evidence is unclear, or administrator access is needed.
+- **Investigate:** a site-specific policy is missing, discovery/evidence is incomplete, or administrator access is needed.
 - **Error:** collection or execution failed; use [troubleshooting](pack/docs/troubleshooting.md).
 
-If every result is **Investigate**, [declare the intended scope](pack/docs/baseline.md)
-and review [account permissions](pack/docs/setup.md#vbr-identity). A first reader
-run with no scope can have this outcome. Passing a rule does not prove that every
-asset is protected or that a restore will succeed.
+The report identifies its discovered scope and any excluded or unresolved
+objects. Assets never backed up may not be discoverable through these API reads.
+Passing a rule is not proof that every organizational asset is protected or that
+a restore will succeed. Reader mode still Investigates administrator-only checks;
+tagging preference, service classes and a catch-all job need explicit site policy.
 
 ## Command help
 
@@ -67,8 +69,8 @@ about installation or connection options.
 
 ## Next steps
 
-- [Declare scope and adjust policy](pack/docs/baseline.md) to get evaluated job,
-  repository and restore-point findings.
+- [Adjust policy or limit scope](pack/docs/baseline.md); automatic scope is the
+  default, while explicit IDs and `VBR.ScopeMode = Explicit` are optional overrides.
 - [Detailed setup](pack/docs/setup.md) covers certificate trust, account roles,
   project-local installation, inventory discovery and the optional report wrapper.
 - [Job-design checks](pack/docs/job-design.md) cover hypervisor tag preference,

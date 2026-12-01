@@ -439,7 +439,7 @@ function ConvertTo-VbrMultiFindingTable {
     return $lines -join "`n"
 }
 
-function ConvertTo-VbrReadableFinding {
+function ConvertTo-VbrReadableFindingCore {
     param([Parameter(Mandatory)]$Verdict)
     $control = [string](Get-VbrField $Verdict @('Control'))
     $names = Get-VbrField $Verdict @('JobNames')
@@ -475,4 +475,36 @@ function ConvertTo-VbrReadableFinding {
     }
     if ($Verdict.Status -ne 'Pass') { $lines.Add(''); $lines.Add('**Explanation:** ' + (Get-VbrFindingUsefulReason $Verdict.Reason)) }
     return $lines -join "`n"
+}
+
+function ConvertTo-VbrReadableFinding {
+    param([Parameter(Mandatory)]$Verdict)
+    $finding = ConvertTo-VbrReadableFindingCore $Verdict
+    $scope = Get-VbrField $Verdict @('ScopeDisclosure')
+    if (-not $scope) { return $finding }
+    $lines = [collections.generic.List[string]]::new()
+    $lines.Add('**Assessment scope:** API-visible '+(Get-VbrField $scope @('Axis'))+' only; not an authoritative asset inventory or proof of never-backed-up assets.')
+    $lines.Add('Scope mode: '+$scope.Mode+'; selected: '+$scope.SelectedCount+'; excluded: '+$scope.ExcludedCount+'.')
+    if ($null -ne $scope.ScopedSupportedBackupCount) { $lines.Add('Backups correlated to selected supported jobs: '+$scope.ScopedSupportedBackupCount+' (not the entire backup universe).') }
+    $stamp = Get-VbrTimestamp (Get-VbrField $scope @('AcquiredAt'))
+    if ($stamp) { $lines.Add('Scope acquired: '+$stamp.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')+' UTC.') }
+    foreach ($entry in @($scope.Excluded)) {
+        if ($null -eq $entry) { continue }
+        $id = Get-VbrField $entry @('Id'); $token = Get-VbrField $entry @('TypeToken')
+        if ((Test-VbrGuid $id) -and $token -is [string] -and $token -cmatch '\A[A-Za-z0-9]{1,64}\z') {
+            $lines.Add('Excluded job: `'+$id+'` ('+$token+').')
+        }
+    }
+    $unresolved=@($scope.UnresolvedBackupIds|Where-Object{Test-VbrGuid $_})
+    $outside=@($scope.UnassessedBackupIds|Where-Object{(Test-VbrGuid $_) -and $_ -notin $unresolved})
+    if($outside.Count){
+        $lines.Add('Out-of-scope backups (visible job not selected): '+$outside.Count+'.')
+        foreach($id in $outside){$lines.Add('Out-of-scope backup: `'+$id+'`.')}
+    }
+    if($unresolved.Count){
+        $lines.Add('Unresolved backups (missing, invalid or invisible job): '+$unresolved.Count+'; scope unknown.')
+        foreach($id in $unresolved){$lines.Add('Unresolved backup: `'+$id+'`.')}
+    }
+    foreach ($id in @($scope.MissingBackupJobIds)) { if (Test-VbrGuid $id) { $lines.Add('Supported job with no visible backup: `'+$id+'`.') } }
+    return $finding+"`n`n"+($lines -join "`n")
 }

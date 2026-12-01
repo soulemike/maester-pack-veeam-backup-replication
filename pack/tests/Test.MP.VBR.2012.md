@@ -1,7 +1,7 @@
 ## What this checks
 
 - Scope:
-  - Explicitly selected jobs subject to approved automatic, day-based scheduling.
+  - All API-visible supported backup jobs by default. Nonempty expected job IDs narrow the rule to selected jobs; Explicit mode requires a declared list.
   - Scope `ExpectedJobIds` per test. Approved manual/chained jobs need not be included.
 - Observed setting:
   - Expected-job inventory, job enablement, and automatic execution.

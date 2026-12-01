@@ -4,7 +4,8 @@ function Test-Vbr3007 {
     param(
         [MaesterParameter(Setting = 'VBR.ExpectedJobIds')][string[]]$ExpectedJobIds = @(),
         [MaesterParameter(Setting = 'VBR.ExpectedProtectedObjectIds')][string[]]$ExpectedProtectedObjectIds = @(),
-        [MaesterParameter(Setting = 'VBR.RequiredRecoveryDays')][ValidateRange(0,365)][int]$RequiredRecoveryDays = 14
+        [MaesterParameter(Setting = 'VBR.RequiredRecoveryDays')][ValidateRange(0,365)][int]$RequiredRecoveryDays = 14,
+        [MaesterParameter(Setting = 'VBR.ScopeMode')][ValidateSet('All','Explicit')][string]$ScopeMode = 'All'
     )
-    Invoke-VbrNativeControl '3007' @{ ExpectedJobIds=$ExpectedJobIds; ExpectedProtectedObjectIds=$ExpectedProtectedObjectIds; RequiredRecoveryDays=$RequiredRecoveryDays }
+    Invoke-VbrNativeControl '3007' @{ ExpectedJobIds=$ExpectedJobIds; ExpectedProtectedObjectIds=$ExpectedProtectedObjectIds; RequiredRecoveryDays=$RequiredRecoveryDays; ScopeMode=$ScopeMode }
 }

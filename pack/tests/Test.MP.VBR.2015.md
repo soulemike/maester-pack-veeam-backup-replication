@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported jobs when a class policy is configured. Every discovered job must be assigned exactly once; nonempty expected job IDs narrow the scope, and Explicit mode requires them. Classes are never inferred.
+
 - Scope: `VBR.ExpectedJobIds`; each ID must belong to exactly one of at least two named, assigned classes with distinct requirements.
 - Opt in: `VBR.ServiceClassPolicyJson` defaults to an empty string (**Investigate**, without collecting jobs). Example: `{"Classes":[{"Name":"Priority","MinimumRetentionDays":28,"RequiredJobBackupDays":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"JobIds":["11111111-1111-1111-1111-111111111111"]},{"Name":"Standard","MinimumRetentionDays":14,"RequiredJobBackupDays":["Monday","Wednesday","Friday"],"JobIds":["22222222-2222-2222-2222-222222222222"]}]}`. Replace both illustrative UUIDs with actual expected job IDs.
 - The policy has exactly one `Classes` array, with 2–8 classes. Each class has exactly `Name`, `MinimumRetentionDays` (integer 1–9999), `RequiredJobBackupDays` (1–7 unique spelled-out weekdays) and `JobIds` (nonempty UUID array). Class names must be safe unique labels; duplicate assignments, extra IDs, missing IDs, duplicate class requirements, unknown fields or invalid JSON are **Investigate** without collection.

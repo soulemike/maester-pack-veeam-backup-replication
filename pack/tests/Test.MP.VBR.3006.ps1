@@ -4,7 +4,8 @@ function Test-Vbr3006 {
     param(
         [MaesterParameter(Setting = 'VBR.ExpectedJobIds')][string[]]$ExpectedJobIds = @(),
         [MaesterParameter(Setting = 'VBR.ExpectedProtectedObjectIds')][string[]]$ExpectedProtectedObjectIds = @(),
-        [MaesterParameter(Setting = 'VBR.MinimumAvailableRestorePoints')][ValidateRange(1,9999)][int]$MinimumAvailableRestorePoints = 14
+        [MaesterParameter(Setting = 'VBR.MinimumAvailableRestorePoints')][ValidateRange(1,9999)][int]$MinimumAvailableRestorePoints = 14,
+        [MaesterParameter(Setting = 'VBR.ScopeMode')][ValidateSet('All','Explicit')][string]$ScopeMode = 'All'
     )
-    Invoke-VbrNativeControl '3006' @{ ExpectedJobIds=$ExpectedJobIds; ExpectedProtectedObjectIds=$ExpectedProtectedObjectIds; MinimumAvailableRestorePoints=$MinimumAvailableRestorePoints }
+    Invoke-VbrNativeControl '3006' @{ ExpectedJobIds=$ExpectedJobIds; ExpectedProtectedObjectIds=$ExpectedProtectedObjectIds; MinimumAvailableRestorePoints=$MinimumAvailableRestorePoints; ScopeMode=$ScopeMode }
 }

@@ -11,6 +11,7 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 
 | Setting (`VBR.` prefix) | Default | Meaning |
 | --- | --- | --- |
+| ScopeMode | All | Automatically discovers API-visible supported inventory for empty ID lists. Explicit requires declared scope; an empty list then Investigates. |
 | PreferredHypervisorAssignment | Empty | 2014: `Tags` checks VMware and Hyper-V/SCVMM; `Unconfigured` explicitly opts out; empty preserves the legacy VMware-only setting. |
 | PreferredVmwareAssignment | Unconfigured | Legacy VMware-only 2014 preference; retained for existing configurations. |
 | ServiceClassPolicyJson | Empty | 2015 explicit JSON classes and job assignments; no inferred tiers. |
@@ -33,12 +34,24 @@ Native parameter ranges are enforced. The pinned engine supports integer policy 
 
 ## First-run scope selection
 
-This is optional follow-up to the minimal `Invoke-Maester -Pack VBR -SkipBuiltIn`
-run. A config variable is not required to generate a report; explicit scope is
-needed to evaluate the intended jobs, repositories and protected objects. Load
-the [optional inventory helper](setup.md#optional-inventory-discovery-and-scoped-policy)
-before using `Get-VbrInventory` below. The resulting `$config` is an overlay, not
-a mandatory pack bootstrap step; saved Maester configuration is also supported.
+The default `Invoke-Maester -Pack VBR -SkipBuiltIn` assessment discovers **all
+API-visible supported inventory** without an ID list or config variable.
+`VBR.ScopeMode = All` uses automatic scope independently for jobs, repository
+state records and protected objects. A nonempty ID list overrides that axis;
+limiting jobs also limits which backups supply automatically discovered objects.
+With declared object IDs and automatic jobs, backup membership identifies the
+qualified jobs associated with those objects instead of requiring unrelated jobs
+to protect them.
+
+To require only declared scope, use `VBR.ScopeMode = Explicit`. Empty expected
+lists then Investigate; this is the previous empty-scope behavior. Existing
+nonempty scope lists remain overrides. Intentional empty lists must use Explicit
+mode now, otherwise they request discovery.
+
+The following steps are **optional manual scope selection**, not pack bootstrap.
+Load the [inventory helper](setup.md#optional-inventory-discovery-and-scoped-policy)
+before using `Get-VbrInventory`. Save the selected IDs in Maester configuration
+or pass them in `$config` for one run.
 
 Inventory is a starting point for operator selection, not an instruction to assess everything returned. The initial inventory returns candidate jobs and repositories. Protected-object candidates are retrieved separately for selected jobs and may include historical objects; they are not an authoritative current-asset inventory. Empty inventory is possible and is Investigate, not evidence that everything is protected.
 
@@ -95,7 +108,9 @@ $config = @{
 }
 ```
 
-An explicit scope is important: an empty expected list is not an implicit “all assets” selection. Revisit the selected names and IDs whenever the approved assessment scope changes.
+In All mode, empty lists select automatic API-visible scope—not a complete
+organizational asset universe. In Explicit mode, they are unconfigured.
+Revisit manual names and IDs whenever the approved assessment scope changes.
 
 See [job assignment and service classes](job-design.md) for the opt-in tag
 preference, explicit class-policy and designated catch-all examples. Their
@@ -140,7 +155,49 @@ Framework evidence can be selected using native tags, for example `-Tag 'Framewo
 framework compliance verdicts. Classification and per-framework explanations
 are checked against `catalog/coverage.json`.
 
-Explicit `ExpectedJobIds`, `ExpectedRepositoryIds`, and `ExpectedProtectedObjectIds` establish the declared assessment scope. Empty inventory is Investigate, not “everything protected.” For application-aware processing (4011), scope `ExpectedJobIds` to application-bearing jobs; `ClassifiedApplicationJobIds` records explicit classification but does not filter out a known disabled setting. Known disabled processing is Fail even when classification is absent; enabled but unclassified, unknown-family, or missing-setting evidence is Investigate. Do not infer application classification from OS type or include bare OS jobs to satisfy the control. The Agent VSS reference is applicable guidance, not comprehensive guidance for every job family. Unknown job families/properties/enums do not become disabled settings or passes.
+Automatic job scope includes the four qualified backup families: VBR-managed
+Windows/Linux Agent, VMware and Hyper-V. Known unsupported job types are disclosed
+as unassessed; an unknown/malformed type cannot be silently treated as supported.
+Empty visible inventory Investigates, never passes. Repository scope covers the
+state records returned by the API, not every possible logical repository type.
+
+For application-aware processing (4011), All mode applies the configured rule to
+all supported jobs. A known disabled setting still Fails, even for an unclassified
+bare-OS job. If site policy applies only to application-bearing jobs, give 4011 a
+per-test job-ID override. `ClassifiedApplicationJobIds` remains an explicit
+classification; it is never inferred from OS or job names. Enabled but unclassified
+or unknown capability Investigates. Unknown families/properties/enums never
+become disabled settings or passes.
+
+### Discovery limits and API load
+
+Automatic discovery is bounded and never treats a truncated subset as complete:
+job/repository listings are capped at 1,000, backup-object discovery at 32 backup
+lookups and 100 unique objects, and history collection at 100,000 point/session
+records with a 32-MB combined session budget. Each control also has a request and
+time budget. A limit or unresolved scope is reported as Investigate/Error, not a
+partial clean pass. Orphan/imported backups and unsupported job types are
+identified as unassessed; never-backed-up assets may be absent entirely.
+
+The control budget is **256 evidence operations and five minutes**. Job-detail
+and per-job session reads share that budget: approximately 255 jobs fit a simple
+job-setting check, and 127 fit a session check, with fewer possible when other
+reads are needed. Protected-object discovery checks at most 32 selected backups
+even for a declared object subset. If a legitimate larger inventory exceeds the
+budget, narrow it with expected-ID overrides/Explicit mode; do not interpret the
+limit error as a policy failure or a successful partial assessment.
+
+Backups belonging to visible jobs intentionally outside the selected scope are
+listed as **out of scope**, not unknown. Backups whose job cannot be resolved
+are listed separately as **unresolved**, and cannot support a clean pass.
+Objects retained in historical backups can include decommissioned machines;
+their stale points may Fail freshness in All mode. Use an explicit override for
+an approved active-only policy rather than pretending those records do not exist.
+
+Direct native runs collect fresh evidence per control. They do not share a
+connection-lifetime cache, so a large inventory can generate many GET requests
+and changes during a run may yield different snapshots. The optional wrapper
+shares evidence within its existing bounded assessment cache; it is not required.
 
 ### Schedule coverage policy (2003 and 2012)
 

@@ -1,6 +1,6 @@
 ## What this checks
 
-- Scope: Online/current status for explicitly expected repository IDs.
+- Scope: Online/current status for all API-visible repository state records by default. Nonempty `ExpectedRepositoryIds` override discovery; `ScopeMode = Explicit` requires a declared list.
 - Observed setting:
   - Expected-repository visibility and reported online/current state.
   - Empty or incomplete inventory is **Investigate**.
@@ -13,7 +13,7 @@
 
 ## Why this matters
 
-- Operational relevance: Availability and component state do not establish copy independence, backup protection or recovery assurance.
+- Operational relevance: API-visible state records are not a complete logical repository inventory; availability does not establish copy independence or recovery assurance.
 
 Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
 

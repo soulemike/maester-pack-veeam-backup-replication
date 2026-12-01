@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported backup jobs, without inferring application classification. A known disabled setting Fails even if the job is unclassified; use a per-test job-ID override for a policy limited to application-bearing jobs. Explicit mode requires declared scope.
+
 - Scope:
   - Select application-bearing jobs through per-test `ExpectedJobIds`.
   - `ClassifiedApplicationJobIds` records classification.

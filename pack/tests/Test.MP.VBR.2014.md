@@ -1,6 +1,6 @@
 ## What this checks
 
-- Scope: Explicit VMware vSphere or Hyper-V backup job IDs in `VBR.ExpectedJobIds` (at most 1000, valid and unique).
+- Scope: All API-visible qualified VMware/Hyper-V backup jobs when the preference is configured (VMware only for the legacy setting). Nonempty `VBR.ExpectedJobIds` narrow the scope; Explicit mode requires declared IDs. Discovery is bounded and disclosed.
 - Opt in: Set `VBR.PreferredHypervisorAssignment` to `Tags` for both hypervisors. Its empty default falls back to legacy `VBR.PreferredVmwareAssignment=Tags` for **VMware only**; `Unconfigured` explicitly overrides the legacy value and investigates without collection.
 - **Pass:** Each selected applicable job includes a recognized Tag (SCVMM Tag for Hyper-V) and no explicit VirtualMachine or VMware Template inclusion.
 - **Fail:** A known applicable job has no Tag or explicitly includes a VM/template; known failures dominate unknown selectors.

@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported backup jobs. Nonempty expected job IDs override discovery; Explicit mode requires them. Session collection is bounded across jobs, not just per request.
+
 - Scope: Active-session duration for expected jobs with visible, typed session history.
 - Observed setting: Active session durations and whether session history is available. No visible history is **Investigate**, not a pass.
 - Requirement/default: No assessed active session exceeds the configured duration. The pack default is **12 hours**, not a Veeam requirement.

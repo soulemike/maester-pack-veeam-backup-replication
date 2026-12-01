@@ -1,7 +1,7 @@
 ## What this checks
 
-- Scope: Freshness for explicitly expected job and protected-object IDs only.
-  - At most 100 unique protected-object IDs, deduplicated case-insensitively. Empty, invalid or larger scopes are Investigate rather than silently truncated.
+- Scope: All objects discovered from API-visible supported jobs' backups by default. Nonempty job/object lists override their axes; Explicit mode requires declared scope. With explicit objects and automatic jobs, only correlated jobs are evaluated.
+  - At most 100 unique protected-object IDs, deduplicated case-insensitively. Empty visible scope or ambiguity Investigates; exceeding collection limits Errors rather than silently truncating.
   - Combined point collection is bounded to 100,000 records; exceeding it is Error, not a partially assessed scope.
 - Observed setting:
   - Correlate object-scoped points by `backupId` → backup `id` → expected `jobId`.

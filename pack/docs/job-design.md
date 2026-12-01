@@ -7,8 +7,11 @@ organization's complete asset universe, resolve tag membership, or prove recover
 
 Set `VBR.PreferredHypervisorAssignment` to **Tags** only if this is your approved
 assignment policy. It evaluates qualified **VMware vCenter tags** and
-**Hyper-V SCVMM tags**. No preference configured means Investigate without
-collecting jobs. Use per-test scope for the jobs subject to this preference:
+**Hyper-V SCVMM tags**. With default All scope, every API-visible qualified
+hypervisor backup job is included (VMware only under the legacy preference).
+Agent and unsupported job types are disclosed as not applicable/unassessed.
+No preference configured means Investigate without collecting jobs. Use a
+per-test job-ID override only to limit which jobs are subject to the preference:
 
 ```powershell
 $config.TestSettings = @(@{
@@ -52,6 +55,10 @@ browser category alone is not sufficient qualification.
 Provide `VBR.ServiceClassPolicyJson` as a JSON **string**. No names, classes or
 thresholds are inferred from job names, tags or existing retention values.
 The default empty policy Investigates without a job-detail assessment.
+In All mode, a configured policy must assign every auto-discovered supported
+job exactly once. Nonempty expected-job IDs limit that scope. Assignments to
+excluded unsupported jobs, or more than 100 effective jobs, cannot qualify this
+class policy and Investigate rather than silently guessing a class.
 
 ```powershell
 # Illustrative only: replace labels, thresholds and IDs with approved site policy.

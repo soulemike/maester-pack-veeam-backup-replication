@@ -1,7 +1,7 @@
 ## What this checks
 
 - Scope:
-  - Explicit expected jobs and protected objects; at most 100 unique objects.
+  - All API-visible objects from supported jobs' backups by default; at most 100 unique objects. Nonempty expected lists override discovery; Explicit mode requires them. Explicit objects with automatic jobs use qualified backup membership.
   - Combined point collection is capped at 100,000 records; collection-budget errors are not partial coverage.
   - An explicitly approved `RequiredRecoveryDays` policy, independent of configured retention mode.
 - Default: Assess the **14 complete UTC dates before today**. This is the approved pack coverage policy, not a conversion from VBR retention days. Override it for the site; explicit **0** opts out with **Investigate** and no history collection.

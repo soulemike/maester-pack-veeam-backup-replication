@@ -1,5 +1,7 @@
 ## What this checks
 
+- Default scope: All API-visible supported backup jobs. Nonempty expected job IDs override discovery; Explicit mode requires declared IDs. Incomplete scope cannot produce a clean pass.
+
 - Scope:
   - Current encryption settings for expected jobs.
   - The supported common capability model includes Agent, VMware, or Hyper-V backups.

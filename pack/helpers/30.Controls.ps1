@@ -119,7 +119,21 @@ function Test-VbrJobPolicy {
 
 function Get-VbrAssessmentEvidence {
     param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
-    $envelope = Invoke-VbrRestRequest -OperationId $OperationId -Parameters $Parameters -BypassCache:$BypassCache
+    $timeout = 60
+    if ($script:VbrControlBudget) {
+        $budget = $script:VbrControlBudget
+        $remaining = ($budget.Deadline - [DateTimeOffset]::UtcNow).TotalSeconds
+        if ($remaining -le 0) { throw 'VBR.ControlDeadlineExceeded' }
+        if ($budget.Calls -ge 256) { throw 'VBR.CollectionLimit' }
+        $budget.Calls++
+        $timeout = [int][Math]::Max(1, [Math]::Min(60, [Math]::Ceiling($remaining)))
+    }
+    if ($script:VbrControlBudget) {
+        $envelope = Invoke-VbrRestRequest -OperationId $OperationId -Parameters $Parameters -BypassCache:$BypassCache `
+            -TimeoutSeconds $timeout -CancellationToken $script:VbrControlBudget.Cancellation.Token
+    } else {
+        $envelope = Invoke-VbrRestRequest -OperationId $OperationId -Parameters $Parameters -BypassCache:$BypassCache -TimeoutSeconds $timeout
+    }
     if ($null -eq $envelope -or $envelope.Complete -isnot [bool] -or -not $envelope.Complete -or
         $envelope.ApiRevision -cne '1.3-rev2' -or $null -eq $envelope.Data -or
         $null -eq (Get-VbrTimestamp $envelope.AcquiredAt) -or $null -eq (Get-VbrTimestamp $envelope.CompletedAt)) {
@@ -129,8 +143,8 @@ function Get-VbrAssessmentEvidence {
 }
 
 function Get-VbrExpectedJobs {
-    param([string[]]$ExpectedJobIds)
-    $list = Get-VbrAssessmentEvidence 'GetAllJobs'
+    param([string[]]$ExpectedJobIds, $JobList = $null, [switch]$VerifyListType)
+    $list = if ($null -ne $JobList) { $JobList } else { Get-VbrAssessmentEvidence 'GetAllJobs' }
     $actual = @($list.Data)
     $inventory = Test-VbrInventory $ExpectedJobIds $actual 'id'
     if ($inventory.Status -ne 'Pass') { return [pscustomobject]@{ Verdict = $inventory; Jobs = @() } }
@@ -139,6 +153,12 @@ function Get-VbrExpectedJobs {
         $detail = Get-VbrAssessmentEvidence 'GetJob' @{ id = $id }
         if ($detail.Data -is [array] -or (Get-VbrField $detail.Data @('id')) -ne $id) {
             return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Job detail does not match expected identifier.' @($id)); Jobs = @() }
+        }
+        if ($VerifyListType) {
+            $listing = @($actual | Where-Object { (Get-VbrField $_ @('id')) -eq $id })[0]
+            if ((Get-VbrField $detail.Data @('type')) -cne (Get-VbrField $listing @('type'))) {
+                return [pscustomobject]@{ Verdict = (New-VbrVerdict Investigate 'Job list and detail type disagree.' @($id)); Jobs = @() }
+            }
         }
         $jobs += ConvertTo-VbrJobCapability $detail.Data $detail.AcquiredAt
     }
@@ -621,10 +641,20 @@ function Get-VbrProtectedObjectDisplayNames {
 
 function Invoke-VbrNativeControl {
     param([string]$Control, [hashtable]$Policy = @{})
+    if ($script:VbrControlBudget) { throw 'VBR.NestedAssessmentUnsupported' }
+    $controlCancellation = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(300))
+    $script:VbrControlBudget = @{ Calls = 0; Deadline = [DateTimeOffset]::UtcNow.AddSeconds(300); Cancellation = $controlCancellation }
     try {
+        $Policy = @{} + $Policy
+        $mode = if ($Policy.ContainsKey('ScopeMode')) { $Policy.ScopeMode } else { 'Explicit' }
+        if ($mode -isnot [string] -or $mode -notin @('All','Explicit')) { $mode = $null }
+        if ($mode) { $mode = if ($mode -ieq 'All') { 'All' } else { 'Explicit' } }
+        $Policy.ScopeMode = $mode
         $jobs = $null
+        $objectScope = $null; $backups = $null; $v = $null
         $displayNames = @{}
         $sessions = @()
+        $scopeEvidence = $null; $scopeAxis = $null; $jobList = $null; $autoJobs = $false; $autoObjects = $false
         $defaults = @{ MinimumVersion = [version]'13.1.2.57'; MinimumConfigurationBackupRestorePoints = 14
             MaximumConfigurationBackupAgeHours = 48; ExpectedRepositoryIds = @(); ExpectedJobIds = @()
             MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20; MinimumRetentionDays = 14
@@ -636,6 +666,8 @@ function Invoke-VbrNativeControl {
               PreferredVmwareAssignment = 'Unconfigured'; PreferredHypervisorAssignment = ''; ServiceClassPolicyJson = ''
               CatchAllJobId = ''; CatchAllJobName = '' }
         foreach ($name in $defaults.Keys) { if (-not $Policy.ContainsKey($name)) { $Policy[$name] = $defaults[$name] } }
+        if (-not $mode) { $v = New-VbrVerdict Investigate 'Scope mode must be All or Explicit.' }
+        else {
         switch ($Control) {
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }
             { $_ -in @('2001','2002','2003','3005','4001') } {
@@ -648,16 +680,27 @@ function Invoke-VbrNativeControl {
                 }
             }
             { $_ -in @('1002','3004') } {
+                if ($mode -eq 'Explicit' -and -not $Policy.ExpectedRepositoryIds.Count) {
+                    $v = New-VbrVerdict Investigate 'Expected repository inventory is not configured.'; break
+                }
                 $data = Get-VbrAssessmentEvidence 'GetAllRepositoriesStates'
+                if ($mode -eq 'All' -and -not $Policy.ExpectedRepositoryIds.Count) {
+                    $Policy.ExpectedRepositoryIds = @(Get-VbrScopeIds @($data.Data))
+                    $scopeEvidence = [pscustomobject]@{ Ids=$Policy.ExpectedRepositoryIds; AcquiredAt=$data.AcquiredAt }; $scopeAxis='repository state records'
+                    if(-not $Policy.ExpectedRepositoryIds.Count){$v=New-VbrVerdict Investigate 'No repository state records are visible.';break}
+                }
                 $check = if ($Control -eq '1002') { 'Online' } else { 'Capacity' }
                 $v = Test-VbrRepositoryPolicy @($data.Data) $Policy.ExpectedRepositoryIds $check $Policy.MinimumFreeSpacePercent $Policy.MinimumFreeSpaceGB
                 $displayNames = Get-VbrDisplayNames 'GetAllRepositories' $Policy.ExpectedRepositoryIds
             }
             { $_ -in @('3001','3002','3003','3006','3007') } {
                 if ($Control -in @('3001','3006','3007')) {
-                    $scope = Get-VbrProtectedObjectScope $Policy.ExpectedProtectedObjectIds
-                    if ($scope.Verdict) { $v = $scope.Verdict; break }
-                    $Policy.ExpectedProtectedObjectIds = $scope.Ids
+                    $autoObjects = $mode -eq 'All' -and -not $Policy.ExpectedProtectedObjectIds.Count
+                    if (-not $autoObjects) {
+                        $scope = Get-VbrProtectedObjectScope $Policy.ExpectedProtectedObjectIds
+                        if ($scope.Verdict) { $v = $scope.Verdict; break }
+                        $Policy.ExpectedProtectedObjectIds = $scope.Ids
+                    }
                     if ($Control -eq '3007') {
                         $days = Get-VbrTypedNumber $Policy.RequiredRecoveryDays
                         if ($days.State -eq 'Supported' -and $days.Value -eq 0) {
@@ -670,10 +713,43 @@ function Invoke-VbrNativeControl {
                         }
                     }
                 }
-                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($mode -eq 'Explicit' -and -not $Policy.ExpectedJobIds.Count) {
+                    $v = New-VbrVerdict Investigate 'Expected job inventory is not configured.'; break
+                }
+                $autoJobs = $mode -eq 'All' -and -not $Policy.ExpectedJobIds.Count
+                if ($autoJobs) {
+                    $scopeEvidence = Get-VbrAutoJobScope; $scopeAxis='supported backup jobs'
+                    $Policy.ExpectedJobIds = @($scopeEvidence.Ids); $jobList = $scopeEvidence.List
+                    if (-not $Policy.ExpectedJobIds.Count) { $v = New-VbrVerdict Investigate 'No supported backup jobs are visible.'; break }
+                }
+                if ($Control -in @('3001','3006','3007') -and ($autoObjects -or ($autoJobs -and $Policy.ExpectedProtectedObjectIds.Count))) {
+                    $objectScope = Get-VbrAutoObjectScope $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds -AutoJobs:$autoJobs -JobList $jobList
+                    if ($null -eq $jobList) { $jobList = $objectScope.JobList }
+                    if ($autoObjects) { $Policy.ExpectedProtectedObjectIds = @($objectScope.ObjectIds) }
+                    if ($autoJobs -and -not $autoObjects) { $Policy.ExpectedJobIds = @($objectScope.QualifiedJobIds) }
+                    if ($autoObjects -or $autoJobs) { $jobScope = $scopeEvidence; $scopeEvidence = $objectScope
+                        $scopeAxis = if ($autoObjects) { 'protected objects in supported-job backups' } else { 'jobs correlated to explicitly selected objects' }
+                        $disclosedIds = if ($autoObjects) { $Policy.ExpectedProtectedObjectIds } else { $Policy.ExpectedJobIds }
+                        $scopeEvidence | Add-Member -NotePropertyName Ids -NotePropertyValue $disclosedIds
+                        $scopeEvidence | Add-Member -NotePropertyName AcquiredAt -NotePropertyValue $objectScope.Backups.AcquiredAt
+                        if ($jobScope) {
+                            $scopeEvidence | Add-Member -NotePropertyName Excluded -NotePropertyValue $jobScope.Excluded
+                            $scopeEvidence | Add-Member -NotePropertyName VisibleCount -NotePropertyValue $jobScope.VisibleCount
+                        }
+                    }
+                    if (-not $Policy.ExpectedProtectedObjectIds.Count -or -not $Policy.ExpectedJobIds.Count) {
+                        $v = New-VbrVerdict Investigate 'No correlated protected objects or qualified jobs are visible.'; break
+                    }
+                }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 if ($Control -in @('3001','3006','3007')) {
-                    $backups = Get-VbrAssessmentEvidence 'GetAllBackups'
+                    $backups = if ($objectScope) { $objectScope.Backups } else { Get-VbrAssessmentEvidence 'GetAllBackups' }
+                    $evaluationJobs = $Policy.ExpectedJobIds
+                    if ($objectScope -and $autoObjects) {
+                        $evaluationJobs = @($Policy.ExpectedJobIds | Where-Object { $_ -notin $objectScope.MissingBackupJobIds })
+                        if (-not $evaluationJobs.Count) { $v=New-VbrVerdict Investigate 'No supported job has a visible backup.'; break }
+                    }
                     $points = @{}
                     $collectedPoints = 0
                     foreach ($objectId in $Policy.ExpectedProtectedObjectIds) {
@@ -683,18 +759,35 @@ function Invoke-VbrNativeControl {
                         $points[$objectId] = @($objectPoints.Data)
                     }
                     if ($Control -eq '3001') {
-                        $v = Test-VbrRestorePointFreshness @($backups.Data) $points $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds $Policy.MaximumRestorePointAgeHours
+                        $v = Test-VbrRestorePointFreshness @($backups.Data) $points $evaluationJobs $Policy.ExpectedProtectedObjectIds $Policy.MaximumRestorePointAgeHours
                     } else {
                         $check = if ($Control -eq '3006') { 'Count' } else { 'Daily' }
-                        $v = Test-VbrRestorePointHistory @($backups.Data) $points $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds $check `
+                        $v = Test-VbrRestorePointHistory @($backups.Data) $points $evaluationJobs $Policy.ExpectedProtectedObjectIds $check `
                             $Policy.MinimumAvailableRestorePoints $Policy.RequiredRecoveryDays
                     }
-                    $displayNames = Get-VbrProtectedObjectDisplayNames @($backups.Data) $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds
+                    if ($autoObjects -or $autoJobs -and $objectScope) {
+                        $displayNames = $objectScope.Names
+                        $missingJobs = @($objectScope.MissingBackupJobIds)
+                        if ($missingJobs.Count) {
+                            $v.Measured = @($v.Measured) + @($missingJobs | ForEach-Object { [pscustomobject]@{Id=$_;ItemStatus='Investigate';ScopeIssue='No visible backup for supported job'} })
+                            $v.ObjectIds = @($v.ObjectIds) + $missingJobs
+                            if ($v.Status -eq 'Pass') { $v.Status='Investigate'; $v.Reason='Supported jobs have no visible backup; point history is incomplete.' }
+                        }
+                    } else { $displayNames = Get-VbrProtectedObjectDisplayNames @($backups.Data) $Policy.ExpectedJobIds $Policy.ExpectedProtectedObjectIds }
                 } else {
                     $sessions = @()
+                    $sessionCount = 0; $sessionBytes = [long]0
                     foreach ($jobId in $Policy.ExpectedJobIds) {
                         $jobSessions = Get-VbrAssessmentEvidence 'GetAllSessions' @{ jobIdFilter = $jobId } -BypassCache
                         if (@($jobSessions.Data | Where-Object { $_.jobId -ne $jobId }).Count) { throw 'VBR.UnexpectedFilterScope' }
+                        $sessionCount += @($jobSessions.Data).Count
+                        if ($sessionCount -gt 100000) { throw 'VBR.CollectionLimit' }
+                        $bytes = Get-VbrField $jobSessions @('ResponseBytes')
+                        if ($bytes -isnot [ValueType] -or $bytes -is [bool] -or $bytes -lt 0) {
+                            $bytes = [Text.Encoding]::UTF8.GetByteCount((ConvertTo-Json -InputObject @($jobSessions.Data) -Depth 64 -Compress))
+                        }
+                        $sessionBytes += [long]$bytes
+                        if ($sessionCount -gt 100000 -or $sessionBytes -gt 33554432) { throw 'VBR.CollectionLimit' }
                         $sessions += @($jobSessions.Data)
                     }
                     $check = if ($Control -eq '3002') { 'Outcome' } else { 'Running' }
@@ -702,7 +795,13 @@ function Invoke-VbrNativeControl {
                 }
             }
             { $_ -in @('2010','2011','2012','2013','4010','4011') } {
-                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($mode -eq 'Explicit' -and -not $Policy.ExpectedJobIds.Count) { $v=New-VbrVerdict Investigate 'Expected job inventory is not configured.'; break }
+                $autoJobs = $mode -eq 'All' -and -not $Policy.ExpectedJobIds.Count
+                if ($autoJobs) { $scopeEvidence=Get-VbrAutoJobScope; $scopeAxis='supported backup jobs'
+                    $Policy.ExpectedJobIds=@($scopeEvidence.Ids); $jobList=$scopeEvidence.List
+                    if (-not $Policy.ExpectedJobIds.Count) { $v=New-VbrVerdict Investigate 'No supported backup jobs are visible.'; break }
+                }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 $check = @{ '2010'='Days'; '2011'='RestorePoints'; '2012'='Daily'; '2013'='Health'; '4010'='Encryption'; '4011'='ApplicationAware' }[$Control]
                 $minimum = if ($check -eq 'Days') { $Policy.MinimumRetentionDays } else { $Policy.MinimumRestorePoints }
@@ -713,7 +812,8 @@ function Invoke-VbrNativeControl {
                 }
             }
             '2014' {
-                $preference = if ($Policy.PreferredHypervisorAssignment -ceq '') { $Policy.PreferredVmwareAssignment } else { $Policy.PreferredHypervisorAssignment }
+                $legacy = $Policy.PreferredHypervisorAssignment -ceq ''
+                $preference = if ($legacy) { $Policy.PreferredVmwareAssignment } else { $Policy.PreferredHypervisorAssignment }
                 if ($preference -cne 'Tags') {
                     $v = New-VbrVerdict Investigate 'Hypervisor assignment preference is not configured (select Tags explicitly).'; break
                 }
@@ -721,16 +821,29 @@ function Invoke-VbrNativeControl {
                     @($Policy.ExpectedJobIds | ForEach-Object { ([guid]$_).ToString('D') } | Select-Object -Unique).Count -ne $Policy.ExpectedJobIds.Count) {
                     $v = New-VbrVerdict Investigate 'Expected hypervisor job identifiers must be valid and unique.'; break
                 }
-                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($mode -eq 'Explicit' -and -not $Policy.ExpectedJobIds.Count) { $v=New-VbrVerdict Investigate 'Expected job inventory is not configured.'; break }
+                $autoJobs = $mode -eq 'All' -and -not $Policy.ExpectedJobIds.Count
+                if ($autoJobs) { $scopeEvidence=Get-VbrAutoJobScope -HypervisorOnly -VmwareOnly:$legacy; $scopeAxis='applicable hypervisor jobs'
+                    $Policy.ExpectedJobIds=@($scopeEvidence.Ids); $jobList=$scopeEvidence.List
+                    if (-not $Policy.ExpectedJobIds.Count) { $v=New-VbrVerdict Investigate 'No applicable hypervisor jobs are visible.'; break }
+                }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 if ($Policy.PreferredHypervisorAssignment -ceq '') {
                     $v = Test-VbrVmwareTagPreference $jobs.Jobs $Policy.ExpectedJobIds $preference
                 } else { $v = Test-VbrHypervisorTagPreference $jobs.Jobs $Policy.ExpectedJobIds $preference }
             }
             '2015' {
-                $classPolicy = Get-VbrServiceClassPolicy $Policy.ServiceClassPolicyJson $Policy.ExpectedJobIds
+                $autoJobs = $mode -eq 'All' -and -not $Policy.ExpectedJobIds.Count
+                $declaredIds = if ($autoJobs) { @(Get-VbrDeclaredClassJobIds $Policy.ServiceClassPolicyJson) } else { $Policy.ExpectedJobIds }
+                $classPolicy = Get-VbrServiceClassPolicy $Policy.ServiceClassPolicyJson $declaredIds
                 if ($classPolicy.Verdict) { $v = $classPolicy.Verdict; break }
-                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds
+                if ($autoJobs) { $scopeEvidence=Get-VbrAutoJobScope; $scopeAxis='supported backup jobs'
+                    $Policy.ExpectedJobIds=@($scopeEvidence.Ids); $jobList=$scopeEvidence.List
+                    $classPolicy=Get-VbrServiceClassPolicy $Policy.ServiceClassPolicyJson $Policy.ExpectedJobIds
+                    if ($classPolicy.Verdict) { $v=$classPolicy.Verdict; break }
+                }
+                $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
                 $v = Test-VbrServiceClasses $jobs.Jobs $Policy.ExpectedJobIds $classPolicy
             }
@@ -751,6 +864,8 @@ function Invoke-VbrNativeControl {
             }
             default { throw 'VBR.ControlNotImplemented' }
         }
+        }
+        if ($scopeEvidence) { Add-VbrScopeDisclosure $v $scopeEvidence $scopeAxis $mode }
         $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy) -Force
         $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control -Force
         $v | Add-Member -NotePropertyName Policy -NotePropertyValue $Policy -Force
@@ -768,6 +883,16 @@ function Invoke-VbrNativeControl {
         $v | Add-Member -NotePropertyName JobNames -NotePropertyValue $displayNames -Force
         return (Complete-VbrNativeResult $v)
     } catch {
+        if ($_.Exception.Message -eq 'VBR.ScopeAmbiguous') {
+            $v = New-VbrVerdict Investigate 'API-visible scope contains an invalid, duplicate, or unknown identity or type.'
+            $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control
+            $v | Add-Member -NotePropertyName Policy -NotePropertyValue $Policy
+            $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy)
+            if($mode -eq 'All'){
+                Add-VbrScopeDisclosure $v ([pscustomobject]@{Ids=@()}) 'supported inventory (scope not established)' $mode
+            }
+            return (Complete-VbrNativeResult $v)
+        }
         if ($_.Exception.Message -eq 'VBR.AdminProfileRequired') {
             $v = New-VbrVerdict Investigate 'Administrator profile is required; no request was sent.'
             $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control
@@ -778,5 +903,5 @@ function Invoke-VbrNativeControl {
         $code = $_.Exception.Message
         if ($code -match '^VBR\.[A-Za-z0-9.]+$') { throw "VBR.AssessmentError: $code" }
         throw 'VBR.AssessmentError: collection or evaluation failed.'
-    }
+    } finally { $script:VbrControlBudget = $null; $controlCancellation.Dispose() }
 }

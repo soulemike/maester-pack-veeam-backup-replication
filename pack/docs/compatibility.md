@@ -19,7 +19,7 @@ VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target
 
 | Configuration | Evidence |
 | --- | --- |
-| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | Current expanded pack is validated locally; the 22-control qualification is separate from the retained 21-control live run. |
+| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | Current expanded pack's 22-control qualification is local; default-all scope is separate from the retained explicitly scoped 21-control live run. |
 | Maester **3.0.0 GA**, PowerShell **7.7.0**, Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419** | Read-only retained-lab E2E completed **2026-12-01**. Both native reports executed all 21 controls and passed browser checks; eight diagnostic GETs returned 200. |
 | Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419**, VBR-managed Windows Agent backups | Live connection and scoped assessment verified. This is a controlled lab, not production certification. |
 | Historical Maester **3.0.0-rc83** (module version 3.0.0), PowerShell **7.6.4** on the assessment host | Previous local installation, native execution, regression and report checks; not evidence for GA by itself. |
@@ -41,7 +41,9 @@ validate effective VMware tag membership or catch-all asset coverage.
 ### Interpreting the live GA evidence
 
 This retained run used **v0.3.0 with 21 controls**. It is immutable evidence, not
-a claim that the subsequent 22-control pack or Hyper-V tag extension ran live.
+a claim that the subsequent 22-control pack, Hyper-V tag extension or automatic
+scope ran live. That older run supplied explicit job/repository/object IDs;
+the current default is automatic API-visible supported inventory.
 
 The approved retained scope was **3 jobs, 3 repositories and 2 protected objects**,
 not an inventory of every possible asset. The administrator run returned

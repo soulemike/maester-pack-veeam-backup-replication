@@ -118,11 +118,11 @@ function Get-VbrControlScenario {
         GetServerInfo = $server; GetConfigBackupOptions = $config
         GetAllRepositories = @([pscustomobject]@{id=$repositoryId;name='Synthetic repository'})
         GetAllBackupObjects = @([pscustomobject]@{id=$objectId;name='Synthetic protected computer'})
-        GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId; name = $job.name })
+        GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId; name = $job.name; type = $job.type })
         GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
         GetAllSessions = @($session)
     }
-    if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId},[pscustomobject]@{id=$secondJobId}) }
+    if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId;type=$job.type;name=$job.name},[pscustomobject]@{id=$secondJobId;type=$second.type;name=$second.name}) }
     $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
         ExpectedStatus = $Outcome; Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
