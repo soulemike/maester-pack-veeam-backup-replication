@@ -40,6 +40,8 @@ Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
+    # Uncomment the below setting to ignore certificate trust issues.
+    #SkipCertificateCheck = $true
     Profile = 'ComprehensiveAdministrator'
     AllowAdministrator = $true
 }
