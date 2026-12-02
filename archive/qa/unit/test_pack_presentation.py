@@ -10,6 +10,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 PACK = ROOT / 'pack'
 
 
+def active_example_lines(example):
+    """Ignore full-line comments in these simple connection examples only."""
+    return '\n'.join(line for line in example.splitlines()
+                     if not line.lstrip().startswith('#'))
+
+
 class PackPresentationTests(unittest.TestCase):
     def test_manifest_registers_a_supported_banner(self):
         manifest = json.loads((PACK / 'maester-pack.json').read_text())
@@ -44,7 +50,7 @@ class PackPresentationTests(unittest.TestCase):
     def test_certificate_bypass_is_documented_as_optional_not_default(self):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
         command = guide['Connect']['Steps'][0]['Command']
-        self.assertNotIn('SkipCertificateCheck', command)
+        self.assertNotIn('SkipCertificateCheck', active_example_lines(command))
         notes = ' '.join(guide['Connect']['Notes'])
         self.assertIn('SkipCertificateCheck = $true', notes)
         self.assertIn('explicitly approved temporary first run', notes)
@@ -53,9 +59,15 @@ class PackPresentationTests(unittest.TestCase):
             with self.subTest(path=path.relative_to(ROOT)):
                 text = path.read_text()
                 block = re.findall(r'```powershell\n(.*?)```', text, re.S)[0]
-                self.assertNotIn('SkipCertificateCheck', block)
+                self.assertNotIn('SkipCertificateCheck', active_example_lines(block))
                 self.assertIn('SkipCertificateCheck = $true', text)
                 self.assertIn('impersonated server', text)
+
+    def test_comment_filter_preserves_enabled_certificate_bypass(self):
+        comment = '    # SkipCertificateCheck = $true'
+        active = '    SkipCertificateCheck = $true # temporary opt-in'
+        self.assertNotIn('SkipCertificateCheck', active_example_lines(comment))
+        self.assertIn('SkipCertificateCheck', active_example_lines(active))
 
 
 if __name__ == '__main__':

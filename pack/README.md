@@ -38,13 +38,15 @@ Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
+    # Uncomment only for an approved temporary first run without certificate trust.
+    # SkipCertificateCheck = $true
     Profile = 'ComprehensiveAdministrator'
     AllowAdministrator = $true
 }
 ```
 
 **No trusted certificate configured yet?** For an explicitly approved temporary
-first run, add `SkipCertificateCheck = $true` inside the `-ServiceSetting`
+first run, uncomment `SkipCertificateCheck = $true` inside the `-ServiceSetting`
 hashtable above **only after confirming the server address with your Veeam
 administrator**. Keep HTTPS enabled. This bypass disables certificate-chain and
 hostname verification, so the connection cannot verify the server's identity;
