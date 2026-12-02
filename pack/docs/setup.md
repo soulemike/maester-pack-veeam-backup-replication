@@ -21,12 +21,23 @@ Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 # Use an account already assigned Backup Administrator in Veeam Backup & Replication.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     Profile = 'ComprehensiveAdministrator'
     AllowAdministrator = $true
 }
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
+
+If a trusted certificate has not been configured yet, you can add
+`SkipCertificateCheck = $true` inside the connection's `-ServiceSetting`
+hashtable for an **explicitly approved temporary first run**, after confirming
+the server address with your Veeam administrator. Keep HTTPS enabled. This
+disables certificate-chain and hostname verification: it cannot verify the
+server's identity, so credentials and findings could be exposed to an
+impersonated server. Prefer [configuring certificate trust](#rest-endpoint-and-tls);
+remove the bypass and reconnect once trust is configured. Do not persist it as
+your normal setup. The example above keeps certificate validation enabled.
 
 The first command installs the latest stable Maester for your user account.
 The second downloads and checks the pack; review its approval prompt. The third
@@ -207,7 +218,7 @@ For a Windows installation, Veeam's REST documentation lists the service endpoin
 Invoke-RestMethod 'https://vbr.example.net/api/v1/serverTime' -Headers @{'x-api-version' = '1.3-rev2'} -TimeoutSec 15
 ```
 
-Use port 9419 in the URL if that is the configured listener. A 401 response means the request reached an API that requires authentication; a 403 means the identity lacks permission. Neither is evidence of an API outage. Do not include credentials or tokens in probe commands. Use certificate bypass only for a controlled diagnostic after the endpoint has already been approved; it disables server-identity verification and is not a fix for normal operation.
+Use port 9419 in the URL if that is the configured listener. A 401 response means the request reached an API that requires authentication; a 403 means the identity lacks permission. Neither is evidence of an API outage. Do not include credentials or tokens in probe commands. Use certificate bypass only for a controlled diagnostic or explicitly approved temporary first assessment after the endpoint has already been approved; it disables server-identity verification and is not a fix for normal operation.
 
 On a Linux assessment host, the equivalent unauthenticated probe is:
 
@@ -227,7 +238,7 @@ Only an approved CA root or approved self-signed server certificate belongs in
 that store, not a CA-issued leaf certificate. Prefer the organization's managed
 trust process; trust does not repair a hostname/SAN mismatch.
 
-For an explicitly approved temporary certificate diagnostic, add
+For an explicitly approved temporary first assessment or certificate diagnostic, add
 `SkipCertificateCheck = $true` to the connection's `ServiceSetting` hashtable.
 Warnings and findings then identify unverified transport. Reconnect without it
 after correcting trust. Do not persist the bypass or use it as the normal setup.

@@ -58,5 +58,6 @@
     "Network": []
   },
   "Pricing": "Free",
+  "Banner": "assets/banner.png",
   "Guide": "maester-pack.guide.json"
 }

@@ -8,7 +8,11 @@ endorsed by Veeam Software.
 ## 1. Prepare
 
 Use a fresh **PowerShell 7.4+** session, an approved VBR REST account, and a
-trusted HTTPS endpoint on **VBR 13.1**. Replace the example server below.
+trusted HTTPS endpoint on **VBR 13.1**. Before running `Connect-Maester`, replace
+`https://vbr.example.net` in `Server` with the HTTPS address of the **Veeam Backup
+& Replication server you want to assess** (for example, `https://vbr01.contoso.com`).
+Include the configured port if needed, such as `https://vbr01.contoso.com:9419`.
+Do not leave the example address unchanged or append `/api` to the URL.
 The install commands are one-time setup; skip them if already installed.
 
 This quickstart opts in to `ComprehensiveAdministrator` for the broadest available
@@ -32,11 +36,21 @@ Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 # Connect to your VBR server; enter VBR credentials when prompted.
 # Use an account already assigned Backup Administrator in Veeam Backup & Replication.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
+    # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     Profile = 'ComprehensiveAdministrator'
     AllowAdministrator = $true
 }
 ```
+
+**No trusted certificate configured yet?** For an explicitly approved temporary
+first run, add `SkipCertificateCheck = $true` inside the `-ServiceSetting`
+hashtable above **only after confirming the server address with your Veeam
+administrator**. Keep HTTPS enabled. This bypass disables certificate-chain and
+hostname verification, so the connection cannot verify the server's identity;
+credentials and findings could be exposed to an impersonated server. Prefer
+[configuring certificate trust](docs/setup.md#rest-endpoint-and-tls), then
+remove the setting and reconnect. Do not save the bypass as your normal setup.
 
 `Connect-Maester` prompts for your **VBR account username and password**; no
 credential variable is needed. Use the approved VBR integration account, not
