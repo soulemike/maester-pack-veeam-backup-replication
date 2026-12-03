@@ -173,7 +173,7 @@ function Invoke-VbrNativeValidation {
                     if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $scenario.Policy[$key] }
                 }
                 $result = Invoke-MtTest -Id $scenario.Id -Config @{ GlobalSettings = $settings }
-                $expected = @{ Pass = 'Passed'; Fail = 'Failed'; Investigate = 'Investigate' }[$outcome]
+                $expected = @{ Pass = 'Passed'; Fail = 'Failed'; Investigate = 'Investigate' }[$scenario.ExpectedStatus]
                 if ($result.Result -ne $expected) { throw "Native control matrix mismatch: $($scenario.Id) $outcome -> $($result.Result)" }
                 if (-not $result.PSObject.Properties['Product'] -or $result.Product -ne 'Veeam Backup & Replication') {
                     throw "Native control product mismatch: $($scenario.Id)"
@@ -332,7 +332,8 @@ function Invoke-VbrNativeValidation {
         $adverseFolder = Join-Path $run 'known-failure-preview'
         $adverse = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $adverseFolder -PassThru
         foreach ($id in @('MP.VBR.3002','MP.VBR.4011')) {
-            if (($adverse.Tests | Where-Object Id -EQ $id).Result -ne 'Failed') { throw 'Known cancellation/application-aware failure was hidden.' }
+            $expected=if($id -eq 'MP.VBR.4011'){'Investigate'}else{'Failed'}
+            if (($adverse.Tests | Where-Object Id -EQ $id).Result -ne $expected) { throw 'Known cancellation/advisory review outcome was hidden.' }
         }
         $adverseReport = @(Get-ChildItem -LiteralPath $adverseFolder -Filter '*.html' -File)[0].FullName
         $multi = Get-VbrControlScenario -Control 4010 -Outcome Pass
@@ -375,6 +376,32 @@ function Invoke-VbrNativeValidation {
         $daily=$multiple.Tests|Where-Object Id -EQ 'MP.VBR.3007'
         if($daily.Result -ne 'Failed' -or $daily.ResultDetail.TestResult -notmatch '✅ Passed' -or $daily.ResultDetail.TestResult -notmatch '❌ Failed' -or $daily.ResultDetail.TestResult -notmatch '🔎 Investigate'){throw 'Native default UTC-date coverage did not preserve per-object outcomes'}
         $multipleReport=@(Get-ChildItem -LiteralPath $multipleFolder -Filter '*.html' -File)[0].FullName
+        $long=Get-VbrControlScenario -Control 2010 -Outcome Pass
+        $longJobs=@{};$longListing=@();$longIds=@()
+        for($i=0;$i -lt 41;$i++){
+            $id=('{0:x8}-1111-1111-1111-111111111111' -f ($i+1))
+            $job=Get-VbrControlScenario -Control 2010 -Outcome Pass
+            $job.Operations.GetJob.id=$id
+            $job.Operations.GetJob.name=if($i -eq 20){'Synthetic | [name](https://invalid.example)'}else{'Synthetic long job '+($i+1)}
+            $job.Operations.GetJob.storage.retentionPolicy.quantity=if($i -eq 40){13}else{14}
+            $longJobs[$id]=$job.Operations.GetJob
+            $longListing+=@([pscustomobject]@{id=$id;type='WindowsAgentBackup';name=$job.Operations.GetJob.name})
+            $longIds+=@($id)
+        }
+        $long|Add-Member JobsById $longJobs
+        $long.Operations.GetAllJobs=$longListing;$long.Policy.ExpectedJobIds=$longIds
+        & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $long
+        $longSettings=@{'VBR.ExpectedJobIds'=$longIds}
+        $longFolder=Join-Path $run 'long-table-preview'
+        $longResult=Invoke-VbrAssessment -TestId MP.VBR.2010 -Config @{GlobalSettings=$longSettings} -OutputFolder $longFolder -PassThru
+        $longRow=@($longResult.Tests|Where-Object Id -EQ 'MP.VBR.2010')
+        if($longRow.Count -ne 1 -or $longRow[0].Result -cne 'Failed'){throw 'Native long-table evidence did not evaluate all 41 jobs'}
+        $longText=$longRow[0].ResultDetail.TestResult
+        if(@($longText -split "`n"|Where-Object{$_ -eq '| Job | Result | Retention |'}).Count -ne 3 -or
+            @($longText -split "`n"|Where-Object{$_ -eq '| **Required state** | — | at least **14 days** |'}).Count -ne 3 -or
+            @($longText -split "`n"|Where-Object{$_ -match '^\| \*\*Synthetic long job'}).Count -ne 40 -or
+            $longText -notmatch 'Synthetic \\\|'){throw 'Native long-table chunking or escaped names mismatch'}
+        $longReport=@(Get-ChildItem -LiteralPath $longFolder -Filter '*.html' -File)[0].FullName
         # Native no-config execution must discover and actually evaluate reader-visible evidence.
         $minimumCase=Get-VbrControlScenario -Control 4010 -Outcome Pass
         $minimumCase.Operations.GetJob.storage.advancedSettings.storageData.encryption.isEnabled=$false
@@ -406,6 +433,7 @@ function Invoke-VbrNativeValidation {
             FullReportControlCount = $fullRows.Count; FullReport = $htmlReports[0].FullName
             KnownFailureReport = $adverseReport
             MultipleReport = $multipleReport
+            LongTableReport = $longReport
             MinimumRunWithoutConfig = $true; MinimumReport = $minimumReport
             NativeScheduleOverrides = $true
             RetentionModeRegressionChecks = $retentionModeChecks

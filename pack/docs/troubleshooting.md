@@ -67,9 +67,10 @@ Avoid `SkipCertificateCheck` for normal operation: it disables server identity v
 
 - **Investigate:** check whether data is absent, unknown, inaccessible, or incomplete. Correct endpoint, identity, inventory, or selection issues; do not infer missing facts.
 - **Fail:** compare the finding with the configured requirement and the observed evidence. A known disabled protection setting or known policy shortfall should not be made compliant by lowering the baseline unless the policy owner explicitly approves that change.
+- **3002:** the test assesses the latest completed backup result for each enabled job, not every historical run. Known disabled jobs are excluded and disclosed. A newer running or incomplete attempt, missing history, or no enabled jobs means Investigate; an older success does not supersede a newer attempt. Review the correlated run/retry chain and warnings.
+- **4011:** this is an advisory that always returns Investigate with Info severity. Review the reported setting and explicit classification for each job against its workload; SQL Server and Active Directory are known relevant scenarios, but do not classify jobs just to change the outcome. The result does not establish application consistency or restore success.
 - **3006 / 3007:** the default requires at least 14 actual listed points and 14 complete UTC dates before today, respectively. These are separate site-policy thresholds. Veeam's ordinary default for new jobs is 7 days; it is not equivalent to 14 restore points or the pack's 14-date window. Explicitly setting `RequiredRecoveryDays` to zero opts out and produces Investigate; use only when the policy owner approves the exception.
 - **2011:** VBR 13 uses point-based retention for existing legacy jobs but deprecates it for new jobs. A day-based setting is not converted to a point count; assess the applicable retention mode rather than changing units to force a pass.
-- **4011:** scope `ExpectedJobIds` to jobs subject to the application-aware policy and classify only jobs independently confirmed as application-aware. Do not mark every job as application-aware to suppress missing-classification evidence.
 
 For parameter meanings and safe scope selection, see [baseline and overrides](baseline.md). For role requirements, see the [permission matrix](permissions.md).
 

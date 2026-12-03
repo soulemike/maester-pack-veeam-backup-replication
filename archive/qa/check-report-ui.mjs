@@ -38,6 +38,7 @@ try {
     if (await markdown.count() < 2 || await markdown.locator('ul').count() < 4) throw new Error(`${test.Id}: missing rendered lists`);
     const tables = markdown.first().locator('table');
     const hasComparison = await tables.locator('thead th').filter({ hasText: /^Result$/ }).count() > 0;
+    const measuredCount = test.ResultDetail.TestResult.split('\n').filter(line => line.startsWith('| ') && /\| (?:✅ Passed|❌ Failed|🔎 Investigate) \|/u.test(line)).length;
     const multipleCards = (test.ResultDetail.TestResult.match(/^### (?:✅ Passed|❌ Failed|🔎 Investigate)/gm) || []).length > 1;
     if (multipleCards && !hasComparison) throw new Error(`${test.Id}: multi-item finding did not use a comparison table`);
     if (test.Id === 'MP.VBR.2003' || (test.Id === 'MP.VBR.2012' && !hasComparison)) {
@@ -49,28 +50,35 @@ try {
       }
     } else if (await tables.count()) {
       if (!hasComparison) throw new Error(`${test.Id}: unexpected finding table`);
-      if (await tables.count() !== 1) throw new Error(`${test.Id}: expected one multi-item comparison table`);
+      const expectedTables = Math.max(1, Math.ceil(measuredCount / 20));
+      if (await tables.count() !== expectedTables) throw new Error(`${test.Id}: expected ${expectedTables} comparison table(s)`);
       const rowCount = await tables.locator('tbody tr').count();
       const optOut = ['MP.VBR.2014', 'MP.VBR.2015', 'MP.VBR.2016'].includes(test.Id) && test.Result === 'Investigate' && rowCount === 1;
       const minimumRows = test.Id === 'MP.VBR.2014' ? 2 : 3;
       if (!optOut && rowCount < minimumRows) throw new Error(`${test.Id}: comparison table has too few evaluated items plus the required row`);
       if (!optOut && !/✅ Passed|❌ Failed|🔎 Investigate/u.test(await tables.innerText())) throw new Error(`${test.Id}: missing per-item results`);
       if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
-        const headings = await tables.locator('thead th').allTextContents();
-        if (headings.join(',') !== 'Job,Result,Retention') throw new Error(`${test.Id}: retention comparison columns are inconsistent`);
+        for (const table of await tables.all()) {
+          const headings = await table.locator('thead th').allTextContents();
+          if (headings.join(',') !== 'Job,Result,Retention') throw new Error(`${test.Id}: retention comparison columns are inconsistent`);
+        }
       }
-      if (!await tables.locator('tbody tr').last().getByText('Required state', { exact: true }).count()) throw new Error(`${test.Id}: missing shared required-state row`);
-      const headings = await tables.locator('thead th').allTextContents();
+      const requiredLabel = test.Id === 'MP.VBR.4011' ? 'Review guidance' : 'Required state';
+      for (const table of await tables.all()) {
+        const required = table.locator('tbody tr').first();
+        if (!await required.getByText(requiredLabel, { exact: true }).count()) throw new Error(`${test.Id}: missing nearby required-state row`);
+      }
+      const headings = await tables.first().locator('thead th').allTextContents();
       const resultIndex = headings.indexOf('Result');
       const rows = await tables.locator('tbody tr').all();
       for (let index = 0; index < rows.length; index++) {
         const cells = await rows[index].locator('td').allTextContents();
         if (cells.length !== headings.length) throw new Error(`${test.Id}: inconsistent comparison row width`);
-        if (index === rows.length - 1) {
+        if (cells[0] === requiredLabel) {
           if (cells[resultIndex] !== '—') throw new Error(`${test.Id}: required state was counted as an evaluated item`);
           continue;
         }
-        if (test.Id === 'MP.VBR.4011' && cells[headings.indexOf('Application-aware processing')] === 'Disabled' && cells[resultIndex] !== '❌ Failed') throw new Error('4011 table disabled setting did not fail');
+        if (test.Id === 'MP.VBR.4011' && cells[resultIndex] !== '🔎 Investigate') throw new Error('4011 advisory review produced a pass/fail row');
         if (test.Id === 'MP.VBR.3002' && cells[headings.indexOf('Canceled')] === 'Yes' && cells[resultIndex] !== '❌ Failed') throw new Error('3002 table canceled session did not fail');
       }
     }
@@ -90,9 +98,9 @@ try {
         const result = await row.locator('td').nth(1).innerText();
         if (result !== '🔎 Investigate') throw new Error('2011 table marked a non-comparable unit as conformant');
       }
-      if (count && count === (await tables.locator('tbody tr').count()) - 1 && test.Result !== 'Investigate') throw new Error('2011 all-unit-mismatch table did not investigate');
+      if (count && count === measuredCount && test.Result !== 'Investigate') throw new Error('2011 all-unit-mismatch table did not investigate');
     }
-    if (test.Id === 'MP.VBR.4011' && text.includes('Application-aware setting: Disabled') && test.Result !== 'Failed') throw new Error('4011 disabled setting did not fail');
+    if (test.Id === 'MP.VBR.4011' && test.Result !== 'Investigate') throw new Error('4011 advisory review produced a pass/fail verdict');
     if (test.Id === 'MP.VBR.3002' && text.includes('Canceled: Yes') && test.Result !== 'Failed') throw new Error('3002 canceled session did not fail');
     checked.push({ Id: test.Id, Result: test.Result, ListsRendered: true, VeeamReferencesVisible: true });
   }

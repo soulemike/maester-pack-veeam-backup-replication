@@ -9,7 +9,7 @@
   - **Pass:** Visible, complete history shows no active session over the limit.
   - **Fail:** An active session exceeds the limit.
   - **Investigate:** Expected jobs or history are incomplete, unavailable, or ambiguous.
-- Not assessed: Terminal outcome, backup success, or recoverability.
+- Not assessed: Latest completed backup result, backup success, or recoverability.
 
 ## Why this matters
 
@@ -24,7 +24,7 @@ Framework alignment is supporting evidence only, not compliance. See the pack's 
 ## Remediation
 
 1. Inspect long-running sessions and identify the cause before retrying or changing schedules.
-2. Review Veeam's job statistics guidance and assess the latest terminal result separately.
+2. Review Veeam's job statistics guidance and assess each enabled job's latest backup result separately with 3002.
 
 <!--- Results --->
 %TestResult%

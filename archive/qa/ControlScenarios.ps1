@@ -124,7 +124,7 @@ function Get-VbrControlScenario {
     }
     if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId;type=$job.type;name=$job.name},[pscustomobject]@{id=$secondJobId;type=$second.type;name=$second.name}) }
     $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
-        ExpectedStatus = $Outcome; Policy = $policy; Operations = $operations
+        ExpectedStatus = $(if ($Control -eq '4011') { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
     if ($jobsById) { $scenario | Add-Member -NotePropertyName JobsById -NotePropertyValue $jobsById }
     return $scenario

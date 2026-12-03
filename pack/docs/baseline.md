@@ -32,6 +32,8 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 
 Native parameter ranges are enforced. The pinned engine supports integer policy settings; fractional hour/GB overrides are not exposed by this milestone.
 
+In report tables, the required-state row appears before the first evidence row; column headers repeat on long tables.
+
 ## First-run scope selection
 
 The default `Invoke-Maester -Pack VBR -SkipBuiltIn` assessment discovers **all
@@ -161,13 +163,16 @@ as unassessed; an unknown/malformed type cannot be silently treated as supported
 Empty visible inventory Investigates, never passes. Repository scope covers the
 state records returned by the API, not every possible logical repository type.
 
-For application-aware processing (4011), All mode applies the configured rule to
-all supported jobs. A known disabled setting still Fails, even for an unclassified
-bare-OS job. If site policy applies only to application-bearing jobs, give 4011 a
-per-test job-ID override. `ClassifiedApplicationJobIds` remains an explicit
-classification; it is never inferred from OS or job names. Enabled but unclassified
-or unknown capability Investigates. Unknown families/properties/enums never
-become disabled settings or passes.
+For application-aware processing (4011), All mode reports the setting and
+site-provided classification for all supported jobs. The control is advisory and
+always Investigates with Info severity; it does not pass or fail jobs based on
+those values. Application-aware processing is relevant only to applicable
+workloads; SQL Server and Active Directory are known scenarios, but applicability
+must be reviewed for the actual workload. `ClassifiedApplicationJobIds` remains
+explicit site input and is never inferred from operating system, job family, or
+job name. Do not assign classifications merely to change the result. The reported
+setting does not prove application consistency or a successful restore. Unknown
+families/properties/enums remain unknown rather than being interpreted as disabled.
 
 ### Discovery limits and API load
 

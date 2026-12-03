@@ -59,6 +59,12 @@ processing). **2011** Investigated because day retention is not point retention;
 **2014/2015** Investigated because their opt-in policies were not asserted.
 These are assessment outcomes, not test-harness failures or certification results.
 
+That historical 4011 failure used the older mandatory application-aware rule.
+The current 4011 is an **Info-severity advisory** that returns **Investigate** and
+asks administrators to confirm applicability for workloads such as SQL Server
+or Active Directory. The current 3002 assesses enabled jobs' latest backup
+results. Neither change has been live-qualified by the retained run above.
+
 No backups, restores, job changes, new VMs/disks, role grants or credential
 fallback were initiated for this rerun. The approved certificate and retained
 resources were preserved; both VMs were verified deallocated after the completed

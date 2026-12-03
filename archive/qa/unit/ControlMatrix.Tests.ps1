@@ -37,13 +37,13 @@ function InvokeVbrControlMatrixTests {
             $script:scenario = Get-VbrControlScenario -Control $Control -Outcome $Outcome
             $script:details = @()
             $result = Invoke-VbrNativeControl $Control $script:scenario.Policy
-            switch ($Outcome) {
+            switch ($script:scenario.ExpectedStatus) {
                 'Pass' { $result | Should -BeTrue }
                 'Fail' { $result | Should -BeFalse }
                 'Investigate' { $result | Should -BeNullOrEmpty }
             }
             $script:details | Should -HaveCount 1
-            $script:details[0].Investigate | Should -Be ($Outcome -eq 'Investigate')
+            $script:details[0].Investigate | Should -Be ($script:scenario.ExpectedStatus -eq 'Investigate')
             $script:details[0].Result | Should -Not -Match 'SENTINEL_|\\bAccessToken\\b'
         }
         It 'does not collect on an unconfigured or malformed catch-all designation' {
@@ -396,7 +396,7 @@ function InvokeVbrControlMatrixTests {
                 $script:details = @()
                 Invoke-VbrNativeControl $control $script:scenario.Policy | Should -BeTrue
                 $text = $script:details[0].Result
-                if ($control -eq '3002') { $text | Should -Match '\*\*Session:\*\* \*\*Synthetic backup session\*\* \(Object ID: `66666666-6666-6666-6666-666666666666`\)' }
+                if ($control -eq '3002') { $text | Should -Match '\*\*Backup run:\*\* \*\*Synthetic backup session\*\* \(Object ID: `66666666-6666-6666-6666-666666666666`\)' }
                 else { $text | Should -Match '\*\*Synthetic repository\*\* \(Object ID: `44444444-4444-4444-4444-444444444444`\)' }
             }
         }
@@ -438,15 +438,16 @@ function InvokeVbrControlMatrixTests {
             $script:scenario.Policy.ClassifiedApplicationJobIds = @()
             $script:scenario.Operations.GetJob.guestProcessing.appAwareProcessing.isEnabled = $false
             $script:details = @()
-            Invoke-VbrNativeControl 4011 $script:scenario.Policy | Should -BeFalse
-            $script:details[0].Result | Should -Match '(?s)Application-aware setting: \*\*Disabled\*\*.*Application classification: \*\*Not configured\*\*'
-            $script:details[0].Investigate | Should -BeFalse
+            Invoke-VbrNativeControl 4011 $script:scenario.Policy | Should -BeNullOrEmpty
+            $script:details[0].Result | Should -Match '(?s)Application-aware setting: \*\*Disabled\*\*.*Listed as an application job: \*\*No\*\*'
+            $script:details[0].Result | Should -Match 'SQL Server or Active Directory'
+            $script:details[0].Investigate | Should -BeTrue
         }
         It 'does not hide known classification when the application-aware value is missing' {
             $script:scenario = Get-VbrControlScenario 4011 Investigate
             $script:details = @()
             Invoke-VbrNativeControl 4011 $script:scenario.Policy | Should -BeNullOrEmpty
-            $script:details[0].Result | Should -Match '(?s)Application-aware setting: _Not verifiable_.*Application classification: \*\*Configured\*\*'
+            $script:details[0].Result | Should -Match '(?s)Application-aware setting: _Not verifiable_.*Listed as an application job: \*\*Yes\*\*'
         }
         It 'labels configuration-backup encryption precisely and separates multi-value lists' {
             foreach ($control in @('4001','2012','3002')) {
@@ -455,7 +456,7 @@ function InvokeVbrControlMatrixTests {
                 Invoke-VbrNativeControl $control $script:scenario.Policy | Should -BeTrue
                 $text = $script:details[0].Result
                 if ($control -eq '4001') { $text | Should -Match '### Configuration backup encryption' }
-                else { $text | Should -Match '(?m)^- '; $text | Should -Not -Match '<br>|; |\| Item \|' }
+                else { $text | Should -Match '(?m)^- '; ($text -split '\*\*Assessment scope:\*\*')[0] | Should -Not -Match '<br>|; |\| Item \|' }
             }
         }
         It 'selects every shipped lab control while keeping the core qualifier distinct' {

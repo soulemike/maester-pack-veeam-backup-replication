@@ -72,20 +72,18 @@ function InvokeVbrVerdictConsistencyTests {
             (Test-VbrConfigurationBackup @{restorePointsToKeep=14.5} Retention).Status | Should -Be 'Investigate'
         }
 
-        It 'fails a known disabled application-aware value regardless of classification, but never infers unknown settings' {
+        It 'keeps application-aware review informational regardless of setting or classification' {
             foreach ($classified in @($false,$true)) {
                 foreach ($setting in @($false,$true,$null)) {
                     $state = if ($null -eq $setting) { 'Unknown' } else { 'Supported' }
                     $job = [pscustomobject]@{Id=$jobId;Family='VMware';ApplicationAware=[pscustomobject]@{State=$state;Value=$setting}}
                     $ids = if ($classified) { @($jobId) } else { @() }
                     $verdict = Test-VbrJobPolicy @($job) @($jobId) ApplicationAware -ClassifiedJobIds $ids
-                    $expected = if ($setting -eq $false -and $null -ne $setting) { 'Fail' } elseif ($setting -eq $true -and $classified) { 'Pass' } else { 'Investigate' }
-                    $verdict.Status | Should -Be $expected
+                    $verdict.Status | Should -Be 'Investigate'
+                    $verdict.Measured[0].ItemStatus | Should -Be 'Investigate'
                     $verdict.Measured[0].Value | Should -Be $setting
                     $verdict.Measured[0].Classified | Should -Be $classified
-                    if ($setting -eq $false -and $null -ne $setting) { $verdict.Reason | Should -Match 'disabled' }
-                    elseif ($null -eq $setting) { $verdict.Reason | Should -Match 'capabilit' }
-                    elseif (-not $classified) { $verdict.Reason | Should -Match 'classification' }
+                    $verdict.Reason | Should -Match 'SQL Server or Active Directory'
                 }
             }
             $job.Family = 'Unknown'; $job.ApplicationAware = [pscustomobject]@{State='Supported';Value=$false}
@@ -122,7 +120,16 @@ function InvokeVbrVerdictConsistencyTests {
             $verdict.Reason | Should -Not -Match 'terminal outcome|terminal session'
             $verdict = Test-VbrSessionPolicy @() @($jobId) Outcome -Now $now
             $verdict.Status | Should -Be 'Investigate'
-            $verdict.Reason | Should -Match 'no visible session history'
+            $verdict.Reason | Should -Match 'no visible backup result'
+        }
+        It 'does not reuse an older successful backup while the newest run is still active' {
+            $now=[DateTimeOffset]::Parse('2026-11-30T12:00:00Z')
+            $old=@{id=$sessionId;jobId=$jobId;creationTime=$now.AddHours(-3).ToString('o');endTime=$now.AddHours(-2).ToString('o');state='Stopped';sessionType='BackupJob';result=@{result='Success';isCanceled=$false}}
+            $active=@{id='99999999-9999-9999-9999-999999999999';jobId=$jobId;creationTime=$now.AddMinutes(-30).ToString('o');state='Working';sessionType='BackupJob'}
+            $v=Test-VbrSessionPolicy @($old,$active) @($jobId) Outcome -Now $now
+            $v.Status|Should -Be 'Investigate'
+            $v.Measured[0].ItemStatus|Should -Be 'Investigate'
+            $v.Measured[0].Result|Should -BeNullOrEmpty
         }
     }
 }

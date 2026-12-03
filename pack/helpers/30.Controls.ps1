@@ -54,15 +54,10 @@ function Test-VbrJobPolicy {
         }
         if ($Check -eq 'ApplicationAware') {
             $classified = $id -in $ClassifiedJobIds
-            $itemStatus = if ($job.Family -eq 'Unknown') { 'Investigate' }
-                elseif ($value.State -eq 'Supported' -and $value.Value -eq $false) { 'Fail' }
-                elseif ($value.State -ne 'Supported' -or -not $classified) { 'Investigate' }
-                else { 'Pass' }
-            $measured += [pscustomobject]@{Id=$id;Value=$value.Value;Classified=$classified;ItemStatus=$itemStatus}
-            if ($job.Family -eq 'Unknown') { $unknown += $id; $unknownCapability += $id }
-            elseif ($value.State -eq 'Supported' -and $value.Value -eq $false) { $fail += $id }
-            elseif ($value.State -ne 'Supported') { $unknown += $id; $unknownCapability += $id }
-            elseif (-not $classified) { $unknown += $id; $missingClassification += $id }
+            $observed = if ($job.Family -ne 'Unknown' -and $value.State -eq 'Supported') { $value.Value } else { $null }
+            $measured += [pscustomobject]@{Id=$id;Value=$observed;Classified=$classified;ItemStatus='Investigate'}
+            if ($job.Family -eq 'Unknown' -or $value.State -ne 'Supported') { $unknownCapability += $id }
+            if (-not $classified) { $missingClassification += $id }
             continue
         }
         if ($job.Family -eq 'Unknown') { $unknown += $id; $measured += [pscustomobject]@{Id=$id;ItemStatus='Investigate'}; continue }
@@ -99,8 +94,11 @@ function Test-VbrJobPolicy {
             if (-not $value.Value) { $fail += $id }
         }
     }
+    if ($Check -eq 'ApplicationAware') {
+        return (New-VbrVerdict Investigate 'Advisory review: verify whether application-aware processing is appropriate for known SQL Server or Active Directory workloads; it is not a requirement for every job. Classification and workload applicability are not inferred from job names, operating systems or families.' $ExpectedJobIds $measured $null)
+    }
     if ($fail.Count) {
-        $reason = if ($Check -eq 'ApplicationAware') { 'Application-aware processing is disabled for an expected job.' } else { 'Configured job protection is below policy.' }
+        $reason = 'Configured job protection is below policy.'
         if ($unitMismatch.Count) { $reason += ' Other jobs use a different retention unit from policy.' }
         if ($missingClassification.Count) { $reason += ' Other jobs are missing application classification.' }
         if ($unknownCapability.Count) { $reason += ' Other application-aware capabilities are unknown.' }
@@ -108,9 +106,6 @@ function Test-VbrJobPolicy {
     }
     if ($unknown.Count) {
         $reason = if ($unitMismatch.Count) { 'Retention is reported in a different unit from policy; days and restore points cannot be equated.' }
-            elseif ($missingClassification.Count -and $unknownCapability.Count) { 'Application classification is missing and other application-aware capabilities are unknown.' }
-            elseif ($missingClassification.Count) { 'Application classification is missing for an expected job.' }
-            elseif ($unknownCapability.Count) { 'Application-aware capability is unknown for an expected job.' }
             else { 'Job capability or classification is unknown; no clean result is justified.' }
         return (New-VbrVerdict Investigate $reason $unknown $measured $target)
     }
@@ -559,25 +554,28 @@ function Test-VbrSessionPolicy {
     if ($failed.Count -or ($warnings.Count -and $WarningHandling -eq 'Fail')) {
         $threshold = if ($Check -eq 'Running') { $MaximumRunningSessionHours } else { $null }
         $reason = if ($Check -eq 'Running') { 'Active backup session exceeds the running threshold.' }
-            elseif ($canceledJobs.Count -and $failedResults.Count) { 'Latest terminal sessions include canceled and failed outcomes.' }
-            elseif ($canceledJobs.Count) { 'Latest terminal session was canceled.' }
-            elseif ($failedResults.Count) { 'Latest terminal session failed.' }
-            else { 'Latest terminal session has warnings and warning policy requires failure.' }
+            elseif ($canceledJobs.Count -and $failedResults.Count) { 'Latest backup results include canceled and failed backups.' }
+            elseif ($canceledJobs.Count) { 'Latest backup was canceled.' }
+            elseif ($failedResults.Count) { 'Latest backup failed.' }
+            else { 'Latest backup completed with warnings and warning policy requires failure.' }
         if ($Check -eq 'Outcome' -and $warnings.Count -and $WarningHandling -eq 'Fail' -and $failed.Count) {
             $reason += ' Warning policy also requires failure for warning outcomes.'
         }
         return (New-VbrVerdict Fail "$reason Unresolved jobs=$($unknown.Count)." @($failed + $warnings + $unknown | Select-Object -Unique) $measured $threshold)
     }
     if ($unknown.Count) {
-        $reason = if ($missingHistory.Count) { 'Expected job has no visible session history; other session chains or results may also be ambiguous.' }
+        $reason = if ($Check -eq 'Outcome') {
+            if ($missingHistory.Count) { 'An enabled job has no visible backup result; other backup results may also be ambiguous.' }
+            else { 'Latest backup result or retry history is ambiguous.' }
+        } elseif ($missingHistory.Count) { 'Expected job has no visible session history; other session chains or results may also be ambiguous.' }
             else { 'Session chain, result or inventory is ambiguous.' }
         return (New-VbrVerdict Investigate $reason $unknown $measured)
     }
-    if ($warnings.Count) { return (New-VbrVerdict Investigate 'Latest terminal session has warnings.' $warnings $measured) }
+    if ($warnings.Count) { return (New-VbrVerdict Investigate 'Latest backup completed with warnings.' $warnings $measured) }
     if ($Check -eq 'Running' -and @($measured | Where-Object { -not $_.NoActiveSessions }).Count -eq 0) {
         return (New-VbrVerdict Pass 'No active backup sessions were found in the visible expected-job history.' $ExpectedJobIds $measured)
     }
-    return (New-VbrVerdict Pass 'Expected job sessions meet policy.' $ExpectedJobIds $measured)
+    return (New-VbrVerdict Pass $(if ($Check -eq 'Outcome') { 'Latest backup result is successful for each assessed enabled job.' } else { 'Expected job sessions meet policy.' }) $ExpectedJobIds $measured)
 }
 
 function Complete-VbrNativeResult {
@@ -741,8 +739,28 @@ function Invoke-VbrNativeControl {
                         $v = New-VbrVerdict Investigate 'No correlated protected objects or qualified jobs are visible.'; break
                     }
                 }
+                if ($Control -eq '3002' -and $null -eq $jobList) { $jobList = Get-VbrAssessmentEvidence 'GetAllJobs' }
                 $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
+                $unknownEnablement = @()
+                if ($Control -eq '3002') {
+                    $enabledIds = @(); $disabledJobs = @()
+                    foreach ($job in $jobs.Jobs) {
+                        if ($job.Disabled.State -ne 'Supported') { $unknownEnablement += $job.Id }
+                        elseif ($job.Disabled.Value) {
+                            $disabledJobs += [pscustomobject]@{Id=$job.Id;TypeToken=$job.JobType;Reason='Disabled';Name=$job.Name}
+                        } else { $enabledIds += $job.Id }
+                    }
+                    $Policy.ExpectedJobIds = @($enabledIds + $unknownEnablement)
+                    if (-not $scopeEvidence) {
+                        $scopeEvidence = [pscustomobject]@{ Ids=$Policy.ExpectedJobIds; Excluded=$disabledJobs
+                            VisibleCount=@($jobList.Data).Count; AcquiredAt=$jobList.AcquiredAt }
+                    } else {
+                        $scopeEvidence.Ids = $Policy.ExpectedJobIds
+                        $scopeEvidence.Excluded = @($scopeEvidence.Excluded) + $disabledJobs
+                    }
+                    $scopeAxis = if($autoJobs){'enabled supported backup jobs (unknown enablement retained for review)'}else{'explicitly selected enabled backup jobs (unknown enablement retained for review)'}
+                }
                 if ($Control -in @('3001','3006','3007')) {
                     $backups = if ($objectScope) { $objectScope.Backups } else { Get-VbrAssessmentEvidence 'GetAllBackups' }
                     $evaluationJobs = $Policy.ExpectedJobIds
@@ -777,7 +795,7 @@ function Invoke-VbrNativeControl {
                 } else {
                     $sessions = @()
                     $sessionCount = 0; $sessionBytes = [long]0
-                    foreach ($jobId in $Policy.ExpectedJobIds) {
+                    foreach ($jobId in $(if ($Control -eq '3002') { $enabledIds } else { $Policy.ExpectedJobIds })) {
                         $jobSessions = Get-VbrAssessmentEvidence 'GetAllSessions' @{ jobIdFilter = $jobId } -BypassCache
                         if (@($jobSessions.Data | Where-Object { $_.jobId -ne $jobId }).Count) { throw 'VBR.UnexpectedFilterScope' }
                         $sessionCount += @($jobSessions.Data).Count
@@ -791,7 +809,24 @@ function Invoke-VbrNativeControl {
                         $sessions += @($jobSessions.Data)
                     }
                     $check = if ($Control -eq '3002') { 'Outcome' } else { 'Running' }
-                    $v = Test-VbrSessionPolicy $sessions $Policy.ExpectedJobIds $check $Policy.MaximumRunningSessionHours $Policy.WarningHandling
+                    if ($Control -eq '3002' -and -not $enabledIds.Count) {
+                        $v = New-VbrVerdict Investigate 'No verified enabled supported backup jobs have a latest backup result to assess.'
+                    } else {
+                        $evaluationIds = if ($Control -eq '3002') { $enabledIds } else { $Policy.ExpectedJobIds }
+                        $v = Test-VbrSessionPolicy $sessions $evaluationIds $check $Policy.MaximumRunningSessionHours $Policy.WarningHandling
+                    }
+                    if ($Control -eq '3002') {
+                        foreach ($row in @($v.Measured)) {
+                            if ($null -ne $row) { $row | Add-Member -NotePropertyName Enabled -NotePropertyValue $true -Force }
+                        }
+                    }
+                    if ($Control -eq '3002' -and $unknownEnablement.Count) {
+                        $v.Measured = @($v.Measured | Where-Object { $null -ne $_ }) + @($unknownEnablement | ForEach-Object { [pscustomobject]@{Id=$_;ItemStatus='Investigate';Enabled=$null} })
+                        $v.ObjectIds = @($v.ObjectIds) + $unknownEnablement
+                        $unknownReason='{0} selected job(s) have unknown enablement; their backup results were not assessed.' -f $unknownEnablement.Count
+                        if ($v.Status -eq 'Pass') { $v.Status='Investigate'; $v.Reason=$unknownReason }
+                        else { $v.Reason=$v.Reason.TrimEnd('.')+'. '+$unknownReason }
+                    }
                 }
             }
             { $_ -in @('2010','2011','2012','2013','4010','4011') } {

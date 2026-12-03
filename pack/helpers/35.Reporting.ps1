@@ -23,7 +23,7 @@ function Get-VbrControlPolicyText {
             "The explicitly designated catch-all job must be enabled, automatic, retain at least **$($Policy.MinimumRetentionDays) days**, and run on **$days**. This checks only configured job state, not protected-asset coverage."
         }
         '3001' { "Each expected protected object has a job-correlated restore point no older than **$($Policy.MaximumRestorePointAgeHours) hours**." }
-        '3002' { "The latest unambiguous backup run finishes **Success** without cancellation. Warning handling: **$($Policy.WarningHandling)**." }
+        '3002' { "For every API-visible supported job verified as enabled (or explicitly selected enabled job), the latest backup finishes **Success** without cancellation. Disabled jobs are excluded; unknown enablement needs review. Warning handling: **$($Policy.WarningHandling)**." }
         '3003' { "No active backup session exceeds **$($Policy.MaximumRunningSessionHours) hours**. Completed sessions are not active." }
         '3004' { "Each expected repository is online/current with at least **$($Policy.MinimumFreeSpacePercent)%** and **$($Policy.MinimumFreeSpaceGB) API-reported GB** free; both limits must be met." }
         '3005' { "The last successful configuration backup is no older than **$($Policy.MaximumConfigurationBackupAgeHours) hours**." }
@@ -31,7 +31,7 @@ function Get-VbrControlPolicyText {
         '3007' { "Each expected protected object has a point on each of **$($Policy.RequiredRecoveryDays) complete UTC dates before today** in one clean job history. Zero means unconfigured; this is not an inferred retention/RPO requirement." }
         '4001' { 'Current configuration-backup encryption is **enabled**.' }
         '4010' { 'Current backup-job encryption is **enabled** for every expected job.' }
-        '4011' { 'Every expected job is explicitly application-classified and has application-aware processing **enabled**.' }
+        '4011' { 'Informational review of each job''s application-aware setting and explicitly listed application classification. For known SQL Server or Active Directory workloads, verify whether application-aware processing is appropriate; it is not mandatory for every job.' }
     }
 }
 

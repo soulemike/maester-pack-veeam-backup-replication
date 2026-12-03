@@ -83,10 +83,12 @@ or `$config` variable is required. Saved scope overrides and policy still apply.
 
 Open the generated HTML report and expand a control to compare **Current state**
 with **Required state**.
+The required-state row appears before the first evidence row, and column headers
+repeat on long tables.
 
 - **Passed:** the assessed items meet this rule.
 - **Failed:** known evidence is below policy.
-- **Investigate:** a site-specific policy is missing, discovery/evidence is incomplete, or administrator access is needed.
+- **Investigate:** advisory review is needed, a site-specific policy is missing, discovery/evidence is incomplete, or administrator access is needed.
 - **Error:** collection or execution failed; use [troubleshooting](pack/docs/troubleshooting.md).
 
 The report identifies its discovered scope and any excluded or unresolved
@@ -94,6 +96,10 @@ objects. Assets never backed up may not be discoverable through these API reads.
 Passing a rule is not proof that every organizational asset is protected or that
 a restore will succeed. Reader mode still Investigates administrator-only checks;
 tagging preference, service classes and a catch-all job need explicit site policy.
+
+4011 is an **Info-severity advisory** and always Investigates application-aware
+applicability; it is not a blanket requirement for every job. 3002 checks each
+enabled job's latest backup result, not the absence of failures across all history.
 
 ## Command help
 

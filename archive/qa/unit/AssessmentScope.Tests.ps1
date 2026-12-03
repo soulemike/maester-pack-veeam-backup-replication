@@ -89,6 +89,65 @@ function InvokeVbrAssessmentScopeTests {
             $script:lastResult.Result|Should -Match 'BackupCopy'
             @($script:operations|Where-Object{$_ -eq 'GetJob'}).Count|Should -Be 1
         }
+        It 'excludes disabled jobs from 3002 in All and Explicit modes without fetching their history, but not from 3003' {
+            $disabledId='55555555-5555-5555-5555-555555555555'
+            $disabled=Get-VbrControlScenario 3002 Fail
+            $disabled.Operations.GetJob.id=$disabledId;$disabled.Operations.GetJob.isDisabled=$true
+            $disabled.Operations.GetJob.name='Excluded | disabled job'
+            $script:scenario.Operations.GetAllJobs+=@([pscustomobject]@{id=$disabledId;type='WindowsAgentBackup';name=$disabled.Operations.GetJob.name})
+            $script:scenario|Add-Member JobsById @{$script:scenario.JobId=$script:scenario.Operations.GetJob;$disabledId=$disabled.Operations.GetJob}
+            Mock Get-VbrAssessmentEvidence {
+                $script:operations.Add($OperationId)
+                $data=if($OperationId -eq 'GetJob'){$script:scenario.JobsById[$Parameters.id]}
+                    elseif($OperationId -eq 'GetAllSessions' -and $Parameters.jobIdFilter -eq '55555555-5555-5555-5555-555555555555'){@()}
+                    else{$script:scenario.Operations[$OperationId]}
+                [pscustomobject]@{Data=$data;Complete=$true;ApiRevision='1.3-rev2';AcquiredAt=$script:scenario.AcquiredAt;CompletedAt=$script:scenario.AcquiredAt}
+            }
+            foreach($policy in @(@{ScopeMode='All'},@{ScopeMode='Explicit';ExpectedJobIds=@($script:scenario.JobId,$disabledId)})){
+                $script:operations.Clear()
+                (Invoke-VbrNativeControl 3002 $policy)|Should -BeTrue -Because $script:lastResult.Result
+                @($script:operations|Where-Object{$_ -eq 'GetAllSessions'}).Count|Should -Be 1
+                $script:lastResult.Result|Should -Match 'selected: 1; excluded: 1'
+                $script:lastResult.Result|Should -Match 'Excluded disabled job:.*Excluded \\?\| disabled job'
+                $script:lastResult.Result|Should -Match $disabledId
+            }
+            (Invoke-VbrNativeControl 3003 @{ScopeMode='Explicit';ExpectedJobIds=@($script:scenario.JobId,$disabledId)})|Should -BeNullOrEmpty
+            @($script:operations|Where-Object{$_ -eq 'GetAllSessions'}).Count|Should -Be 3
+        }
+        It 'investigates all-disabled 3002 scope without requesting backup history' {
+            $script:scenario.Operations.GetJob.isDisabled=$true
+            foreach($policy in @(@{ScopeMode='All'},@{ScopeMode='Explicit';ExpectedJobIds=@($script:scenario.JobId)})){
+                $script:operations.Clear()
+                (Invoke-VbrNativeControl 3002 $policy)|Should -BeNullOrEmpty
+                $script:lastResult.Result|Should -Match 'selected: 0; excluded: 1'
+                $script:lastResult.Result|Should -Match 'No verified enabled'
+                $script:operations|Should -Not -Contain 'GetAllSessions'
+            }
+        }
+        It 'does not assume missing enablement is enabled or fetch its 3002 result' {
+            $script:scenario.Operations.GetJob.PSObject.Properties.Remove('isDisabled')
+            (Invoke-VbrNativeControl 3002 @{ScopeMode='All'})|Should -BeNullOrEmpty
+            $script:lastResult.Result|Should -Match 'Job enabled: _Not verifiable_'
+            $script:lastResult.Result|Should -Match 'selected: 1; excluded: 0'
+            $script:operations|Should -Not -Contain 'GetAllSessions'
+        }
+        It 'keeps known 3002 failure dominant over a second job with unknown enablement' {
+            $secondId='55555555-5555-5555-5555-555555555555'
+            $unknown=Get-VbrControlScenario 3002 Pass
+            $unknown.Operations.GetJob.id=$secondId;$unknown.Operations.GetJob.PSObject.Properties.Remove('isDisabled')
+            $script:scenario.Operations.GetAllJobs+=@([pscustomobject]@{id=$secondId;type='WindowsAgentBackup';name='Unknown enablement'})
+            $script:scenario|Add-Member JobsById @{$script:scenario.JobId=$script:scenario.Operations.GetJob;$secondId=$unknown.Operations.GetJob}
+            $script:scenario.Operations.GetAllSessions[0].result.result='Failed'
+            Mock Get-VbrAssessmentEvidence {
+                $script:operations.Add($OperationId)
+                $data=if($OperationId -eq 'GetJob'){$script:scenario.JobsById[$Parameters.id]}else{$script:scenario.Operations[$OperationId]}
+                [pscustomobject]@{Data=$data;Complete=$true;ApiRevision='1.3-rev2';AcquiredAt=$script:scenario.AcquiredAt;CompletedAt=$script:scenario.AcquiredAt}
+            }
+            (Invoke-VbrNativeControl 3002 @{ScopeMode='All'})|Should -BeFalse -Because $script:lastResult.Result
+            $script:lastResult.Result|Should -Match '❌ Failed'
+            $script:lastResult.Result|Should -Match '🔎 Investigate'
+            @($script:operations|Where-Object{$_ -eq 'GetAllSessions'}).Count|Should -Be 1
+        }
         It 'derives only qualifying jobs for explicit object IDs without penalizing unrelated backups' {
             $otherJob='55555555-5555-5555-5555-555555555555'
             $otherBackup='66666666-6666-6666-6666-666666666666'

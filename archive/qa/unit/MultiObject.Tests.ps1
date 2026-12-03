@@ -100,16 +100,17 @@ function InvokeVbrMultiObjectTests {
             $jobs[2].Family = 'Unknown'
             (Test-VbrJobPolicy $jobs @($a,$b,$c) Encryption).Measured[2].ItemStatus | Should -Be 'Investigate'
         }
-        It 'fails known disabled application-aware processing even without classification' {
+        It 'reports every application-aware setting as advisory with no inferred workload applicability' {
             $jobs = @(
                 [pscustomobject]@{Id=$a;Family='VMware';ApplicationAware=@{State='Supported';Value=$true}},
                 [pscustomobject]@{Id=$b;Family='VMware';ApplicationAware=@{State='Supported';Value=$false}},
                 [pscustomobject]@{Id=$c;Family='VMware';ApplicationAware=@{State='Supported';Value=$true}}
             )
             $v = Test-VbrJobPolicy $jobs @($a,$b,$c) ApplicationAware -ClassifiedJobIds @($a)
-            $v.Status | Should -Be 'Fail'
-            ($v.Measured.ItemStatus -join ',') | Should -Be 'Pass,Fail,Investigate'
+            $v.Status | Should -Be 'Investigate'
+            ($v.Measured.ItemStatus -join ',') | Should -Be 'Investigate,Investigate,Investigate'
             $v.Measured[1].Classified | Should -BeFalse
+            $v.Measured[1].Value | Should -BeFalse
         }
         It 'distinguishes fresh, stale and missing correlated protected objects' {
             $backups = @(@{id=$a;jobId=$a})
@@ -189,6 +190,43 @@ function InvokeVbrMultiObjectTests {
             $text|Should -Match 'Full identifiers'
             $text|Should -Not -Match '<br>'
         }
+        It 'places required state first and repeats the complete table header every 20 measured jobs' {
+            foreach($count in @(2,20,21,41)){
+                $rows=@(1..$count|ForEach-Object{
+                    [pscustomobject]@{Id=('{0:x8}-1111-1111-1111-111111111111' -f $_);Unit='Days';Value=14;ItemStatus='Pass'}
+                })
+                $v=New-VbrVerdict Pass 'All selected jobs are current.' @($rows.Id) $rows
+                $v|Add-Member Control '2010';$v|Add-Member Policy @{MinimumRetentionDays=14}
+                $names=@{};$names[$rows[0].Id]='Named | [link](https://invalid.example)'
+                $v|Add-Member JobNames $names
+                $text=ConvertTo-VbrReadableFinding $v
+                $tables=@([regex]::Split($text,'(?m)(?=^\| Job \| Result \| Retention \|)')|Where-Object{$_ -match '^\| Job \| Result \| Retention \|'})
+                $tables.Count|Should -Be ([math]::Ceiling($count/20))
+                foreach($table in $tables){
+                    $lines=@($table -split "`n"|Where-Object{$_.StartsWith('|')})
+                    $lines[1]|Should -Be '| --- | --- | --- |'
+                    $lines[2]|Should -Be '| **Required state** | — | at least **14 days** |'
+                    @($lines|Where-Object{$_ -match '✅ Passed'}).Count|Should -BeLessOrEqual 20
+                    $width=([regex]::Split($lines[0],'(?<!\\)\|')).Count
+                    foreach($line in $lines){([regex]::Split($line,'(?<!\\)\|')).Count|Should -Be $width}
+                }
+                @($text -split "`n"|Where-Object{$_ -match '✅ Passed'}).Count|Should -Be $count
+                $text|Should -Match 'Named \\\|'
+                $text|Should -Not -Match '\]\(https://invalid.example\)'
+            }
+        }
+        It 'keeps design-control guidance first across a 21-job comparison' {
+            $rows=@(1..21|ForEach-Object{
+                [pscustomobject]@{Id=('{0:x8}-1111-1111-1111-111111111111' -f $_);ItemStatus='Investigate';TagCount=0;ExplicitCount=0;ContainerCount=0;UnknownCount=1;ExcludedVmCount=0;ExcludedDiskCount=0;Family='VMware'}
+            })
+            $v=New-VbrVerdict Investigate 'Selector evidence is incomplete.' @($rows.Id) $rows
+            $v|Add-Member Control '2014'
+            $text=ConvertTo-VbrReadableFinding $v
+            @($text -split "`n"|Where-Object{$_ -eq '| Job | Result | Tag inclusions | Explicit VM/template inclusions | Other selectors | Unresolved selectors | Excluded VMs/disks | Applicability |'}).Count|Should -Be 2
+            @($text -split "`n"|Where-Object{$_ -match '^\| \*\*Required state\*\*'}).Count|Should -Be 2
+            $text|Should -Match '(?s)\| \*\*Required state\*\*.*00000001-1111-1111-1111-111111111111'
+            @($text -split "`n"|Where-Object{$_ -match '🔎 Investigate'}).Count|Should -Be 21
+        }
         It 'keeps unit mismatches and no-active-session evidence truthful inside comparison tables' {
             $v=New-VbrVerdict Investigate 'Units differ.' @($a,$b) @([pscustomobject]@{Id=$a;Unit='Days';Value=14;ItemStatus='Investigate'},[pscustomobject]@{Id=$b;Unit='RestorePoints';Value=28;ItemStatus='Pass'})
             $v|Add-Member Control '2011';$v|Add-Member Policy @{MinimumRestorePoints=14}
@@ -234,10 +272,11 @@ function InvokeVbrMultiObjectTests {
                 $v=New-VbrVerdict Investigate 'Evidence is partial.' @($a,$b) $rows
                 $v|Add-Member Control $control;$v|Add-Member Policy $policy
                 $text=ConvertTo-VbrReadableFinding $v
-                $text|Should -Match '\| \*\*Required state\*\* \|'
+                $label=if($control -eq '4011'){'Review guidance'}else{'Required state'}
+                $text|Should -Match ('\| \*\*'+$label+'\*\* \|')
                 $text|Should -Not -Match '\| Current state \| Required state \|'
                 $text|Should -Not -Match '\| Current retention \| Required retention \|'
-                @($text -split "`n"|Where-Object{$_ -match '^\| \*\*Required state\*\*'}).Count|Should -Be 1
+                @($text -split "`n"|Where-Object{$_ -match ('^\| \*\*'+$label+'\*\*')}).Count|Should -Be 1
                 $table=@($text -split "`n"|Where-Object{$_.StartsWith('|')})
                 $width=([regex]::Split($table[0],'(?<!\\)\|')).Count
                 foreach($line in $table){([regex]::Split($line,'(?<!\\)\|')).Count|Should -Be $width}

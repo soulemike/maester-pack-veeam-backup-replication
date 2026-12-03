@@ -41,7 +41,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.2015 | Configuration | NoDirectAlignment | Opt-in distinct, explicitly assigned service-class policies compared against per-job retention and schedule settings. |
 | MP.VBR.2016 | Configuration | NoDirectAlignment | Explicitly designated single job has day-based retention and enabled automatic required-weekday schedule. |
 | MP.VBR.3001 | PointInTimeState | EvidenceContribution | Recent restore points for expected protected objects correlated through actual backup/job IDs. |
-| MP.VBR.3002 | PointInTimeState | EvidenceContribution | Latest unambiguous backup-session chain result and cancellation state. |
+| MP.VBR.3002 | PointInTimeState | EvidenceContribution | Latest unambiguous backup result and cancellation state for each API-visible supported job with verified enabled status; known disabled jobs excluded and unknown enablement unresolved. |
 | MP.VBR.3003 | PointInTimeState | NoDirectAlignment | No observed active expected-job backup session exceeds the configured duration. |
 | MP.VBR.3004 | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs): availability, component state and free-space thresholds. |
 | MP.VBR.3005 | PointInTimeState | EvidenceContribution | Age of the last successful server configuration backup. |
@@ -49,7 +49,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.3007 | PointInTimeState | EvidenceContribution | At least one correlated point on each required complete UTC date in a single expected-job history per object; approved default is 14 dates. |
 | MP.VBR.4001 | Configuration | EvidenceContribution | Current configuration-backup encryption flag. |
 | MP.VBR.4010 | Configuration | EvidenceContribution | Current encryption flags for expected supported backup jobs. |
-| MP.VBR.4011 | Configuration | EvidenceContribution | Application-aware processing enablement and explicit application classification. |
+| MP.VBR.4011 | Configuration | EvidenceContribution | Informational application-aware setting and explicitly listed application-job classification for every assessed job; always Investigate, not a compliance requirement. |
 
 ## Benchmark requirements and explicit gaps
 
@@ -199,11 +199,11 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Agent, VMware, HyperV. Operations: `GetAllJobs`, `GetJob`, `GetAllSessions`.
 - **Supporting** — csf: PR.DS-11.
-  - Why this matters: A successful latest backup session supports evidence of backup creation under PR.DS-11; success does not prove that its data can be restored.
+  - Why this matters: A successful latest backup for each verified enabled supported job supports evidence of backup creation under PR.DS-11; success does not prove that its data can be restored.
 - **Supporting** — 800-53: CP-9.
-  - Why this matters: Terminal backup outcomes are operational evidence supporting CP-9 arrangements, not sampled restoration or integrity testing.
+  - Why this matters: Latest backup results are operational evidence supporting CP-9 arrangements, not sampled restoration or integrity testing.
 - **Supporting** — 1339: Regular backup creation.
-  - Why this matters: For applicable OT workloads, a successful session is a limited indicator of regular backup execution. OT testing and operational recovery remain unverified.
+  - Why this matters: For applicable OT workloads, a successful latest backup is a limited indicator of regular backup execution. OT testing and operational recovery remain unverified.
 - Limits: A latest successful backup is not backup integrity, recovery verification, a history success rate or normal restored operations; OT applicability is conditional.
 
 ### MP.VBR.3003
@@ -267,10 +267,10 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Agent, VMware, HyperV. Operations: `GetAllJobs`, `GetJob`.
 - **Supporting** — csf: PR.DS-11.
-  - Why this matters: Application-aware processing and classification are prerequisites for suitable application backups under PR.DS-11; functioning restored services are not tested.
+  - Why this matters: Informational review of application-aware settings may inform suitable backups for known SQL Server or Active Directory workloads under PR.DS-11; workload applicability and functioning restored services are not tested.
 - **Supporting** — 800-53: CP-9.
-  - Why this matters: Application-processing configuration supports CP-9 backup arrangements, but does not prove application consistency, complete dependencies or successful reconstitution.
-- Limits: Configuration and classification are prerequisites only; application consistency, dependency completeness and functioning restored services are not tested.
+  - Why this matters: Application-processing configuration can inform CP-9 backup arrangements for applicable workloads, but does not prove application consistency, complete dependencies or successful reconstitution.
+- Limits: Only known SQL Server or Active Directory workloads merit applicability review; no workload identity is inferred from job type, name or OS. Application consistency, dependency completeness and functioning restored services are not tested.
 
 The companion finding pages point to this packaged document with plain text, not links that may be broken in private HTML reports. Neither the catalog nor the documentation changes evaluator outcomes.
 
