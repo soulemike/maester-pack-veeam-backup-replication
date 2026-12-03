@@ -123,7 +123,9 @@ function ConvertFrom-VbrBestPractices {
     foreach ($item in $Payload.items) {
         if ($item -isnot [System.Collections.IDictionary] -or -not $item.Contains('bestPractice') -or -not $item.Contains('status')) { throw 'VBR.IncompleteSchema' }
     }
-    @{ Data = $Payload.items; Done = $true; Total = $Payload.items.Count; NextState = $null }
+    # Keep the collection envelope intact: an empty items array must not become
+    # null (or an unwrapped scalar) at the transport/evidence boundary.
+    @{ Data = $Payload; Done = $true; Total = $Payload.items.Count; NextState = $null }
 }
 
 function Get-VbrSingletonParameters {

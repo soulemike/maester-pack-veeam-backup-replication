@@ -19,7 +19,7 @@
 - **NIST SP 800-53 — CP-9 (Supporting):** Latest backup results are operational evidence supporting CP-9 arrangements, not sampled restoration or integrity testing. Source version: Revision 5, control catalog Release 5.2.0.
 - **NIST SP 1339: OT Backup Quick Start Guide — Regular backup creation (Supporting):** For applicable OT workloads, a successful latest backup is a limited indicator of regular backup execution. OT testing and operational recovery remain unverified. Source version: Final, 2026-06-17.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

@@ -3,6 +3,7 @@ function Get-VbrControlPolicyText {
     switch ($Control) {
         '1001' { "Build at least **$($Policy.MinimumVersion)** within the qualified VBR 13.1 version family." }
         '1002' { 'Every expected repository is **online** and **not out of date**.' }
+        '1003' { "Veeam-reported Security Analyzer last run completed successfully within **$($Policy.MaximumSecurityAnalyzerAgeHours) hours**; this is run health only, not findings or OS validation. Warning handling: **$($Policy.WarningHandling)**." }
         '2001' { 'Configuration backup is **enabled**.' }
         '2002' { "Keep at least **$($Policy.MinimumConfigurationBackupRestorePoints) configuration-backup restore points**." }
         '2003' {
@@ -32,6 +33,7 @@ function Get-VbrControlPolicyText {
         '4001' { 'Current configuration-backup encryption is **enabled**.' }
         '4010' { 'Current backup-job encryption is **enabled** for every expected job.' }
         '4011' { 'Informational review of each job''s application-aware setting and explicitly listed application classification. For known SQL Server or Active Directory workloads, verify whether application-aware processing is appropriate; it is not mandatory for every job.' }
+        '4020' { 'Review all Veeam-reported Security Analyzer best-practice findings. No finding provides a run identity or timestamp proving association with lastRun; no clean or OS-validated verdict is inferred.' }
     }
 }
 

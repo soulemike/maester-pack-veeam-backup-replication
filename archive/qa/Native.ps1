@@ -131,8 +131,18 @@ function Invoke-VbrNativeValidation {
         # the control dispatch, job normalization, and verdict mapping remain real.
         . (Join-Path $root 'archive/qa/ControlScenarios.ps1')
         $allControlIds = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)}|Sort-Object)
+        $alwaysSkipped = @($classificationCatalog.Controls | Where-Object { $_.Execution -ceq 'AlwaysSkipped' } | ForEach-Object { $_.TestId.Substring('MP.VBR.'.Length) })
+        if($allControlIds.Count -ne 31 -or $alwaysSkipped.Count -ne 7 -or @($allControlIds|Where-Object{$_ -notin $alwaysSkipped}).Count -ne 24){throw 'Native catalog must declare 24 evaluated and 7 always-skipped controls'}
         $matrix = @()
         foreach ($control in $allControlIds) {
+            if ($control -in $alwaysSkipped) {
+                $beforeRequests=& $module {$script:handler.Requests.Count}
+                $skippedControl=Invoke-MtTest -Id "MP.VBR.$control" -Config @{}
+                if($skippedControl.Result -cne 'Skipped' -or (& $module {$script:handler.Requests.Count}) -ne $beforeRequests -or
+                    $skippedControl.ResultDetail.TestResult -notmatch 'Windows|not assessed|Not assessed'){throw "Native $control placeholder must skip without HTTP"}
+                $matrix += [pscustomobject]@{Id="MP.VBR.$control";Expected='Skipped';Result=$skippedControl.Result}
+                continue
+            }
             foreach ($outcome in @('Pass','Fail','Investigate')) {
                 $scenario = Get-VbrControlScenario -Control $control -Outcome $outcome
                 & $module {
@@ -183,11 +193,12 @@ function Invoke-VbrNativeValidation {
                 }
                 $classification=Get-VbrExpectedTestClassification -Catalog $classificationCatalog -TestId $scenario.Id -Root $Bundle
                 if((@($result.Control|Where-Object{$_}) -join ',') -cne ($classification.Control -join ',') -or
-                    (@($result.Tag|Where-Object{$_}) -join ',') -cne ($classification.Tag -join ',') -or $null -ne $result.Benchmark){throw "Native framework evidence classification mismatch: $($scenario.Id)"}
+                    (@($result.Tag|Where-Object{$_}) -join ',') -cne ($classification.Tag -join ',') -or
+                    ($null -ne $result.Benchmark -and -not @($classification.Control).Count)){throw "Native framework evidence classification mismatch: $($scenario.Id)"}
                 $matrix += [pscustomobject]@{ Id = $scenario.Id; Expected = $outcome; Result = $result.Result }
             }
         }
-        if ($matrix.Count -ne (3*$allControlIds.Count) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
+        if ($matrix.Count -ne (3*24+7) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
         $designReports=@()
         foreach($control in @('2014','2015','2016')) {
             $case=Get-VbrControlScenario -Control $control -Outcome Pass
@@ -313,19 +324,22 @@ function Invoke-VbrNativeValidation {
         $fullReportFolder = Join-Path $run 'full-pack-preview'
         $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
         $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
-        if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'Skipped','NotRun','Error').Count) { throw 'Full native report did not execute every control.' }
+        if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'NotRun','Error').Count -or @($fullRows|Where-Object Result -eq 'Skipped').Count -ne 7) { throw 'Full native report did not evaluate 24 controls and skip 7 placeholders.' }
         $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
+        $expectedFull['1003']='Passed';$expectedFull['4020']='Investigate'
+        foreach($id in $alwaysSkipped){$expectedFull[$id]='Skipped'}
         foreach ($row in $fullRows) {
             $key=$row.Id.Substring('MP.VBR.'.Length)
             if(-not $expectedFull.ContainsKey($key)){throw "Missing explicit full-report expectation: $($row.Id)"}
             $expected=$expectedFull[$key]
             if ($row.Result -ne $expected -or $row.Product -ne 'Veeam Backup & Replication' -or -not $row.Area) { throw "Full native report mismatch: $($row.Id)" }
+            if($row.Result -eq 'Skipped'){continue}
             if ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
         }
         $htmlReports = @(Get-ChildItem -LiteralPath $fullReportFolder -Filter '*.html' -File)
         if ($htmlReports.Count -ne 1 -or [IO.File]::ReadAllText($htmlReports[0].FullName) -notmatch 'data:image/svg\+xml;base64,') { throw 'Full native report product icon missing.' }
         $fullEnvelope=Get-Content ([IO.Path]::ChangeExtension($htmlReports[0].FullName,'.json')) -Raw|ConvertFrom-Json
-        if(@($fullEnvelope.Frameworks).Count){throw 'Evidence tags unexpectedly produced framework compliance scoring.'}
+        if(@($fullEnvelope.Frameworks|Where-Object { $_.Name -match 'Host|Windows benchmark|Unassessed' }).Count){throw 'Source-only evidence was presented as a host benchmark.'}
         $preview.Operations.GetJob.guestProcessing.appAwareProcessing.isEnabled = $false
         $preview.Operations.GetAllSessions[0].result.isCanceled = $true
         & $module { param($case) $script:qaScenario = $case } $preview
@@ -412,6 +426,7 @@ function Invoke-VbrNativeValidation {
         $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
         $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
         $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
+        foreach($id in $alwaysSkipped){$expectedMinimum[$id]='Skipped'}
         if($minimumRows.Count -ne $allControlIds.Count){throw 'Native no-config run omitted controls'}
         foreach($row in $minimumRows){
             $key=$row.Id.Substring('MP.VBR.'.Length)
@@ -422,7 +437,7 @@ function Invoke-VbrNativeValidation {
         if($explicit.Result -cne 'Investigate'){throw 'Native Explicit mode without job IDs did not remain Investigate'}
         $minimumReport=@(Get-ChildItem -LiteralPath $minimumFolder -Filter '*.html' -File)[0].FullName
         foreach ($file in Get-ChildItem -Path $run -Recurse -File | Where-Object Extension -In '.json','.html','.md') {
-            if ([IO.File]::ReadAllText($file.FullName) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)') { throw 'Synthetic secret appeared in native artifacts.' }
+            if ([IO.File]::ReadAllText($file.FullName) -match '(SENTINEL|SYNTHETIC)_(ACCESS|REFRESH|PASSWORD)|PRIVATE_FINDING_NOTE_SENTINEL|SECRET_OTHER_NOTE') { throw 'Synthetic secret or Security Analyzer note appeared in native artifacts.' }
         }
         $description = & $module { Get-VbrConnectionDescription | ConvertTo-Json }
         $state = Get-MtConnectionState -Service VBR.RestApi | ConvertTo-Json -Depth 5

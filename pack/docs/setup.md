@@ -54,12 +54,17 @@ configuration. `VBR.ScopeMode` defaults to **All**:
 job, repository-state and protected-object checks discover their API-visible
 supported scope automatically. The example above opts into administrator evidence;
 the connector itself defaults to `OperationalReader` when `Profile` is omitted.
-Both profiles assess without changing VBR and include all **22 controls**. Reader
-mode returns **Investigate** for administrator-only checks without requesting
-their evidence; no account or role is elevated automatically.
+Both profiles assess without changing VBR and include all **31 controls**: 24
+active VBR API checks and seven Windows-host placeholders that always return
+**Skipped**. Reader mode returns **Investigate** for administrator-only checks
+without requesting their evidence; no account or role is elevated automatically.
 Site-specific tagging, service-class and catch-all policies remain unconfigured
-until you supply them. Discovery is not a complete inventory of never-protected
-assets, and incomplete or over-limit collection is not evaluated as a clean pass.
+until you supply them. The analyzer controls read Veeam-reported metadata and
+findings; they do not directly validate Windows settings or establish that the
+operating system is protected. Incomplete or over-limit collection is not
+evaluated as a clean pass. The seven Windows-host placeholders do not collect OS
+evidence, even when Maester runs on Windows VBR; they make no Windows, network, or
+WinRM requests.
 
 ## Upgrades and existing installations
 
@@ -185,6 +190,12 @@ An MFA-enabled human account is not a substitute for this noninteractive REST
 identity. Use the approved account's UPN or `DOMAIN\user` with `Get-Credential`.
 
 Linux appliance identity and service management differ from Windows VBR. Confirm role and service-account requirements with the appliance administrator and the [HMC maintenance guidance](https://helpcenter.veeam.com/docs/vbr/userguide/hmc_perform_maintenance_tasks.html?ver=13). The appliance REST service is `veeamrestapisvc.service`; use HMC Maintenance Tasks / Manage Services as appropriate. Do not follow Windows service-account instructions for a Linux appliance.
+
+VBR roles are not Windows logon or local-administrator permissions. In particular,
+Backup Administrator does not grant Windows access. These checks do not configure
+OS security features, credentials, firewall rules, or remote access. Any future
+host assessment would require a separately implemented and approved OS collector
+with explicit host binding and policy.
 
 ## REST endpoint and TLS
 

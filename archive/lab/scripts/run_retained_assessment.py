@@ -98,6 +98,7 @@ def report_bundle(path, revision=''):
     for directory, glob_pattern in (('helpers','[0-9][0-9].*.ps1'),('tests','Test.MP.VBR.*.ps1'),('catalog','*.json')):
         files += sorted((pack / directory).glob(glob_pattern))
     files += sorted((pack / 'tests').glob('Test.MP.VBR.*.md'))
+    files += sorted((pack / 'tests/frameworks').glob('*.json'))
     files += sorted((pack / 'docs').glob('*.md'))
     files += [pack / 'helpers/assets/veeam-backup-replication.svg', pack / 'helpers/assets/NOTICE.md',
               pack / 'assets/banner.png', pack / 'assets/banner.svg']

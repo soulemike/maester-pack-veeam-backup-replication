@@ -4,6 +4,7 @@ function Get-VbrFindingItemLabel {
     switch ($Control) {
         '1001' { 'Backup server' }
         '1002' { 'Repository availability' }
+        '1003' { 'Veeam Security Analyzer run health' }
         '2001' { 'Configuration backup' }
         '2002' { 'Configuration backup retention' }
         '2003' { 'Configuration backup schedule' }
@@ -24,6 +25,7 @@ function Get-VbrFindingItemLabel {
         '4001' { 'Configuration backup encryption' }
         '4010' { 'Job encryption' }
         '4011' { 'Application-aware processing' }
+        '4020' { 'Veeam-reported Security Analyzer findings' }
         default { 'Expected protection scope' }
     }
 }
@@ -323,6 +325,67 @@ function ConvertTo-VbrJobDesignFinding {
     return $lines -join "`n"
 }
 
+function Format-VbrAnalyzerName {
+    param($Name)
+    if (-not (Test-VbrAnalyzerFindingName $Name)) { return '_Name not verifiable_' }
+    $escaped = [Net.WebUtility]::HtmlEncode($Name.Trim())
+    return [regex]::Replace($escaped, '([\\`*_{}\[\]()+.!|~\-])', '\$1')
+}
+
+function ConvertTo-VbrAnalyzerFinding {
+    param($Verdict, [string]$Control)
+    $lines = [collections.generic.List[string]]::new()
+    $lines.Add('### ' + (Get-VbrFindingItemLabel $Control)); $lines.Add('')
+    $lines.Add('**VEEAM-REPORTED — NOT OS INSTANCE VALIDATED.** Read-only REST source observations; no Windows host configuration was probed.')
+    $lines.Add(''); $lines.Add('**Current state**'); $lines.Add('')
+    $m = $Verdict.Measured
+    if ($Control -eq '1003') {
+        $lines.Add('- Run ID: ' + (Format-VbrReportValue (Get-VbrField $m @('Id'))))
+        foreach ($entry in @(@('CreationTime','Created (UTC)'),@('EndTime','Completed (UTC)'),@('AgeHours','Completion age (hours)'))) {
+            $lines.Add('- '+$entry[1]+': '+(Format-VbrReportValue (Get-VbrField $m @($entry[0]))))
+        }
+        foreach ($field in @('SessionType','State','Result')) {
+            $value=Get-VbrField $m @($field)
+            $safe=if($value -is [string] -and $value -cin @('SecurityComplianceAnalyzer','Stopped','Starting','Stopping','Working','Pausing','Resuming','WaitingTape','Idle','Postprocessing','WaitingRepository','WaitingSlot','ActionRequired','Success','Failed','Warning','None')){$value}else{'_Not verifiable_'}
+            $lines.Add('- '+$field+': '+$safe)
+        }
+        $lines.Add('- Canceled: '+(Format-VbrFindingBoolean (Get-VbrField $m @('Canceled'))))
+        $lines.Add('');$lines.Add('**Required state**');$lines.Add('')
+        $lines.Add('- Completed **Success**, not canceled; completion age no more than **'+(Format-VbrReportValue (Get-VbrField $Verdict @('Threshold')))+' hours**. Warnings follow configured policy.')
+        $lines.Add('- This control evaluates run health only; it does not assess findings or Windows configuration.')
+    } else {
+        $lines.Add('- Source items: '+(Format-VbrReportValue (Get-VbrField $m @('SourceItems')))+'; unique rows: '+(Format-VbrReportValue (Get-VbrField $m @('Unique')))+
+            '; identical duplicates: '+(Format-VbrReportValue (Get-VbrField $m @('Duplicates')))+'; conflicts: '+(Format-VbrReportValue (Get-VbrField $m @('Conflicts')))+
+            '; unresolved: '+(Format-VbrReportValue (Get-VbrField $m @('Unresolved')))+'.')
+        $lines.Add('- Last-run context ID: '+(Format-VbrReportValue (Get-VbrField $m @('RunId')))+'; findings retrieved: '+(Format-VbrReportValue (Get-VbrField $m @('RetrievedAt')))+'.')
+        $lines.Add('- Items lack run identity and timestamps; lastRun is context, not proof of association. A reported OK row is a source observation, never OS validation.')
+        $lines.Add('');$lines.Add('**Required state**');$lines.Add('')
+        $lines.Add('- Review every reported best practice; unresolved, suppressed and conflicting items need investigation. An aggregate clean result cannot be established from this API.')
+        $lines.Add('');$lines.Add('| API check name / ID | Veeam-reported status | Result | Duplicates / conflicts |')
+        $lines.Add('| --- | --- | --- | ---: |')
+        $header=@($lines[$lines.Count-2],$lines[$lines.Count-1])
+        $required='| **Required state** | Review reported findings | No OS-validated Pass | No unresolved conflict |'
+        $lines.Add($required)
+        $count=0
+        foreach($row in @(Get-VbrField $m @('Items'))){
+            if($null -eq $row){continue}
+            if($count -eq 20){$lines.Add('');foreach($h in $header){$lines.Add($h)};$lines.Add($required);$count=0}
+            $id=Get-VbrField $row @('Id')
+            $name=Format-VbrAnalyzerName (Get-VbrField $row @('Name'))
+            $identifier=if(Test-VbrGuid $id){'`'+$id+'`'}else{'_Invalid or missing ID; source index '+(Format-VbrReportValue (Get-VbrField $row @('SourceIndex')))+'_'}
+            $status=Get-VbrField $row @('ReportedStatus')
+            if($status -isnot [string] -or $status -cnotmatch '\A(?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None|Unknown|Conflict: (?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None)(?:, (?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None))*)\z'){$status='Unknown'}
+            $marker=switch(Get-VbrField $row @('ItemStatus')){'Fail'{'❌ Veeam-reported violation'}'Pass'{'✅ Veeam-reported OK'}default{'🔎 Investigate'}}
+            $dup=Format-VbrReportValue (Get-VbrField $row @('DuplicateCount'))
+            $conflict=if((Get-VbrField $row @('Conflict')) -eq $true){'Conflict'}else{'None'}
+            $lines.Add('| '+$name+' ('+$identifier+') | '+$status+' | '+$marker+' | '+$dup+' / '+$conflict+' |')
+            $count++
+        }
+    }
+    if($Verdict.Status -ne 'Pass'){$lines.Add('');$lines.Add('**Explanation:** '+(Get-VbrFindingUsefulReason $Verdict.Reason))}
+    return ($lines -join "`n")
+}
+
 function ConvertTo-VbrMultiFindingTable {
     param([string]$Control,[object[]]$Rows,$Verdict,$Names)
     $policy=Get-VbrField $Verdict @('Policy')
@@ -462,6 +525,7 @@ function ConvertTo-VbrReadableFindingCore {
     param([Parameter(Mandatory)]$Verdict)
     $control = [string](Get-VbrField $Verdict @('Control'))
     $names = Get-VbrField $Verdict @('JobNames')
+    if ($control -in @('1003','4020')) { return ConvertTo-VbrAnalyzerFinding $Verdict $control }
     if ($control -in @('2014','2015','2016')) { return ConvertTo-VbrJobDesignFinding $control $Verdict $names }
     $rows = [collections.generic.List[object]]::new()
     $displayed = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -499,6 +563,7 @@ function ConvertTo-VbrReadableFindingCore {
 function ConvertTo-VbrReadableFinding {
     param([Parameter(Mandatory)]$Verdict)
     $finding = ConvertTo-VbrReadableFindingCore $Verdict
+    $finding += "`n`n**Framework scope:** Native Control references, where present, describe limited evidence contributions only—not full framework coverage, compliance or certification. Unassessed requirements remain outside the mapped-test results. See the pack's docs/coverage.md."
     $scope = Get-VbrField $Verdict @('ScopeDisclosure')
     if (-not $scope) { return $finding }
     $lines = [collections.generic.List[string]]::new()

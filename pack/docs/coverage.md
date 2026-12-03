@@ -4,12 +4,14 @@ Generated from packaged `catalog/coverage.json` and `catalog/permissions.json`. 
 
 Framework evidence contributions and documented upstream reporting overlap; not certification, control equivalence, or an inventory completeness assessment.
 
-This crosswalk documents evidence contributions, not compliance or certification. A **Passed** VBR test proves only its named rule, not a benchmark outcome. This use of coverage is distinct from protected-asset inventory completeness. Controls 3006 and 3007 add listed-point quantity and explicitly configured complete-UTC-date coverage; they do not establish usable restores or independent copies. No live environment changes are introduced by this revision.
+This crosswalk documents evidence contributions, not compliance or certification. A **Passed** VBR test proves only its named rule, not a benchmark outcome. Native framework results and any percentages include only the mapped subset; they are not full framework compliance or evidence that unmapped gaps passed. This use of coverage is distinct from protected-asset inventory completeness. Controls 3006 and 3007 add listed-point quantity and explicitly configured complete-UTC-date coverage; they do not establish usable restores or independent copies. No live environment changes are introduced by this revision.
 
 - **Partial:** observes selected configuration attributes relevant to a requirement; the rest remains unverified.
 - **Supporting:** observes a prerequisite or operational indicator, not the requirement itself.
 - **NotAssessed:** required evidence is not collected; never infer a pass.
 - **NoDirectAlignment:** the VBR control remains useful but has no defensible direct match in this selected crosswalk.
+
+Seven Windows-host placeholders (5010–5016) always skip: no OS instance is inspected and none can pass. Their planned relationships are NotAssessed design metadata, not native Control mappings, scored evidence or executed checks. Analyzer 1003 and 4020 use only Veeam-reported API results at collection time; neither independently validates host or benchmark state.
 
 ## Source and version boundaries
 
@@ -26,36 +28,46 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 
 ## Current control evidence
 
-| Test | Evidence kind | Alignment | Observed evidence |
-| --- | --- | --- | --- |
-| MP.VBR.1001 | PointInTimeState | NoDirectAlignment | Configured minimum-build comparison within the qualified VBR version family. |
-| MP.VBR.1002 | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs) are online and current. |
-| MP.VBR.2001 | Configuration | EvidenceContribution | Server configuration-backup enablement. |
-| MP.VBR.2002 | Configuration | EvidenceContribution | Configured server configuration-backup restore-point retention. |
-| MP.VBR.2003 | Configuration | EvidenceContribution | Enabled configuration-backup schedule covers configured required weekdays. |
-| MP.VBR.2010 | Configuration | EvidenceContribution | Expected supported jobs meet configured day-based retention. |
-| MP.VBR.2011 | Configuration | EvidenceContribution | Expected supported jobs meet configured restore-point-count retention. |
-| MP.VBR.2012 | Configuration | EvidenceContribution | Expected supported jobs are enabled, automatic and scheduled on required weekdays. |
-| MP.VBR.2013 | Configuration | EvidenceContribution | Backup health-check configuration is enabled. |
-| MP.VBR.2014 | Configuration | NoDirectAlignment | Opt-in preference compares VMware and Hyper-V Tag inclusion with explicit VM/template inclusion in selected job configurations; legacy opt-in remains VMware-only. |
-| MP.VBR.2015 | Configuration | NoDirectAlignment | Opt-in distinct, explicitly assigned service-class policies compared against per-job retention and schedule settings. |
-| MP.VBR.2016 | Configuration | NoDirectAlignment | Explicitly designated single job has day-based retention and enabled automatic required-weekday schedule. |
-| MP.VBR.3001 | PointInTimeState | EvidenceContribution | Recent restore points for expected protected objects correlated through actual backup/job IDs. |
-| MP.VBR.3002 | PointInTimeState | EvidenceContribution | Latest unambiguous backup result and cancellation state for each API-visible supported job with verified enabled status; known disabled jobs excluded and unknown enablement unresolved. |
-| MP.VBR.3003 | PointInTimeState | NoDirectAlignment | No observed active expected-job backup session exceeds the configured duration. |
-| MP.VBR.3004 | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs): availability, component state and free-space thresholds. |
-| MP.VBR.3005 | PointInTimeState | EvidenceContribution | Age of the last successful server configuration backup. |
-| MP.VBR.3006 | PointInTimeState | EvidenceContribution | Unique API-listed restore-point quantity in one correlated expected-job history for each expected protected object. |
-| MP.VBR.3007 | PointInTimeState | EvidenceContribution | At least one correlated point on each required complete UTC date in a single expected-job history per object; approved default is 14 dates. |
-| MP.VBR.4001 | Configuration | EvidenceContribution | Current configuration-backup encryption flag. |
-| MP.VBR.4010 | Configuration | EvidenceContribution | Current encryption flags for expected supported backup jobs. |
-| MP.VBR.4011 | Configuration | EvidenceContribution | Informational application-aware setting and explicitly listed application-job classification for every assessed job; always Investigate, not a compliance requirement. |
+| Test | Execution | Evidence kind | Alignment | Observed evidence |
+| --- | --- | --- | --- | --- |
+| MP.VBR.1001 | Active | PointInTimeState | NoDirectAlignment | Configured minimum-build comparison within the qualified VBR version family. |
+| MP.VBR.1002 | Active | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs) are online and current. |
+| MP.VBR.1003 | Active | PointInTimeState | NoDirectAlignment | API-reported security analyzer session recency and terminal run health at a collection point in time. |
+| MP.VBR.2001 | Active | Configuration | EvidenceContribution | Server configuration-backup enablement. |
+| MP.VBR.2002 | Active | Configuration | EvidenceContribution | Configured server configuration-backup restore-point retention. |
+| MP.VBR.2003 | Active | Configuration | EvidenceContribution | Enabled configuration-backup schedule covers configured required weekdays. |
+| MP.VBR.2010 | Active | Configuration | EvidenceContribution | Expected supported jobs meet configured day-based retention. |
+| MP.VBR.2011 | Active | Configuration | EvidenceContribution | Expected supported jobs meet configured restore-point-count retention. |
+| MP.VBR.2012 | Active | Configuration | EvidenceContribution | Expected supported jobs are enabled, automatic and scheduled on required weekdays. |
+| MP.VBR.2013 | Active | Configuration | EvidenceContribution | Backup health-check configuration is enabled. |
+| MP.VBR.2014 | Active | Configuration | NoDirectAlignment | Opt-in preference compares VMware and Hyper-V Tag inclusion with explicit VM/template inclusion in selected job configurations; legacy opt-in remains VMware-only. |
+| MP.VBR.2015 | Active | Configuration | NoDirectAlignment | Opt-in distinct, explicitly assigned service-class policies compared against per-job retention and schedule settings. |
+| MP.VBR.2016 | Active | Configuration | NoDirectAlignment | Explicitly designated single job has day-based retention and enabled automatic required-weekday schedule. |
+| MP.VBR.3001 | Active | PointInTimeState | EvidenceContribution | Recent restore points for expected protected objects correlated through actual backup/job IDs. |
+| MP.VBR.3002 | Active | PointInTimeState | EvidenceContribution | Latest unambiguous backup result and cancellation state for each API-visible supported job with verified enabled status; known disabled jobs excluded and unknown enablement unresolved. |
+| MP.VBR.3003 | Active | PointInTimeState | NoDirectAlignment | No observed active expected-job backup session exceeds the configured duration. |
+| MP.VBR.3004 | Active | PointInTimeState | NoDirectAlignment | API-visible repository state records (or explicitly selected IDs): availability, component state and free-space thresholds. |
+| MP.VBR.3005 | Active | PointInTimeState | EvidenceContribution | Age of the last successful server configuration backup. |
+| MP.VBR.3006 | Active | PointInTimeState | EvidenceContribution | Unique API-listed restore-point quantity in one correlated expected-job history for each expected protected object. |
+| MP.VBR.3007 | Active | PointInTimeState | EvidenceContribution | At least one correlated point on each required complete UTC date in a single expected-job history per object; approved default is 14 dates. |
+| MP.VBR.4001 | Active | Configuration | EvidenceContribution | Current configuration-backup encryption flag. |
+| MP.VBR.4010 | Active | Configuration | EvidenceContribution | Current encryption flags for expected supported backup jobs. |
+| MP.VBR.4011 | Active | Configuration | EvidenceContribution | Informational application-aware setting and explicitly listed application-job classification for every assessed job; always Investigate, not a compliance requirement. |
+| MP.VBR.4020 | Active | PointInTimeState | NoDirectAlignment | API-reported best-practices analyzer results reviewed as an aggregate, including unresolved, missing or suppressed reporting states. |
+| MP.VBR.5010 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned WDigest registry and effective OS instance validation; no Windows host inspected. |
+| MP.VBR.5011 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned LSA protected-process runtime validation; no Windows host inspected. |
+| MP.VBR.5012 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned Credential Guard runtime validation; no Windows host inspected. |
+| MP.VBR.5013 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned effective SMB server, client and share configuration validation; no Windows host inspected. |
+| MP.VBR.5014 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned effective Windows Firewall profile and inbound-rule scope validation; no Windows host inspected. |
+| MP.VBR.5015 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned Microsoft Defender runtime status and exclusion or approved alternative validation; no Windows host inspected. |
+| MP.VBR.5016 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned local Administrators membership and approved allowlist validation; no Windows host inspected. |
 
 ## Benchmark requirements and explicit gaps
 
 | Source | Reference | Assessment | Evidence limit / missing evidence |
 | --- | --- | --- | --- |
 | csf | PR.DS-11 | **Partial** | Only selected backup configuration and point-in-time operational evidence are observed. Complete coverage, protection, maintained copies and tested recovery are not established. |
+| csf | PR.PS-01 | **NotAssessed** | Effective Windows host configuration, runtime protection and approved policy for the actual VBR server; no OS instance is inspected. |
 | csf | RC.RP-03 | **NotAssessed** | Actual pre-restoration integrity verification tied to selected restoration assets. |
 | csf | RC.RP-05 | **NotAssessed** | Restored-asset integrity, application/service validation and confirmation of normal operations. |
 | 800-53 | CP-9 | **Partial** | Selected VBR backup configuration and outcomes only; organization-defined coverage, objectives, procedures and all backup protection requirements remain outside scope. |
@@ -68,6 +80,10 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | 800-53 | CP-10 | **NotAssessed** | Executed recovery/reconstitution, application dependencies and approved RTO/RPO measurements. |
 | 800-53 | CP-4 | **NotAssessed** | Approved contingency-plan exercises and documented outcomes. |
 | 800-53 | SC-13 | **NotAssessed** | Organization-approved cryptographic uses, algorithms, validation and key-management evidence. |
+| 800-53 | CM-6 | **NotAssessed** | Approved Windows configuration baseline and effective host settings, including registry, services and SMB configuration. |
+| 800-53 | SC-7 | **NotAssessed** | Effective Windows Firewall profiles, inbound rules, network scope and approved boundary policy. |
+| 800-53 | SI-3 | **NotAssessed** | Effective Microsoft Defender runtime protection and exclusions or an approved alternative, with applicable policy and monitoring evidence. |
+| 800-53 | AC-6 | **NotAssessed** | Actual local Administrators membership compared with an authorized host-specific allowlist and effective access review. |
 | 800-209 | Section 4.2: Data Protection | **Partial** | Topic-level contribution from selected configuration only, not a recommendation-by-recommendation assessment. Organizational protection procedures and recovery tests remain unobserved. |
 | 800-209 | Section 4.7: Isolation | **NotAssessed** | Effective access isolation, independent cyber-recovery copies and immutable-storage configuration/retention evidence. |
 | 800-209 | Section 4.8: Restoration Assurance | **NotAssessed** | Complete recovery dependencies, actual restoration results, copy health and recovery objectives. |
@@ -97,6 +113,11 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Common. Operations: `GetAllRepositoriesStates`, `GetAllRepositories`.
 - **NoDirectAlignment:** API-visible state records are not a complete logical repository inventory; availability does not establish copy independence or recovery assurance.
+
+### MP.VBR.1003
+
+- Workloads: Server. Operations: `GetSecurityAnalyzerSession`.
+- **NoDirectAlignment:** Veeam-reported analyzer run health and age do not validate individual Windows settings, OS instance state or benchmark requirements.
 
 ### MP.VBR.2001
 
@@ -272,8 +293,55 @@ Restore-point count is not independent-copy count. Repository availability/free 
   - Why this matters: Application-processing configuration can inform CP-9 backup arrangements for applicable workloads, but does not prove application consistency, complete dependencies or successful reconstitution.
 - Limits: Only known SQL Server or Active Directory workloads merit applicability review; no workload identity is inferred from job type, name or OS. Application consistency, dependency completeness and functioning restored services are not tested.
 
+### MP.VBR.4020
+
+- Workloads: Server. Operations: `GetSecurityAnalyzerSession`, `GetBestPracticesComplianceResult`.
+- **NoDirectAlignment:** Aggregate Veeam-reported analyzer results are not independently verified Windows or benchmark evidence; they do not prove OS state or per-practice control equivalence.
+
+### MP.VBR.5010
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** csf: PR.PS-01; 800-53: CM-6.
+
+### MP.VBR.5011
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** csf: PR.PS-01; 800-53: CM-6.
+
+### MP.VBR.5012
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** csf: PR.PS-01; 800-53: CM-6.
+
+### MP.VBR.5013
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** csf: PR.PS-01; 800-53: CM-6.
+
+### MP.VBR.5014
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** 800-53: SC-7.
+
+### MP.VBR.5015
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** 800-53: SI-3.
+
+### MP.VBR.5016
+
+- Workloads: WindowsHost. Operations: .
+- **NoDirectAlignment:** No effective OS evidence is collected or assessed.
+- **NotAssessed planned relationships only (no executed evidence or native Control):** 800-53: AC-6.
+
 The companion finding pages point to this packaged document with plain text, not links that may be broken in private HTML reports. Neither the catalog nor the documentation changes evaluator outcomes.
 
-Finding tags identify the framework, source version, evidence reference and alignment strength. Published section/topic references use local whitespace-free tokens, not invented official control IDs. Native scoring controls are intentionally unpopulated: evidence alignment is not a requirements-met percentage or benchmark verdict.
+Finding tags identify the framework, source version, evidence reference and alignment strength. Published section/topic references use local whitespace-free tokens, not invented official control IDs. Native Control references only identify current partial or supporting evidence; native framework results and percentages cover mapped tests only, never benchmark compliance or unmapped requirements. Planned host relationships are excluded from native Controls.
 
 Controls 3001, 3006 and 3007 assess at most 100 case-insensitively deduplicated protected-object IDs. Exceeding that scope is Investigate, not truncated coverage. Combined restore-point collection is capped at 100,000 records per control to bound retained memory; exceeding that budget is Error, never partial coverage.

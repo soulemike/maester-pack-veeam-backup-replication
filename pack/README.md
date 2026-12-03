@@ -2,7 +2,7 @@
 
 ![Veeam Backup & Replication — Security checks for stronger resilience](assets/banner.png)
 
-Read-only community Maester Pack with **22 controls**. Not affiliated with or
+Read-only community Maester Pack with **31 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
 ## 1. Prepare
@@ -25,9 +25,11 @@ for the reader alternative and safeguards.
 
 If `Profile` is omitted, the connector defaults to **OperationalReader**, intended
 for a Veeam account with **Backup Viewer**. Both profiles assess without changing
-VBR and include all 22 controls; reader mode returns **Investigate** for
-administrator-only evidence. Administrator mode does not guarantee conclusive
-results: site-specific policy and sufficient evidence are still required.
+VBR and include all 31 controls: 24 active VBR API checks and seven Windows-host
+placeholders that always return **Skipped**. Reader mode returns **Investigate**
+for administrator-only evidence. Administrator mode does not guarantee
+conclusive results: site-specific policy and sufficient evidence are still
+required.
 
 ```powershell
 # Install the latest stable Maester and the VBR checks.
@@ -87,6 +89,8 @@ repeat on long tables.
 - **Passed:** the assessed items meet this rule.
 - **Failed:** known evidence is below policy.
 - **Investigate:** advisory review is needed, a site-specific policy is missing, discovery/evidence is incomplete, or administrator access is needed.
+- **Skipped:** this Windows-host validation placeholder is not implemented and
+  collected no operating-system evidence. Skipped is not a pass or compliance evidence.
 - **Error:** collection or execution failed; use [troubleshooting](docs/troubleshooting.md).
 
 The report identifies its discovered scope and any excluded or unresolved
@@ -94,6 +98,9 @@ objects. Assets never backed up may not be discoverable through these API reads.
 Passing a rule is not proof that every organizational asset is protected or that
 a restore will succeed. Reader mode still Investigates administrator-only checks;
 tagging preference, service classes and a catch-all job need explicit site policy.
+The Veeam-reported analyzer findings are not direct validation of Windows settings.
+The seven host-validation placeholders do not assess the Windows VBR server or any
+other host; no OS collector or automatic remote access is used.
 
 4011 is an **Info-severity advisory** and always Investigates application-aware
 applicability; it is not a blanket requirement for every job. 3002 checks each

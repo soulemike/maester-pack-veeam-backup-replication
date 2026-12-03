@@ -1,5 +1,5 @@
 function InvokeVbrControlMatrixTests {
-    $controls=@(Get-ChildItem "$PSScriptRoot/../../../pack/tests" -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)})
+    $controls=@(Get-ChildItem "$PSScriptRoot/../../../pack/tests" -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)}|Where-Object{$_ -notin @('5010','5011','5012','5013','5014','5015','5016')})
     $cases = foreach ($control in $controls) {
         foreach ($outcome in @('Pass','Fail','Investigate')) { @{ Control = $control; Outcome = $outcome } }
     }
@@ -11,6 +11,7 @@ function InvokeVbrControlMatrixTests {
             . "$PSScriptRoot/../../../pack/helpers/10.Transport.ps1"
             . "$PSScriptRoot/../../../pack/helpers/25.Inventory.ps1"
             . "$PSScriptRoot/../../../pack/helpers/26.AssessmentScope.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/27.SecurityAnalyzer.ps1"
             . "$PSScriptRoot/../../../pack/helpers/30.Controls.ps1"
             . "$PSScriptRoot/../../../pack/helpers/35.Reporting.ps1"
             . "$PSScriptRoot/../../../pack/helpers/36.Presentation.ps1"
@@ -44,7 +45,80 @@ function InvokeVbrControlMatrixTests {
             }
             $script:details | Should -HaveCount 1
             $script:details[0].Investigate | Should -Be ($script:scenario.ExpectedStatus -eq 'Investigate')
-            $script:details[0].Result | Should -Not -Match 'SENTINEL_|\\bAccessToken\\b'
+            $script:details[0].Result | Should -Not -Match 'SENTINEL_|PRIVATE_FINDING_NOTE_SENTINEL|SECRET_OTHER_NOTE|\\bAccessToken\\b'
+        }
+        It 'never collects 1003 with nonpositive age policy and does not confuse a successful run with clean findings' {
+            $script:scenario=Get-VbrControlScenario 1003 Pass
+            (Invoke-VbrNativeControl 1003 @{MaximumSecurityAnalyzerAgeHours=0})|Should -BeNullOrEmpty
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
+            (Test-VbrAnalyzerHealth $script:scenario.Operations.GetSecurityAnalyzerSession 48).Status|Should -Be 'Pass'
+            $script:scenario.Operations.GetSecurityAnalyzerSession.result.isCanceled=$null
+            (Test-VbrAnalyzerHealth $script:scenario.Operations.GetSecurityAnalyzerSession 48).Status|Should -Be 'Investigate'
+            $script:scenario.Operations.GetSecurityAnalyzerSession.result.isCanceled=$false
+            $script:scenario.Operations.GetSecurityAnalyzerSession.id='00000000-0000-0000-0000-000000000000'
+            (Test-VbrAnalyzerHealth $script:scenario.Operations.GetSecurityAnalyzerSession 48).Status|Should -Be 'Investigate'
+        }
+        It 'reads 4020 in uncached before/findings/after order and never promotes all OK to aggregate Pass' {
+            $script:scenario=Get-VbrControlScenario 4020 Pass
+            (Invoke-VbrNativeControl 4020 $script:scenario.Policy)|Should -BeNullOrEmpty
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 2 -ParameterFilter{$OperationId -eq 'GetSecurityAnalyzerSession' -and $BypassCache}
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetBestPracticesComplianceResult' -and $BypassCache}
+        }
+        It 'normalizes 4020 duplicate GUIDs, preserves different GUIDs with same name and quarantines conflicts and malformed values' {
+            $s=Get-VbrControlScenario 4020 Fail
+            $original=$s.Operations.GetBestPracticesComplianceResult.items[0]
+            $duplicate=[ordered]@{id=$original.id.ToUpperInvariant();bestPractice='Synthetic   Windows setting';status='Violation';note=$original.note}
+            $other=[ordered]@{id='cccccccc-cccc-cccc-cccc-cccccccccccc';bestPractice=$original.bestPractice;status='OK';note='secret second note'}
+            $s.Operations.GetBestPracticesComplianceResult.items=@($original,$duplicate,$other)
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Fail';$v.Measured.SourceItems|Should -Be 3;$v.Measured.Unique|Should -Be 2
+            $v.Measured.Duplicates|Should -Be 1
+            ($v|ConvertTo-Json -Depth 10)|Should -Not -Match 'PRIVATE_FINDING_NOTE_SENTINEL|secret second note'
+            $s.Operations.GetBestPracticesComplianceResult.items=@($original,([ordered]@{id=$original.id;bestPractice=$original.bestPractice;status='Suppressed';note='secret third note'}))
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Investigate';$v.Measured.Conflicts|Should -Be 1;$v.Measured.Items[0].ItemStatus|Should -Be 'Investigate'
+            $s.Operations.GetBestPracticesComplianceResult.items=@($original,([ordered]@{id=$original.id;bestPractice=$original.bestPractice;status='violation';note=$null}))
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Investigate';$v.Measured.Unresolved|Should -Be 1
+        }
+        It 'does not fail 4020 for a violation when the last run is unstable or failed' {
+            $s=Get-VbrControlScenario 4020 Fail
+            $after=Get-VbrControlScenario 4020 Fail
+            $after.Operations.GetSecurityAnalyzerSession.id='dddddddd-dddd-dddd-dddd-dddddddddddd'
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $after.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Investigate';$v.Measured.Items[0].ItemStatus|Should -Be 'Investigate'
+            $s.Operations.GetSecurityAnalyzerSession.result.result='Failed'
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Investigate'
+        }
+        It 'accepts the pinned flat best-practice model and retains source order across unresolved rows' {
+            $s=Get-VbrControlScenario 4020 Fail
+            $s.Operations.GetBestPracticesComplianceResult.items=@(
+                ([ordered]@{id='00000000-0000-0000-0000-000000000000';bestPractice='Missing identity';status='OK';note=$null}),
+                ([ordered]@{id='1f8b6d34-9e02-47c5-a3d7-5b9c0e4f8a12';bestPractice='Immutable backups are used for the backup repositories';status='Violation';note='PRIVATE_FLAT_NOTE'}),
+                ([ordered]@{id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';bestPractice=[ordered]@{id='cccccccc-cccc-cccc-cccc-cccccccccccc';name='Nested wrong model'};status='OK';note=''})
+            )
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Status|Should -Be 'Fail'
+            @($v.Measured.Items|ForEach-Object SourceIndex) | Should -Be @(0,1,2)
+            $v.Measured.Items[0].ItemStatus|Should -Be 'Investigate'
+            $v.Measured.Items[1].Id|Should -Be '1f8b6d34-9e02-47c5-a3d7-5b9c0e4f8a12'
+            $v.Measured.Items[1].Name|Should -Be 'Immutable backups are used for the backup repositories'
+            $v.Measured.Items[1].ItemStatus|Should -Be 'Fail'
+            $v.Measured.Items[2].ItemStatus|Should -Be 'Investigate'
+            ($v|ConvertTo-Json -Depth 10)|Should -Not -Match 'PRIVATE_FLAT_NOTE|Nested wrong model'
+        }
+        It 'treats absent and null optional notes alike but never merges a different empty-string note' {
+            $s=Get-VbrControlScenario 4020 Pass
+            $first=[ordered]@{id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';bestPractice='Synthetic check';status='OK'}
+            $nullNote=[ordered]@{id=$first.id;bestPractice=$first.bestPractice;status='OK';note=$null}
+            $emptyNote=[ordered]@{id=$first.id;bestPractice=$first.bestPractice;status='OK';note=''}
+            $s.Operations.GetBestPracticesComplianceResult.items=@($first,$nullNote)
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Measured.Duplicates|Should -Be 1;$v.Measured.Conflicts|Should -Be 0;$v.Status|Should -Be 'Investigate'
+            $s.Operations.GetBestPracticesComplianceResult.items=@($first,$emptyNote)
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $v.Measured.Duplicates|Should -Be 0;$v.Measured.Conflicts|Should -Be 1
         }
         It 'does not collect on an unconfigured or malformed catch-all designation' {
             $script:scenario=Get-VbrControlScenario 2016 Pass

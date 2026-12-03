@@ -8,6 +8,7 @@ All assessment operations below are GET reads. Backup Administrator is neverthel
 | --- | --- | --- | --- |
 | MP.VBR.1001 | ComprehensiveAdministrator | GetServerInfo (`/api/v1/serverInfo`) | Configured VBR origin; installation ID/build |
 | MP.VBR.1002 | OperationalReader | GetAllRepositoriesStates (`/api/v1/backupInfrastructure/repositories/states`)<br>GetAllRepositories (`/api/v1/backupInfrastructure/repositories`) | All: complete API-visible repository state IDs; explicit nonempty ExpectedRepositoryIds override. Repository names matched by ID only. |
+| MP.VBR.1003 | ComprehensiveAdministrator | GetSecurityAnalyzerSession (`/api/v1/securityAnalyzer/lastRun`) | Veeam-reported analyzer run health and recency only; no Windows OS instance inspected or benchmark validation. |
 | MP.VBR.2001 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Server configuration backup |
 | MP.VBR.2002 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Server configuration backup |
 | MP.VBR.2003 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Server configuration backup |
@@ -28,6 +29,14 @@ All assessment operations below are GET reads. Backup Administrator is neverthel
 | MP.VBR.4001 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Configuration backup encryption setting |
 | MP.VBR.4010 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported jobs; explicit nonempty IDs override; current job encryption setting |
 | MP.VBR.4011 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported jobs; explicit nonempty ExpectedJobIds override; informational application-aware review always Investigate. Report explicit ClassifiedApplicationJobIds and typed setting; only known SQL Server or Active Directory workload applicability is advised, never inferred. |
+| MP.VBR.4020 | ComprehensiveAdministrator | GetSecurityAnalyzerSession (`/api/v1/securityAnalyzer/lastRun`)<br>GetBestPracticesComplianceResult (`/api/v1/securityAnalyzer/bestPractices`) | Aggregate Veeam-reported best-practices results only; no per-Windows-practice or OS validation. |
+| MP.VBR.5010 | ComprehensiveAdministrator |  | Always skipped: WDigest host validation not implemented; no OS instance inspected. |
+| MP.VBR.5011 | ComprehensiveAdministrator |  | Always skipped: LSA protected-process runtime validation not implemented; no OS instance inspected. |
+| MP.VBR.5012 | ComprehensiveAdministrator |  | Always skipped: Credential Guard runtime validation not implemented; no OS instance inspected. |
+| MP.VBR.5013 | ComprehensiveAdministrator |  | Always skipped: effective SMB configuration validation not implemented; no OS instance inspected. |
+| MP.VBR.5014 | ComprehensiveAdministrator |  | Always skipped: effective Windows Firewall validation not implemented; no OS instance inspected. |
+| MP.VBR.5015 | ComprehensiveAdministrator |  | Always skipped: Defender or approved alternative validation not implemented; no OS instance inspected. |
+| MP.VBR.5016 | ComprehensiveAdministrator |  | Always skipped: local Administrators allowlist validation not implemented; no OS instance inspected. |
 
 OperationalReader maps to documented Backup Viewer access for these common reads. ComprehensiveAdministrator maps to Backup Administrator. These are pack profile labels. Neither profile nor permission metadata is a substitute for live object-visibility verification.
 

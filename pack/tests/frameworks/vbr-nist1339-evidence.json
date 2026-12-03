@@ -1,0 +1,36 @@
+{
+  "Framework": "vbr-nist1339-evidence",
+  "Name": "VBR evidence contributions — not full NIST SP 1339: OT Backup Quick Start Guide compliance",
+  "Version": "Final, 2026-06-17",
+  "Url": "https://csrc.nist.gov/pubs/sp/1339/final",
+  "Requirements": [
+    {
+      "Id": "ot-regular-backups",
+      "AssessmentScope": "Partial evidence only — not benchmark compliance",
+      "Limitations": "OT applicability must be established by the organization. VBR schedule and execution evidence alone do not cover all OT assets or recovery procedures. This is a topic reference, not a numbered control.",
+      "MissingEvidence": "Other required benchmark and organizational evidence remains outside these selected tests.",
+      "WhyThisMatters": "Selected VBR evidence can contribute to review, but cannot establish the complete requirement."
+    },
+    {
+      "Id": "ot-backup-testing",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "OT backup test execution and documented results.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "ot-exercises",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "OT recovery exercises, operational validation and documented review.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "ot-change-management",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Backup integration with approved OT change-management processes.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    }
+  ]
+}

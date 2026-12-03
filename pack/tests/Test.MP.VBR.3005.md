@@ -19,7 +19,7 @@
 - **NIST SP 800-53 — CP-9 (Supporting):** Recent configuration-backup success supports backup-infrastructure recovery arrangements under CP-9, not complete system recovery. Source version: Revision 5, control catalog Release 5.2.0.
 - **NIST SP 1339: OT Backup Quick Start Guide — Regular backup creation (Supporting):** For applicable OT infrastructure, recent configuration-backup success supports the regular-backup topic only; change management and exercises remain separate. Source version: Final, 2026-06-17.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

@@ -658,7 +658,7 @@ function Invoke-VbrNativeControl {
             MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20; MinimumRetentionDays = 14
             MinimumRestorePoints = 14; ClassifiedApplicationJobIds = @(); ExpectedProtectedObjectIds = @()
             MaximumRestorePointAgeHours = 26; MinimumAvailableRestorePoints = 14; RequiredRecoveryDays = 14
-            MaximumRunningSessionHours = 12; WarningHandling = 'Investigate'
+             MaximumRunningSessionHours = 12; MaximumSecurityAnalyzerAgeHours = 48; WarningHandling = 'Investigate'
              RequiredConfigurationBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
              RequiredJobBackupDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')
               PreferredVmwareAssignment = 'Unconfigured'; PreferredHypervisorAssignment = ''; ServiceClassPolicyJson = ''
@@ -667,6 +667,19 @@ function Invoke-VbrNativeControl {
         if (-not $mode) { $v = New-VbrVerdict Investigate 'Scope mode must be All or Explicit.' }
         else {
         switch ($Control) {
+            '1003' {
+                if ($Policy.MaximumSecurityAnalyzerAgeHours -isnot [int] -or $Policy.MaximumSecurityAnalyzerAgeHours -le 0) {
+                    $v = New-VbrVerdict Investigate 'Security Analyzer age policy must be a positive whole number; no request was sent.'; break
+                }
+                $data = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
+                $v = Test-VbrAnalyzerHealth $data.Data $Policy.MaximumSecurityAnalyzerAgeHours $Policy.WarningHandling
+            }
+            '4020' {
+                $before = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
+                $findings = Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache
+                $after = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
+                $v = Test-VbrAnalyzerFindings $before.Data $findings.Data $after.Data -RetrievedAt (Get-VbrTimestamp $findings.AcquiredAt)
+            }
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }
             { $_ -in @('2001','2002','2003','3005','4001') } {
                 $data = Get-VbrAssessmentEvidence 'GetConfigBackupOptions'

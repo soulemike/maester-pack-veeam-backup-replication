@@ -72,6 +72,41 @@ Avoid `SkipCertificateCheck` for normal operation: it disables server identity v
 - **3006 / 3007:** the default requires at least 14 actual listed points and 14 complete UTC dates before today, respectively. These are separate site-policy thresholds. Veeam's ordinary default for new jobs is 7 days; it is not equivalent to 14 restore points or the pack's 14-date window. Explicitly setting `RequiredRecoveryDays` to zero opts out and produces Investigate; use only when the policy owner approves the exception.
 - **2011:** VBR 13 uses point-based retention for existing legacy jobs but deprecates it for new jobs. A day-based setting is not converted to a point count; assess the applicable retention mode rather than changing units to force a pass.
 
+## Analyzer controls (1003 and 4020)
+
+These checks report Veeam Security & Compliance Analyzer metadata and findings;
+they do not validate Windows operating-system settings directly. Both require
+administrator-profile evidence. A missing required response key or failed HTTP
+request, including 404, is **Error**; do not interpret it as no analyzer run or
+an empty clean result. Verify the VBR endpoint, permissions, and supported API
+response with the VBR administrator.
+
+- **1003:** A recent `Success` result with typed `IsCanceled = false` reports run
+  health, not an absence of findings. Failed, canceled, or older-than-policy
+  metadata fails; the 48-hour default is site policy, not a vendor standard.
+  `Warning` follows `VBR.WarningHandling` (default **Investigate**). Missing or
+  invalid metadata investigates.
+- **4020:** Findings have no run ID or timestamp. The test brackets the findings
+  read with `LastRun` reads, but even an all-clear response is **Investigate**;
+  it cannot establish that all returned findings belong to that run. A reported
+  violation fails only when the run bracket is stable and valid. Run age is
+  context here; apply the separate 1003 site-policy check. Review suppressed
+  details in the Veeam console; notes are not displayed in report output.
+- Check names and identifiers are retained rather than inferred from reported
+  group names. Conflicting duplicates, unknown or suppressed states, and
+  uncheckable items investigate. A findings cap or required-key/API failure is
+  an error, not a truncated or clean pass.
+
+## Windows-host placeholders (5010–5016)
+
+These seven checks always return **Skipped**, including on Windows and when
+Maester runs on the VBR server. They make no OS or VBR API calls, use no WinRM or
+automatic remote access, and do not assess any Windows host. Skipped is not a
+pass, a compliance result, or evidence that the setting is present. Backup
+Administrator is a VBR role, not Windows logon or local-administrator access.
+No local Windows collector or host-binding profile is implemented by these
+placeholders; actual Windows state remains unassessed.
+
 For parameter meanings and safe scope selection, see [baseline and overrides](baseline.md). For role requirements, see the [permission matrix](permissions.md).
 
 Inventory, findings and reports contain infrastructure names and IDs. Keep them

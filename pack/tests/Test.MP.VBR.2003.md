@@ -19,7 +19,7 @@
 - **NIST SP 800-53 — CP-9 (Partial):** Scheduled configuration protection contributes to CP-9 backup frequency arrangements; it does not establish actual RPO performance. Source version: Revision 5, control catalog Release 5.2.0.
 - **NIST SP 1339: OT Backup Quick Start Guide — Regular backup creation (Partial):** Where VBR protects OT infrastructure, recurring configuration backups can support the guide's regular-backup topic. OT asset coverage, testing and exercises are separate. Source version: Final, 2026-06-17.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

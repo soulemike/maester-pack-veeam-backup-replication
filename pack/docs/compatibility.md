@@ -11,7 +11,9 @@ This community pack is not affiliated with or endorsed by Veeam Software. Compat
 | VBR | 13.1; pack minimum-build baseline `13.1.2.57` | Recheck current Veeam patch guidance, edition features, and licensing before use. The baseline is a dated policy value, not a vendor support statement. |
 | REST API | `1.3-rev2` | VBR 13.1 prefers HTTPS 443; 9419 remains backward compatible. Confirm the listener configured at the site. |
 
-The pack has 22 native controls. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
+The pack documents **31 controls**: 24 active VBR API checks and seven Windows-host validation placeholders that always return **Skipped**. The placeholders collect no OS or API evidence on any platform and are not Windows-host qualification. Active checks include Veeam-reported Security & Compliance Analyzer metadata and findings; these are not direct validation of Windows settings. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
+
+Native framework references are limited evidence metadata: the 15 mapped controls describe supporting evidence for selected facets, not full-framework coverage or compliance. The seven host placeholders have planned relationships only; they are not `NativeControl` mappings. Planned framework references include NIST SP 800-53 CM-6, SC-7, SI-3, and AC-6, and an unassessed CSF PR.PS-01 gap; these are not compliance claims. The two analyzer controls have no direct native-control mapping. Existing restore, copy, and isolation gaps remain unassessed.
 
 VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target are not claimed as qualified. Do not infer compatibility from a successful connection alone.
 
@@ -19,7 +21,7 @@ VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target
 
 | Configuration | Evidence |
 | --- | --- |
-| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | Current expanded pack's 22-control qualification is local; default-all scope is separate from the retained explicitly scoped 21-control live run. |
+| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | An earlier expanded-pack 22-control qualification is local; default-all scope is separate from the retained explicitly scoped 21-control live run. It does not qualify the added analyzer controls or the Windows-host placeholders in the current 31-control pack. |
 | Maester **3.0.0 GA**, PowerShell **7.7.0**, Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419** | Read-only retained-lab E2E completed **2026-12-01**. Both native reports executed all 21 controls and passed browser checks; eight diagnostic GETs returned 200. |
 | Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419**, VBR-managed Windows Agent backups | Live connection and scoped assessment verified. This is a controlled lab, not production certification. |
 | Historical Maester **3.0.0-rc83** (module version 3.0.0), PowerShell **7.6.4** on the assessment host | Previous local installation, native execution, regression and report checks; not evidence for GA by itself. |
@@ -37,6 +39,11 @@ and [PowerShell Gallery](https://www.powershellgallery.com/packages/Maester/3.0.
 The historical prerelease run is not reused as GA proof. VMware/Hyper-V tag-selection
 semantics remain schema/synthetic-qualified; the retained Windows Agent lab cannot
 validate effective VMware tag membership or catch-all asset coverage.
+
+The retained live results below are from the older, explicitly scoped 21-control
+run. They do not qualify the current 31-control scope, the analyzer checks, or any
+Windows-host state. The seven Windows-host placeholders remain **Skipped** and
+must not be counted as passed or compliant.
 
 ### Interpreting the live GA evidence
 
@@ -71,6 +78,25 @@ resources were preserved; both VMs were verified deallocated after the completed
 test run. Private HTML/JSON and checksum/cleanup evidence are retained outside
 the installable pack.
 
+## API Analyzer qualification — 2026-12-03
+
+The updated 31-control pack ran through native Maester **3.0.0**, PowerShell
+**7.7.0**, Windows VBR **13.1.2.57** and REST **1.3-rev2** in the retained lab.
+The administrator report contains **12 Passed, 7 Failed, 5 Investigate and
+7 Skipped**, with no Error outcomes. All seven Windows-host placeholders stayed
+Skipped, even though assessment tooling used SSH on the VBR server.
+
+1003 observed an older, completed analyzer run with `Warning` and failed the
+48-hour site-age policy. 4020 observed **38** Veeam-reported findings and reported
+violations. Neither result validates the Windows OS instance or proves the
+findings belong to the last-run session. No analyzer, backup or restore command
+was initiated by the assessment.
+
+The original HTML and JSON checksums were verified and all 31 findings were
+browser-checked. Task-added SSH access and keys were cleaned up, VBR was returned
+to deallocated, and the Agent stayed deallocated. This is controlled lab evidence,
+not production certification or additional role/edition qualification.
+
 ## Not the target
 
 This pack targets the VBR REST API. It does not target Veeam Backup Enterprise Manager (API port 9398), Veeam ONE (API port 1239), Veeam Backup for Microsoft 365, or standalone Veeam products for Azure, AWS, or Google Cloud. A standalone Veeam Agent cannot be assessed as a VBR-managed workload; Veeam Agents managed through VBR use the pack's VBR scope and available common checks.
@@ -102,3 +128,6 @@ See [setup](setup.md) for installation, identity, and connection steps and [trou
 - [VBR REST API server-time endpoint](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev2/tag/Service/index.html)
 - [VBR 13.1 What's New: REST on 443](https://www.veeam.com/veeam_backup_13_1_whats_new_wn.pdf)
 - [HMC maintenance tasks](https://helpcenter.veeam.com/docs/vbr/userguide/hmc_perform_maintenance_tasks.html?ver=13)
+- [Security & Compliance Analyzer](https://helpcenter.veeam.com/docs/vbr/userguide/best_practices_analyzer.html?ver=13)
+- [VBR 13 REST API — Security](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev2/tag/Security)
+- [Veeam Backup & Replication v13 hardening: practitioner baseline](https://community.veeam.com/blogs-and-podcasts-57/hardening-veeam-backup-replication-v13-a-practical-windows-server-security-baseline-for-a-smaller-windows-focused-environment-13844) — community reference, not a vendor standard or normative framework.

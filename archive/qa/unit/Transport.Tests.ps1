@@ -8,6 +8,9 @@ BeforeAll {
             param($root)
             . "$root/helpers/00.Foundation.ps1"
             . "$root/helpers/10.Transport.ps1"
+            . "$root/helpers/20.Capabilities.ps1"
+            . "$root/helpers/27.SecurityAnalyzer.ps1"
+            . "$root/helpers/30.Controls.ps1"
             . "$root/helpers/35.Reporting.ps1"
             . "$root/connectors/Vbr.ps1"
             function Set-MtConnectionState { param($Service,$Value,$Account,$Tenant) $script:state = $Value }
@@ -41,6 +44,41 @@ AfterEach {
 }
 
 Describe 'Declarative transport safety' {
+    It 'preserves the best-practices payload envelope through real transport and GetEvidence for 0, 1 and 2 items' {
+        & $pack {
+            $script:VbrSession.Profile='ComprehensiveAdministrator'
+            for($n=0;$n -le 2;$n++){
+                $items=@(for($i=0;$i -lt $n;$i++){@{id=([guid]::NewGuid().ToString());bestPractice="Synthetic $i";note='PRIVATE_TRANSPORT_NOTE';status='OK'}})
+                $body=ConvertTo-Json -InputObject @{items=$items} -Depth 6 -Compress
+                $script:handler.Enqueue(200,$body)
+                $e=Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache
+                $e.Data | Should -BeOfType [System.Collections.IDictionary]
+                ($e.Data.items -is [array]) | Should -BeTrue
+                $e.Data.items.Count | Should -Be $n
+                if($n){$e.Data.items[0].bestPractice | Should -BeOfType [string]; $e.Data.items[0].id | Should -BeOfType [string]}
+                $script:handler.Requests[$n] | Should -Be 'GET /api/v1/securityAnalyzer/bestPractices'
+            }
+            $script:handler.Requests.Count | Should -Be 3
+        }
+    }
+    It 'denies both administrator-only analyzer GETs before network access for the reader profile' {
+        & $pack {
+            {Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache} | Should -Throw 'VBR.AdminProfileRequired'
+            {Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache} | Should -Throw 'VBR.AdminProfileRequired'
+            $script:handler.Requests.Count | Should -Be 0
+        }
+    }
+    It 'rejects omitted best-practice and status keys, without inventing a no-run 404 response' {
+        & $pack {
+            $script:VbrSession.Profile='ComprehensiveAdministrator'
+            foreach($body in @('{"items":[{"id":"11111111-1111-1111-1111-111111111111","status":"OK"}]}','{"items":[{"id":"11111111-1111-1111-1111-111111111111","bestPractice":"Synthetic"}]}')){
+                $script:handler.Enqueue(200,$body)
+                {Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache} | Should -Throw 'VBR.IncompleteSchema'
+            }
+            $script:handler.Enqueue(404,'not found')
+            {Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache} | Should -Throw 'VBR.HttpStatus.404'
+        }
+    }
     It 'rejects unknown operations, invalid path parameters, and administrator collection before HTTP' {
         & $pack {
             { Invoke-VbrRestRequest Unknown } | Should -Throw 'VBR.UnregisteredOperation'

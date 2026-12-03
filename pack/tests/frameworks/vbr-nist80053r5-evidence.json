@@ -1,0 +1,106 @@
+{
+  "Framework": "vbr-nist80053r5-evidence",
+  "Name": "VBR evidence contributions — not full NIST SP 800-53 compliance",
+  "Version": "Revision 5, control catalog Release 5.2.0",
+  "Url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+  "Requirements": [
+    {
+      "Id": "CP-9",
+      "AssessmentScope": "Partial evidence only — not benchmark compliance",
+      "Limitations": "Selected VBR backup configuration and outcomes only; organization-defined coverage, objectives, procedures and all backup protection requirements remain outside scope.",
+      "MissingEvidence": "Other required benchmark and organizational evidence remains outside these selected tests.",
+      "WhyThisMatters": "Selected VBR evidence can contribute to review, but cannot establish the complete requirement."
+    },
+    {
+      "Id": "CP-9(1)",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Executed reliability/integrity tests and their results; an enabled health-check flag is insufficient.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-9(2)",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Executed sampled restorations and functional validation.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-9(3)",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Critical-information copy placement and independent storage/failure-domain evidence.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-9(5)",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Verified alternate-site transfers, destination placement and transfer objectives.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-9(7)",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Effective dual-authorization controls governing backup deletion.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-9(8)",
+      "AssessmentScope": "Partial evidence only — not benchmark compliance",
+      "Limitations": "Encryption configuration flags only; historical backup encryption, in-transit protection, approved algorithms and key custody are not verified.",
+      "MissingEvidence": "Other required benchmark and organizational evidence remains outside these selected tests.",
+      "WhyThisMatters": "Selected VBR evidence can contribute to review, but cannot establish the complete requirement."
+    },
+    {
+      "Id": "CP-10",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Executed recovery/reconstitution, application dependencies and approved RTO/RPO measurements.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CP-4",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Approved contingency-plan exercises and documented outcomes.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "SC-13",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Organization-approved cryptographic uses, algorithms, validation and key-management evidence.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "CM-6",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Approved Windows configuration baseline and effective host settings, including registry, services and SMB configuration.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "SC-7",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Effective Windows Firewall profiles, inbound rules, network scope and approved boundary policy.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "SI-3",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Effective Microsoft Defender runtime protection and exclusions or an approved alternative, with applicable policy and monitoring evidence.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "AC-6",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Actual local Administrators membership compared with an authorized host-specific allowlist and effective access review.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    }
+  ]
+}

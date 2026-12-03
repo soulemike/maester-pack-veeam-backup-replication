@@ -15,7 +15,7 @@
 
 - **NIST Cybersecurity Framework — PR.DS-11 (Supporting):** Health-check enablement is a prerequisite for backup maintenance and testing under PR.DS-11. This test does not establish that a check ran or passed. Source version: 2.0, final 2024-02-26.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

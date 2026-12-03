@@ -20,7 +20,7 @@
 - **NIST SP 800-53 — CP-9 (Partial):** The configured restore-point quantity contributes to CP-9 backup arrangements. Days cannot be substituted for point quantity without an explicit cadence policy. Source version: Revision 5, control catalog Release 5.2.0.
 - **NIST SP 800-209 — Section 4.2: Data Protection (Partial):** Configured point retention is a data-protection setting; actual listed quantities and daily coverage are evaluated separately by 3006 and 3007. Source version: Final, October 2020; not the 2026 Revision 1 draft.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

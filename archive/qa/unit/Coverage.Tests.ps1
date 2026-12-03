@@ -25,13 +25,13 @@ function InvokeVbrCoverageTests {
         It 'rejects unknown references and duplicate mappings' {
             $catalog=Copy-TestCoverage;$catalog.Requirements[0].Reference='PR.DS-999'
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.InvalidRequirementReference'
-            $catalog=Copy-TestCoverage;$catalog.Controls[2].Mappings+=@($catalog.Controls[2].Mappings[0])
+            $catalog=Copy-TestCoverage;$mapped=$catalog.Controls|Where-Object TestId -CEQ MP.VBR.2001;$mapped.Mappings+=@($mapped.Mappings[0])
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.InvalidMapping'
         }
         It 'requires limits and rejects compliance scores or full-strength mappings' {
-            $catalog=Copy-TestCoverage;$catalog.Controls[2].Limitations=''
+            $catalog=Copy-TestCoverage;($catalog.Controls|Where-Object TestId -CEQ MP.VBR.2001).Limitations=''
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.MissingControlLimitations'
-            $catalog=Copy-TestCoverage;$catalog.Controls[2].Mappings[0].Strength='Full'
+            $catalog=Copy-TestCoverage;($catalog.Controls|Where-Object TestId -CEQ MP.VBR.2001).Mappings[0].Strength='Full'
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.InvalidMapping'
             $catalog=Copy-TestCoverage;$catalog.CoveragePercentage=100
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.ComplianceInferenceForbidden'
@@ -43,7 +43,7 @@ function InvokeVbrCoverageTests {
                 ($changed.Requirements|Where-Object Id -CEQ $gap.Id).Assessment='Partial'
                 {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.UnsupportedAssurance'
             }
-            $catalog=Copy-TestCoverage;$catalog.Controls[8].Mappings=@(@{RequirementId='32110-zero-errors';Strength='Supporting'})
+            $catalog=Copy-TestCoverage;($catalog.Controls|Where-Object TestId -CEQ MP.VBR.2001).Mappings=@(@{RequirementId='32110-zero-errors';Strength='Supporting'})
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.UnsupportedAssurance'
         }
         It 'retains SCF as reference-only pending manual licensing review' {
@@ -83,13 +83,64 @@ function InvokeVbrCoverageTests {
             $catalog=Copy-TestCoverage;$catalog.NativeFrameworkKeys['scf']='vbr-scf-evidence'
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.ScfReferenceOnly'
         }
-        It 'keeps native evidence tags, empty scoring controls and framework explanations synchronized' {
+        It 'keeps native Controls limited to current mapped evidence and never scores host placeholders or analyzer aggregates' {
             {Write-VbrCoverageTestMetadata -Root $coverageRoot -Check}|Should -Not -Throw
             $catalog=Copy-TestCoverage
             $classification=Get-VbrExpectedTestClassification $catalog 'MP.VBR.3006' $coverageRoot
-            $classification.Control|Should -BeNullOrEmpty
+            $classification.Control|Should -Contain 'vbr-csf2-evidence:PR.DS-11'
+            $classification.Control|Should -Contain 'vbr-nist80053r5-evidence:CP-9'
             $classification.Tag|Should -Contain 'ControlEvidence:vbr-csf2-evidence:PR.DS-11'
             $classification.Tag|Should -Contain 'Alignment:Supporting:vbr-csf2-evidence:PR.DS-11'
+            foreach($id in @('MP.VBR.1003','MP.VBR.4020')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
+                $unmapped=Get-VbrExpectedTestClassification $catalog $id $coverageRoot
+                $unmapped.Control|Should -BeNullOrEmpty
+                @($unmapped.Tag|Where-Object{$_ -like 'ControlEvidence:*'}).Count|Should -Be 0
+            }
+        }
+        It 'keeps planned Windows-host links unassessed and restricts their permissions to zero operations' {
+            $catalog=Copy-TestCoverage
+            @($catalog.Controls|Where-Object Execution -CEQ AlwaysSkipped).Count|Should -Be 7
+            $catalog.Controls|Where-Object Execution -CEQ AlwaysSkipped|ForEach-Object{
+                $_.EvidenceKind|Should -Be 'NotCollected'
+                $_.Mappings.Count|Should -Be 0
+                $_.PlannedMappings.Count|Should -BeGreaterThan 0
+            }
+            $changed=Copy-TestCoverage;($changed.Controls|Where-Object TestId -CEQ MP.VBR.5010).PlannedMappings=@('csf-backups')
+            {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.InvalidPlannedMapping'
+            $changed=Copy-TestCoverage;($changed.Controls|Where-Object TestId -CEQ MP.VBR.2001).PlannedMappings=@('csf-host-platform')
+            {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.InvalidPlannedMapping'
+            $changed=Copy-TestCoverage;($changed.Controls|Where-Object TestId -CEQ MP.VBR.5010).Execution='Active'
+            {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.InvalidControl'
+            $permissions=Get-Content "$coverageRoot/catalog/permissions.json" -Raw|ConvertFrom-Json -AsHashtable
+            foreach($item in $permissions.Tests|Where-Object{$_.TestId -match '^MP\.VBR\.501[0-6]$'}){$item.Operations.Count|Should -Be 0}
+            foreach($id in 5010..5016) {
+                $body=Get-Content "$coverageRoot/tests/Test.MP.VBR.$id.ps1" -Raw
+                $body|Should -Match "-SkippedBecause Custom -SkippedCustomReason 'Windows-host validation is not implemented; no OS instance was inspected\.'"
+                $body|Should -Match 'Current state: Not assessed\.'
+                $body|Should -Match 'return \$null'
+                $body|Should -Not -Match 'Invoke-Vbr|Get-Item|Get-Cim|Get-Mp|Get-Smb|Get-NetFirewall|Get-LocalGroupMember|Get-Vbr|Invoke-RestMethod'
+            }
+        }
+        It 'exports all allowed framework references, including unassessed gaps, without scoring placeholders' {
+            {Write-VbrCoverageFrameworks -Root $coverageRoot -Check}|Should -Not -Throw
+            $catalog=Copy-TestCoverage
+            foreach($source in $catalog.Sources|Where-Object{$catalog.NativeFrameworkKeys[$_.Id]}) {
+                $framework=Get-Content "$coverageRoot/tests/frameworks/$($catalog.NativeFrameworkKeys[$source.Id]).json" -Raw|ConvertFrom-Json -AsHashtable
+                $framework.Version|Should -Be $source.Version
+                $framework.Requirements.Count|Should -Be $source.AllowedReferences.Count
+                $framework.Name|Should -Match 'not full.*compliance'
+                foreach($requirement in $catalog.Requirements|Where-Object SourceId -CEQ $source.Id) {
+                    $token=if($source.ReferenceKind -in @('SectionTopic','TopicNotControlId')){$requirement.Id}else{$requirement.Reference}
+                    @($framework.Requirements|Where-Object Id -CEQ $token).Count|Should -Be 1
+                    if($requirement.Assessment -ceq 'NotAssessed'){
+                        ($framework.Requirements|Where-Object Id -CEQ $token).AssessmentScope|Should -Match 'NotAssessed'
+                    }
+                }
+            }
+            $changed=Copy-TestCoverage;($changed.Sources|Where-Object Id -CEQ csf).Version='wrong'
+            {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.InvalidFrameworkSuite'
+            $changed=Copy-TestCoverage;($changed.Requirements|Where-Object Id -CEQ storage-isolation).Id='storage-isolation-changed'
+            {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $changed}|Should -Throw 'Coverage.FrameworkDrift'
         }
         It 'regenerates the documentation deterministically without dates or network access' {
             {Write-VbrCoverageDocument -Root $coverageRoot -Check}|Should -Not -Throw
@@ -105,7 +156,7 @@ function InvokeVbrCoverageTests {
             foreach($file in Get-ChildItem "$coverageRoot/helpers" -Filter '*.ps1' -File) {
                 (Get-Content $file.FullName -Raw)|Should -Not -Match 'catalog/coverage\.json|catalog\\coverage\.json'
             }
-            $notice='Framework alignment is supporting evidence only, not compliance. See the pack''s `docs/coverage.md`; no benchmark verdict is inferred.'
+            $notice='Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification.'
             foreach($file in Get-ChildItem "$coverageRoot/tests" -Filter 'Test.MP.VBR.*.md' -File) {
                 (Get-Content $file.FullName -Raw)|Should -Match ([regex]::Escape($notice))
             }

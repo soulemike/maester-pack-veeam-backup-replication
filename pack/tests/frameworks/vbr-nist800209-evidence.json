@@ -1,0 +1,29 @@
+{
+  "Framework": "vbr-nist800209-evidence",
+  "Name": "VBR evidence contributions — not full NIST SP 800-209 compliance",
+  "Version": "Final, October 2020; not the 2026 Revision 1 draft",
+  "Url": "https://csrc.nist.gov/pubs/sp/800/209/final",
+  "Requirements": [
+    {
+      "Id": "storage-data-protection",
+      "AssessmentScope": "Partial evidence only — not benchmark compliance",
+      "Limitations": "Topic-level contribution from selected configuration only, not a recommendation-by-recommendation assessment. Organizational protection procedures and recovery tests remain unobserved.",
+      "MissingEvidence": "Other required benchmark and organizational evidence remains outside these selected tests.",
+      "WhyThisMatters": "Selected VBR evidence can contribute to review, but cannot establish the complete requirement."
+    },
+    {
+      "Id": "storage-isolation",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Effective access isolation, independent cyber-recovery copies and immutable-storage configuration/retention evidence.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    },
+    {
+      "Id": "storage-restoration",
+      "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
+      "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
+      "MissingEvidence": "Complete recovery dependencies, actual restoration results, copy health and recovery objectives.",
+      "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
+    }
+  ]
+}

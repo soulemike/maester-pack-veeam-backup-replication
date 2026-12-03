@@ -18,7 +18,7 @@
 - **NIST Cybersecurity Framework — PR.DS-11 (Supporting):** Recent correlated restore points provide an operational indicator of backup creation and maintenance under PR.DS-11, not integrity or recovery-test evidence. Source version: 2.0, final 2024-02-26.
 - **NIST SP 800-53 — CP-9 (Supporting):** Observed restore-point freshness supports reviewing CP-9 backup operations, but the configured age allowance is not a measured business RPO. Source version: Revision 5, control catalog Release 5.2.0.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

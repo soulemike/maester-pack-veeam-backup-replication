@@ -19,7 +19,7 @@
 - **NIST SP 800-53 — CP-9 (Partial):** Configured retention is one input to CP-9 backup arrangements; it is not an organization-approved retention or recovery objective. Source version: Revision 5, control catalog Release 5.2.0.
 - **NIST SP 800-209 — Section 4.2: Data Protection (Partial):** Retention settings contribute to the Data Protection topic, without establishing actual inventory, media diversity or recoverability. Source version: Final, October 2020; not the 2026 Revision 1 draft.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

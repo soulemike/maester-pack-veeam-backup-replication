@@ -18,7 +18,7 @@
 - **NIST Cybersecurity Framework — PR.DS-11 (Partial):** Job encryption supports the protection facet of PR.DS-11; current settings do not establish protection of every historical restore point. Source version: 2.0, final 2024-02-26.
 - **NIST SP 800-53 — CP-9(8) (Partial):** Enabled job encryption contributes configuration evidence toward CP-9(8), not complete cryptographic protection, algorithm approval or key management. Source version: Revision 5, control catalog Release 5.2.0.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

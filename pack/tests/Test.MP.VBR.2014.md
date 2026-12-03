@@ -11,7 +11,7 @@
 
 - Operational relevance: Tag preference is local configuration, not an authoritative protected-asset inventory, effective tag-membership proof or certification of complete coverage.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

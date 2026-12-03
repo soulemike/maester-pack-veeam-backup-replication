@@ -1,4 +1,10 @@
 {
   "Id": "VBR.Tests",
-  "Name": "Veeam Backup & Replication Checks"
+  "Name": "Veeam Backup & Replication Checks",
+  "Frameworks": [
+    {"Key":"vbr-csf2-evidence","Version":"2.0, final 2024-02-26"},
+    {"Key":"vbr-nist80053r5-evidence","Version":"Revision 5, control catalog Release 5.2.0"},
+    {"Key":"vbr-nist800209-evidence","Version":"Final, October 2020; not the 2026 Revision 1 draft"},
+    {"Key":"vbr-nist1339-evidence","Version":"Final, 2026-06-17"}
+  ]
 }

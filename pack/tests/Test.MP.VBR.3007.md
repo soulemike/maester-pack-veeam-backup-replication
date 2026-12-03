@@ -21,7 +21,7 @@
 - **NIST Cybersecurity Framework — PR.DS-11 (Supporting):** Points on each explicitly required complete UTC date provide a cadence indicator supporting PR.DS-11 backup creation and maintenance, not recovery testing. Source version: 2.0, final 2024-02-26.
 - **NIST SP 800-53 — CP-9 (Supporting):** Observed UTC daily coverage supports review of backup frequency under CP-9. It is an explicit site-policy check, not an inferred equivalence between retention days and point counts or a business RPO. Source version: Revision 5, control catalog Release 5.2.0.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

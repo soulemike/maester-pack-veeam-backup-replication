@@ -26,6 +26,7 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 | RequiredJobBackupDays | Monday–Sunday | Weekdays that each expected enabled, automatically running job schedule must cover (control 2012). |
 | MaximumRestorePointAgeHours | 26 | 24-hour target plus explicit two-hour allowance; not strict 24-hour RPO. |
 | MaximumConfigurationBackupAgeHours | 48 | Allows one missed daily cycle. |
+| MaximumSecurityAnalyzerAgeHours | 48 | Site-policy freshness limit for the latest Veeam-reported analyzer run (1003); not a Veeam standard. |
 | MaximumRunningSessionHours | 12 | Running backup session threshold. |
 | MinimumFreeSpacePercent / MinimumFreeSpaceGB | 15 / 20 | Both required; API GB, not GiB. |
 | WarningHandling | Investigate | Investigate or Fail; no silent warning pass. |
@@ -33,6 +34,21 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 Native parameter ranges are enforced. The pinned engine supports integer policy settings; fractional hour/GB overrides are not exposed by this milestone.
 
 In report tables, the required-state row appears before the first evidence row; column headers repeat on long tables.
+
+Controls 1003 and 4020 use the VBR Security & Compliance Analyzer's reported
+metadata and findings. They do not directly validate Windows operating-system
+settings. 1003 applies the configurable 48-hour site-policy age limit to the
+latest analyzer run; 4020 reviews retrieved findings and cannot associate an
+individual finding with a particular run. Neither result is a Windows-host
+security verdict. Missing or inaccessible analyzer API evidence is not treated
+as a clean run.
+
+Controls 5010–5016 are Windows-host validation placeholders and always return
+**Skipped**. They collect no OS evidence or make OS/API requests on any platform,
+including when Maester runs on Windows VBR. They do not use WinRM or infer a host
+connection from the VBR role. A skipped placeholder is not passed, compliant, or
+assessed; the listed Windows states remain unassessed until a host-bound OS
+collector and site policy are implemented.
 
 ## First-run scope selection
 

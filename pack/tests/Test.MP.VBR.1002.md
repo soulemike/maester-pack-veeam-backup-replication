@@ -15,7 +15,7 @@
 
 - Operational relevance: API-visible state records are not a complete logical repository inventory; availability does not establish copy independence or recovery assurance.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 

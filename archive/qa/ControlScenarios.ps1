@@ -1,7 +1,7 @@
 function Get-VbrControlScenario {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('1001','1002','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('1001','1002','1003','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011','4020')][string]$Control,
         [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
     )
     # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
@@ -41,13 +41,21 @@ function Get-VbrControlScenario {
         sessionType = 'BackupJob'; creationTime = $now.AddHours(-3).ToString('o')
         endTime = $now.AddHours(-2).ToString('o'); state = 'Stopped'; result = [pscustomobject]@{ result = 'Success'; isCanceled = $false } }
     $server = [pscustomobject]@{ vbrId = '55555555-5555-5555-5555-555555555555'; buildVersion = '13.1.2.57' }
+    $analyzer = [pscustomobject]@{ id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; sessionType='SecurityComplianceAnalyzer'
+        state='Stopped'; creationTime=$now.AddHours(-3).ToString('o'); endTime=$now.AddHours(-2).ToString('o')
+        result=[pscustomobject]@{result='Success';isCanceled=$false} }
+    $findingStatus=if($Control -eq '4020' -and $Outcome -eq 'Fail'){'Violation'}else{'OK'}
+    $finding=[ordered]@{id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';bestPractice='Synthetic Windows setting'
+        status=$findingStatus;note='PRIVATE_FINDING_NOTE_SENTINEL'}
+    $bestPractices=[ordered]@{items=@($finding)}
+    if($Control -eq '4020' -and $Outcome -eq 'Investigate'){$bestPractices.items=@($finding,([ordered]@{id=$finding.id;bestPractice='Different name';status='Suppressed';note='SECRET_OTHER_NOTE'}))}
     $policy = @{ ExpectedJobIds = @($jobId); ExpectedRepositoryIds = @($repositoryId)
         ExpectedProtectedObjectIds = @($objectId); ClassifiedApplicationJobIds = @($jobId)
         MinimumVersion = [version]'13.1.2.57'; MinimumServerBuild = '13.1.2.57'
         MinimumConfigurationBackupRestorePoints = 14; MaximumConfigurationBackupAgeHours = 48
         MinimumRetentionDays = 14; MinimumRestorePoints = 14; MaximumRestorePointAgeHours = 26
         MaximumRunningSessionHours = 12; MinimumFreeSpacePercent = 15; MinimumFreeSpaceGB = 20
-        WarningHandling = 'Investigate' }
+        WarningHandling = 'Investigate'; MaximumSecurityAnalyzerAgeHours=48 }
     $policy.MinimumAvailableRestorePoints=14;$policy.RequiredRecoveryDays=14
     if ($Control -eq '2016') {
         $policy.CatchAllJobName = $job.name
@@ -80,6 +88,7 @@ function Get-VbrControlScenario {
     if ($Outcome -ne 'Pass') {
         switch ($Control) {
             '1001' { $server.buildVersion = if ($Outcome -eq 'Fail') { '13.1.2.56' } else { $null } }
+            '1003' { $analyzer.result.result = if ($Outcome -eq 'Fail') { 'Failed' } else { 'None' } }
             '1002' { $repo.isOnline = if ($Outcome -eq 'Fail') { $false } else { $null } }
             '2001' { $config.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
             '2002' { $config.restorePointsToKeep = if ($Outcome -eq 'Fail') { 13 } else { $null } }
@@ -120,11 +129,11 @@ function Get-VbrControlScenario {
         GetAllBackupObjects = @([pscustomobject]@{id=$objectId;name='Synthetic protected computer'})
         GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId; name = $job.name; type = $job.type })
         GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
-        GetAllSessions = @($session)
+        GetAllSessions = @($session); GetSecurityAnalyzerSession=$analyzer;GetBestPracticesComplianceResult=$bestPractices
     }
     if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId;type=$job.type;name=$job.name},[pscustomobject]@{id=$secondJobId;type=$second.type;name=$second.name}) }
     $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
-        ExpectedStatus = $(if ($Control -eq '4011') { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
+        ExpectedStatus = $(if ($Control -eq '4011' -or ($Control -eq '4020' -and $Outcome -eq 'Pass')) { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
     if ($jobsById) { $scenario | Add-Member -NotePropertyName JobsById -NotePropertyValue $jobsById }
     return $scenario

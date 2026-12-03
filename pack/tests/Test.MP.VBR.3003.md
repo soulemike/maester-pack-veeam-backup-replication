@@ -15,7 +15,7 @@
 
 - Operational relevance: An operational duration alert is not measured recovery time, RTO/RPO attainment or a restore exercise.
 
-Framework alignment is supporting evidence only, not compliance. See the pack's `docs/coverage.md`; no benchmark verdict is inferred.
+Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
 ## References
 
