@@ -86,7 +86,9 @@ function ConvertTo-VbrJobCapability {
     $retention = Get-VbrField $Job @('storage', 'retentionPolicy')
     $unit = Get-VbrField $retention @('type')
     $quantity = Get-VbrField $retention @('quantity')
-    $r = [pscustomobject]@{ State = 'Unknown'; Unit = $null; Value = $null }
+    # Mode evidence is useful independently of a malformed/missing quantity.
+    $knownUnit = if ($unit -ceq 'Days' -or $unit -ceq 'RestorePoints') { $unit } else { $null }
+    $r = [pscustomobject]@{ State = 'Unknown'; Unit = $knownUnit; Value = $null }
     if (($unit -ceq 'Days' -or $unit -ceq 'RestorePoints') -and
         ($quantity -is [int] -or $quantity -is [long]) -and $quantity -ge 0) {
         $r = [pscustomobject]@{ State = 'Supported'; Unit = $unit; Value = $quantity }

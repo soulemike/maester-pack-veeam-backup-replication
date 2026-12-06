@@ -1,7 +1,7 @@
 function Get-VbrControlPolicyText {
     param([string]$Control, [hashtable]$Policy)
     switch ($Control) {
-        '1001' { "Build at least **$($Policy.MinimumVersion)** within the qualified VBR 13.1 version family." }
+        '1001' { "Build at least **$($Policy.MinimumVersion)** and the supported family minimum: VBR 13.1 **13.1.2.57** or VBR 13.2 **13.2.0.193**. Unknown product families require qualification." }
         '1002' { 'Every expected repository is **online** and **not out of date**.' }
         '1003' { "Veeam-reported Security Analyzer last run completed successfully within **$($Policy.MaximumSecurityAnalyzerAgeHours) hours**; this is run health only, not findings or OS validation. Warning handling: **$($Policy.WarningHandling)**." }
         '2001' { 'Configuration backup is **enabled**.' }
@@ -10,8 +10,8 @@ function Get-VbrControlPolicyText {
             $days = if (Test-VbrRequiredScheduleDays $Policy.RequiredConfigurationBackupDays) { @($Policy.RequiredConfigurationBackupDays) -join ', ' } else { 'invalid weekday policy' }
             "Configuration backup scheduling is enabled and covers **$days**."
         }
-        '2010' { "Retain at least **$($Policy.MinimumRetentionDays) days**. Restore-point counts are not converted to days." }
-        '2011' { "Retain at least **$($Policy.MinimumRestorePoints) restore points**. Days are not converted to point counts." }
+        '2010' { "Use day-based retention of at least **$($Policy.MinimumRetentionDays) days**. Upgrade restore-point-based jobs to day-based retention; counts are not converted to days." }
+        '2011' { 'Upgrade any restore-point-based jobs to day-based retention, regardless of configured point count. Skip only when every assessed job has a verified day-based mode; minimum days are assessed by 2010.' }
         '2012' {
             $days = if (Test-VbrRequiredScheduleDays $Policy.RequiredJobBackupDays) { @($Policy.RequiredJobBackupDays) -join ', ' } else { 'invalid weekday policy' }
             "Expected jobs are enabled, run automatically, and their schedules cover **$days**."
@@ -34,6 +34,9 @@ function Get-VbrControlPolicyText {
         '4010' { 'Current backup-job encryption is **enabled** for every expected job.' }
         '4011' { 'Informational review of each job''s application-aware setting and explicitly listed application classification. For known SQL Server or Active Directory workloads, verify whether application-aware processing is appropriate; it is not mandatory for every job.' }
         '4020' { 'Review all Veeam-reported Security Analyzer best-practice findings. No finding provides a run identity or timestamp proving association with lastRun; no clean or OS-validated verdict is inferred.' }
+        '4030' { 'Review VBR users and groups, assigned roles, service-account flags and reported MFA. This advisory does not validate underlying account enablement or grant/revoke access.' }
+        '4031' { 'Review registered VBR applications, ownership, roles and reported secret expiry. Inventory requires an authorized Backup Administrator and REST 1.3-rev3; no secret value is assessed or displayed.' }
+        '4032' { 'Prefer application authentication for supported read-only automation. Administrator-only inventory requires a separate authorized user connection; review the actual connector-recorded method, endpoint, revision and TLS state.' }
     }
 }
 

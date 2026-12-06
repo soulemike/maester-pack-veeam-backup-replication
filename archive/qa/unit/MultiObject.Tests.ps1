@@ -73,7 +73,7 @@ function InvokeVbrMultiObjectTests {
             )
             $v = Test-VbrJobPolicy $jobs @($a,$b,$c) Days 14
             $v.Status | Should -Be 'Fail'
-            ($v.Measured.ItemStatus -join ',') | Should -Be 'Pass,Fail,Investigate'
+            ($v.Measured.ItemStatus -join ',') | Should -Be 'Pass,Fail,Fail'
             $v.Measured[2].Unit | Should -Be 'RestorePoints'
             $jobs[2].Retention = @{State='Unknown';Value=$null;Unit=$null}
             $v = Test-VbrJobPolicy $jobs @($a,$b,$c) Days 14
@@ -99,6 +99,26 @@ function InvokeVbrMultiObjectTests {
             $daily.Measured[1].ScheduledDays | Should -HaveCount 0
             $jobs[2].Family = 'Unknown'
             (Test-VbrJobPolicy $jobs @($a,$b,$c) Encryption).Measured[2].ItemStatus | Should -Be 'Investigate'
+        }
+        It 'requires a complete nonempty all-day-based set to skip migration and preserves failures in mixed mode sets' {
+            $jobs=@(
+                [pscustomobject]@{Id=$a;Family='AgentWindows';Retention=@{State='Supported';Unit='Days';Value=3}},
+                [pscustomobject]@{Id=$b;Family='VMware';Retention=@{State='Supported';Unit='Days';Value=14}},
+                [pscustomobject]@{Id=$c;Family='HyperV';Retention=@{State='Supported';Unit='Days';Value=90}})
+            (Test-VbrJobPolicy $jobs @($a,$b,$c) DayRetentionMode).Status|Should -Be 'Skipped'
+            (Test-VbrJobPolicy $jobs @($a,$b,$c) Days 14).Status|Should -Be 'Fail'
+            $jobs[2].Retention=@{State='Supported';Unit='RestorePoints';Value=9999}
+            $v=Test-VbrJobPolicy $jobs @($a,$b,$c) DayRetentionMode 9999
+            $v.Status|Should -Be 'Fail'
+            ($v.Measured.ItemStatus -join ',')|Should -Be 'Pass,Pass,Fail'
+            $jobs[1].Retention=@{State='Unknown';Unit=$null;Value=$null}
+            $v=Test-VbrJobPolicy $jobs @($a,$b,$c) DayRetentionMode
+            $v.Status|Should -Be 'Fail'
+            ($v.Measured.ItemStatus -join ',')|Should -Be 'Pass,Investigate,Fail'
+            $jobs[2].Retention=@{State='Supported';Unit='Days';Value=90}
+            (Test-VbrJobPolicy $jobs @($a,$b,$c) DayRetentionMode).Status|Should -Be 'Investigate'
+            (Test-VbrJobPolicy $jobs @($a,$b,$c,'99999999-9999-9999-9999-999999999999') DayRetentionMode).Status|Should -Be 'Investigate'
+            (Test-VbrJobPolicy @() @() DayRetentionMode).Status|Should -Be 'Investigate'
         }
         It 'reports every application-aware setting as advisory with no inferred workload applicability' {
             $jobs = @(
@@ -227,12 +247,13 @@ function InvokeVbrMultiObjectTests {
             $text|Should -Match '(?s)\| \*\*Required state\*\*.*00000001-1111-1111-1111-111111111111'
             @($text -split "`n"|Where-Object{$_ -match '🔎 Investigate'}).Count|Should -Be 21
         }
-        It 'keeps unit mismatches and no-active-session evidence truthful inside comparison tables' {
-            $v=New-VbrVerdict Investigate 'Units differ.' @($a,$b) @([pscustomobject]@{Id=$a;Unit='Days';Value=14;ItemStatus='Investigate'},[pscustomobject]@{Id=$b;Unit='RestorePoints';Value=28;ItemStatus='Pass'})
+        It 'shows migration guidance and no-active-session evidence truthfully inside comparison tables' {
+            $v=New-VbrVerdict Fail 'Upgrade required.' @($a,$b) @([pscustomobject]@{Id=$a;Unit='Days';Value=14;ItemStatus='Pass'},[pscustomobject]@{Id=$b;Unit='RestorePoints';Value=28;ItemStatus='Fail'})
             $v|Add-Member Control '2011';$v|Add-Member Policy @{MinimumRestorePoints=14}
             $text=ConvertTo-VbrReadableFinding $v
-            $text|Should -Match 'Not comparable to this control'
-            $text|Should -Match '\*\*14 days\*\* \*Not comparable\*'
+            $text|Should -Match 'Upgrade required'
+            $text|Should -Match '\*\*28 restore points\*\* \*Upgrade to day-based retention\*'
+            $text|Should -Not -Match '14 days.*Not comparable'
             $v=New-VbrVerdict Pass 'No active sessions.' @($a,$b) @([pscustomobject]@{Id=$a;NoActiveSessions=$true;ItemStatus='Pass'},[pscustomobject]@{Id=$b;NoActiveSessions=$true;ItemStatus='Pass'})
             $v|Add-Member Control '3003';$v|Add-Member Policy @{MaximumRunningSessionHours=12}
             (ConvertTo-VbrReadableFinding $v)|Should -Match 'No active backup sessions'

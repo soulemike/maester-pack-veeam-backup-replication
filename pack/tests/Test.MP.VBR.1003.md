@@ -6,7 +6,7 @@
 - Result:
   - **Pass:** Metadata describes a recent run with result `Success` and `IsCanceled = false`. This reports analyzer-run health only; it does not mean the run found no findings.
   - **Fail:** The reported run failed, was canceled, or is older than the configured age limit. A `Warning` follows `VBR.WarningHandling` (default **Investigate**; policy may select **Fail**).
-  - **Investigate:** Result is `None`, or required response fields exist but their values are missing, malformed, unrecognized, or temporally inconsistent.
+  - **Investigate:** A recent run reports `Warning` under the default Investigate policy, the result is `None`, the run has not completed, or required response fields exist but their values are missing, malformed, unrecognized, or temporally inconsistent. A stale run still fails even when its Warning policy is Investigate.
   - **Error:** The required response key is absent or an HTTP request fails, including a not-found response. An API error is not treated as “no analyzer run.”
 - Collection: Reads reported metadata only; it does not start an analyzer scan.
 - Not assessed: The analyzer's finding details, direct Windows configuration or runtime state, OS-instance identity, or remediation.

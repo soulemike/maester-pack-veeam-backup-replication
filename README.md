@@ -2,7 +2,7 @@
 
 ![Veeam Backup & Replication — Security checks for stronger resilience](pack/assets/banner.png)
 
-Read-only community Maester Pack with **31 controls**. Not affiliated with or
+Read-only community Maester Pack with **34 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
 ![Demo](./mp.vbr.gif)
@@ -27,7 +27,7 @@ for the reader alternative and safeguards.
 
 If `Profile` is omitted, the connector defaults to **OperationalReader**, intended
 for a Veeam account with **Backup Viewer**. Both profiles assess without changing
-VBR and include all 31 controls: 24 active VBR API checks and seven Windows-host
+VBR and include all 34 controls: 27 active VBR API checks and seven Windows-host
 placeholders that always return **Skipped**. Reader mode returns **Investigate**
 for administrator-only evidence. Administrator mode does not guarantee
 conclusive results: site-specific policy and sufficient evidence are still
@@ -62,6 +62,9 @@ remove the setting and reconnect. Do not save the bypass as your normal setup.
 credential variable is needed. Use the approved VBR integration account, not
 your Azure or Microsoft 365 credentials. For unattended runs, see
 [supplying credentials](pack/docs/setup.md#supplying-credentials).
+Reader automation can also use application authentication on VBR 13.2.0.193 / REST
+1.3-rev3; it does not replace the Backup Administrator account needed for broad
+administrator-only evidence. See [application authentication](pack/docs/setup.md#application-authentication).
 
 Review Maester's pack approval prompt before allowing its code to run.
 `VBR` selects the installed pack when running tests; installation still needs
@@ -91,8 +94,10 @@ repeat on long tables.
 - **Passed:** the assessed items meet this rule.
 - **Failed:** known evidence is below policy.
 - **Investigate:** advisory review is needed, a site-specific policy is missing, discovery/evidence is incomplete, or administrator access is needed.
-- **Skipped:** this Windows-host validation placeholder is not implemented and
-  collected no operating-system evidence. Skipped is not a pass or compliance evidence.
+- **Skipped:** the seven Windows-host validation placeholders always skip and
+  collect no operating-system evidence. Separately, 2011 skips only when its
+  complete, nonempty assessed job set has known day-based retention modes; this
+  is not a pass or compliance evidence. See [retention guidance](pack/docs/baseline.md#configured-retention-versus-listed-history).
 - **Error:** collection or execution failed; use [troubleshooting](pack/docs/troubleshooting.md).
 
 The report identifies its discovered scope and any excluded or unresolved
@@ -107,6 +112,9 @@ other host; no OS collector or automatic remote access is used.
 4011 is an **Info-severity advisory** and always Investigates application-aware
 applicability; it is not a blanket requirement for every job. 3002 checks each
 enabled job's latest backup result, not the absence of failures across all history.
+4030, 4031 and 4032 are **Info-severity review advisories** and always Investigate;
+they do not infer compliance, account-enabled state or JWT configuration. The
+first two require administrator-gated API evidence.
 
 ## Command help
 

@@ -43,7 +43,8 @@ Describe 'Common job model from synthetic documented schema shapes' {
         $job.storage.retentionPolicy.type = 'RestorePoints'
         $model = ConvertTo-VbrJobCapability $job $now
         (Test-VbrJobPolicy @($model) @($jobId) RestorePoints).Status | Should -Be 'Pass'
-        (Test-VbrJobPolicy @($model) @($jobId) Days).Status | Should -Be 'Investigate'
+        (Test-VbrJobPolicy @($model) @($jobId) Days).Status | Should -Be 'Fail'
+        (Test-VbrJobPolicy @($model) @($jobId) DayRetentionMode).Status | Should -Be 'Fail'
     }
     It 'treats empty or invisible expected inventory and missing classifications as Investigate' {
         (Test-VbrInventory @() @()).Status | Should -Be 'Investigate'

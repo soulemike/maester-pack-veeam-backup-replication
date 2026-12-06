@@ -57,13 +57,23 @@ function Invoke-VbrNativeValidation {
             Connect-Maester -Service VBR.RestApi -ServiceSetting @{Server=('http://127.0.0.1:'+$server.Port);Credential=$credential;AllowHttp='true'} -WarningAction SilentlyContinue -ErrorAction SilentlyContinue | Out-Null
             if ((& $module { $null -ne $script:VbrSession }) -or $server.Requests.Count -ne 0) { throw 'Native connector accepted a string transport opt-in.' }
         } finally { & $module { Disconnect-VbrRest }; $server.Dispose() }
+        $appServer = [VbrConnectionTestServer]::new($true,$false,$true)
+        $appCredential = [pscredential]::new('urn:veeam:oauth:client:synthetic-app',(ConvertTo-SecureString 'SYNTHETIC_APP_SECRET' -AsPlainText -Force))
+        try {
+            Connect-Maester -Service VBR.RestApi -ServiceSetting @{Server=('https://127.0.0.1:'+$appServer.Port);Credential=$appCredential;AuthenticationMethod='Application';SkipCertificateCheck=$true} -WarningAction SilentlyContinue | Out-Null
+            $appDescription = & $module { Get-VbrConnectionDescription }
+            if($appDescription.AuthenticationMethod -cne 'Application' -or $appDescription.ApiRevision -cne '1.3-rev3'){throw 'Native application-authentication parameters were not forwarded.'}
+            & $module { Update-VbrConnection; Disconnect-VbrRest }
+            if(($appServer.AuthorizationSchemes -join ',') -cne 'Basic,Bearer,Basic,Bearer' -or ($appServer.ApiRevisions -join ',') -cne '1.3-rev3,1.3-rev2,1.3-rev3,1.3-rev3' -or @($appServer.TokenBodies|Where-Object {$_ -cne 'grant_type=client_credentials'}).Count){throw 'Native application token lifecycle used a wrong grant or revision.'}
+        } finally { & $module { Disconnect-VbrRest }; $appServer.Dispose(); $appCredential.Password.Dispose() }
         & $module {
             Initialize-VbrCatalog
             $script:handler = [VbrMockHttpHandler]::new()
             $script:VbrSession = @{ Origin = [uri]'https://vbr.example.net:9419'; Client = [Net.Http.HttpClient]::new($script:handler)
                 Principal = 'synthetic-account'; Profile = 'ComprehensiveAdministrator'; Generation = [guid]::NewGuid().ToString()
                 ServerIdentity = 'synthetic-server'; AccessToken = 'SENTINEL_ACCESS'; RefreshToken = 'SENTINEL_REFRESH'
-                ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1); Busy = $false }
+                ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1); Busy = $false
+                AuthenticationMethod='Password';ApiRevision='1.3-rev2';SupportsApiRevision3=$true;ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419';ConnectedAt=[DateTimeOffset]::UtcNow;TransportSecurity='Verified' }
             Set-VbrMaesterState
         }
         $invoke = @{ Pack = 'VBR'; SkipBuiltIn = $true; PackLock = $lock; NonInteractive = $true
@@ -132,7 +142,8 @@ function Invoke-VbrNativeValidation {
         . (Join-Path $root 'archive/qa/ControlScenarios.ps1')
         $allControlIds = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)}|Sort-Object)
         $alwaysSkipped = @($classificationCatalog.Controls | Where-Object { $_.Execution -ceq 'AlwaysSkipped' } | ForEach-Object { $_.TestId.Substring('MP.VBR.'.Length) })
-        if($allControlIds.Count -ne 31 -or $alwaysSkipped.Count -ne 7 -or @($allControlIds|Where-Object{$_ -notin $alwaysSkipped}).Count -ne 24){throw 'Native catalog must declare 24 evaluated and 7 always-skipped controls'}
+        $evaluatedCount=$allControlIds.Count-$alwaysSkipped.Count
+        if($allControlIds.Count -ne $classificationCatalog.Controls.Count -or $allControlIds.Count -ne 34 -or $alwaysSkipped.Count -ne 7 -or $evaluatedCount -ne 27){throw 'Native catalog must declare 27 API/provenance checks and 7 always-skipped host controls'}
         $matrix = @()
         foreach ($control in $allControlIds) {
             if ($control -in $alwaysSkipped) {
@@ -183,7 +194,7 @@ function Invoke-VbrNativeValidation {
                     if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $scenario.Policy[$key] }
                 }
                 $result = Invoke-MtTest -Id $scenario.Id -Config @{ GlobalSettings = $settings }
-                $expected = @{ Pass = 'Passed'; Fail = 'Failed'; Investigate = 'Investigate' }[$scenario.ExpectedStatus]
+                $expected = @{ Pass = 'Passed'; Fail = 'Failed'; Investigate = 'Investigate'; Skipped = 'Skipped' }[$scenario.ExpectedStatus]
                 if ($result.Result -ne $expected) { throw "Native control matrix mismatch: $($scenario.Id) $outcome -> $($result.Result)" }
                 if (-not $result.PSObject.Properties['Product'] -or $result.Product -ne 'Veeam Backup & Replication') {
                     throw "Native control product mismatch: $($scenario.Id)"
@@ -198,7 +209,7 @@ function Invoke-VbrNativeValidation {
                 $matrix += [pscustomobject]@{ Id = $scenario.Id; Expected = $outcome; Result = $result.Result }
             }
         }
-        if ($matrix.Count -ne (3*24+7) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
+        if ($matrix.Count -ne (3*$evaluatedCount+$alwaysSkipped.Count) -or @($matrix.Id | Select-Object -Unique).Count -ne $allControlIds.Count) { throw 'Native control matrix coverage incomplete.' }
         $designReports=@()
         foreach($control in @('2014','2015','2016')) {
             $case=Get-VbrControlScenario -Control $control -Outcome Pass
@@ -272,7 +283,7 @@ function Invoke-VbrNativeValidation {
                         & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $case
                         $settings=@{};foreach($key in $case.Policy.Keys){if($key -ne 'MinimumVersion'){$settings['VBR.'+$key]=$case.Policy[$key]}}
                         $r=Invoke-MtTest -Id $case.Id -Config @{GlobalSettings=$settings}
-                        $expected=if($control -eq '2011'){if($mode -eq 'Days'){'Investigate'}elseif($quantity -lt 14){'Failed'}else{'Passed'}}else{@{Pass='Passed';Fail='Failed';Investigate='Investigate'}[$outcome]}
+                        $expected=if($control -eq '2011'){if($mode -eq 'Days'){'Skipped'}else{'Failed'}}else{@{Pass='Passed';Fail='Failed';Investigate='Investigate'}[$outcome]}
                         if($r.Result -cne $expected){throw "Retention mode regression: $($case.Id) $mode $quantity"}
                         $retentionModeChecks++
                     }
@@ -324,9 +335,10 @@ function Invoke-VbrNativeValidation {
         $fullReportFolder = Join-Path $run 'full-pack-preview'
         $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
         $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
-        if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'NotRun','Error').Count -or @($fullRows|Where-Object Result -eq 'Skipped').Count -ne 7) { throw 'Full native report did not evaluate 24 controls and skip 7 placeholders.' }
-        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
+        if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'NotRun','Error').Count -or @($fullRows|Where-Object Result -eq 'Skipped').Count -ne 8) { throw 'Full native report must skip 2011 for all-day-based jobs and all 7 host placeholders.' }
+        $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
         $expectedFull['1003']='Passed';$expectedFull['4020']='Investigate'
+        foreach($id in @('4030','4031','4032')){$expectedFull[$id]='Investigate'}
         foreach($id in $alwaysSkipped){$expectedFull[$id]='Skipped'}
         foreach ($row in $fullRows) {
             $key=$row.Id.Substring('MP.VBR.'.Length)
@@ -334,11 +346,13 @@ function Invoke-VbrNativeValidation {
             $expected=$expectedFull[$key]
             if ($row.Result -ne $expected -or $row.Product -ne 'Veeam Backup & Replication' -or -not $row.Area) { throw "Full native report mismatch: $($row.Id)" }
             if($row.Result -eq 'Skipped'){continue}
-            if ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
+            if ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state(?: / Required state)?\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
         }
         $htmlReports = @(Get-ChildItem -LiteralPath $fullReportFolder -Filter '*.html' -File)
         if ($htmlReports.Count -ne 1 -or [IO.File]::ReadAllText($htmlReports[0].FullName) -notmatch 'data:image/svg\+xml;base64,') { throw 'Full native report product icon missing.' }
         $fullEnvelope=Get-Content ([IO.Path]::ChangeExtension($htmlReports[0].FullName,'.json')) -Raw|ConvertFrom-Json
+        $nist=@($fullEnvelope.Frameworks|Where-Object Key -CEQ 'nist-800-53-r5')
+        if($nist.Count -ne 1 -or $nist[0].Complete -ne $false -or (@($nist[0].Requirements.Id|Sort-Object) -join ',') -cne 'CP-9,CP-9(8)'){throw 'Native NIST framework must use the core catalog and only the mapped subset.'}
         if(@($fullEnvelope.Frameworks|Where-Object { $_.Name -match 'Host|Windows benchmark|Unassessed' }).Count){throw 'Source-only evidence was presented as a host benchmark.'}
         $preview.Operations.GetJob.guestProcessing.appAwareProcessing.isEnabled = $false
         $preview.Operations.GetAllSessions[0].result.isCanceled = $true
@@ -425,7 +439,8 @@ function Invoke-VbrNativeValidation {
         $minimumFolder=Join-Path $run 'minimum-reader-preview'
         $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
         $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
-        $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Investigate';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
+        $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
+        foreach($id in @('4030','4031','4032')){$expectedMinimum[$id]='Investigate'}
         foreach($id in $alwaysSkipped){$expectedMinimum[$id]='Skipped'}
         if($minimumRows.Count -ne $allControlIds.Count){throw 'Native no-config run omitted controls'}
         foreach($row in $minimumRows){

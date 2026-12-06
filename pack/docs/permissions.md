@@ -13,7 +13,7 @@ All assessment operations below are GET reads. Backup Administrator is neverthel
 | MP.VBR.2002 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Server configuration backup |
 | MP.VBR.2003 | ComprehensiveAdministrator | GetConfigBackupOptions (`/api/v1/configBackup`) | Server configuration backup |
 | MP.VBR.2010 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported backup jobs; explicit nonempty ExpectedJobIds override; typed day-based retention |
-| MP.VBR.2011 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported backup jobs; explicit nonempty ExpectedJobIds override; typed point-count retention |
+| MP.VBR.2011 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported backup jobs; explicit nonempty ExpectedJobIds override; verified retention mode; skip only when all assessed jobs are day-based |
 | MP.VBR.2012 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported backup jobs; explicit nonempty ExpectedJobIds override; configured required weekday coverage |
 | MP.VBR.2013 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported backup jobs; explicit nonempty ExpectedJobIds override; health-check enablement only |
 | MP.VBR.2014 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | Opt-in Tags; All discovers applicable VMware and Hyper-V jobs, legacy preference VMware only; explicit nonempty IDs override; no resolved-asset inventory claim |
@@ -30,6 +30,9 @@ All assessment operations below are GET reads. Backup Administrator is neverthel
 | MP.VBR.4010 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported jobs; explicit nonempty IDs override; current job encryption setting |
 | MP.VBR.4011 | OperationalReader | GetAllJobs (`/api/v1/jobs`)<br>GetJob (`/api/v1/jobs/{id}`) | All: API-visible supported jobs; explicit nonempty ExpectedJobIds override; informational application-aware review always Investigate. Report explicit ClassifiedApplicationJobIds and typed setting; only known SQL Server or Active Directory workload applicability is advised, never inferred. |
 | MP.VBR.4020 | ComprehensiveAdministrator | GetSecurityAnalyzerSession (`/api/v1/securityAnalyzer/lastRun`)<br>GetBestPracticesComplianceResult (`/api/v1/securityAnalyzer/bestPractices`) | Aggregate Veeam-reported best-practices results only; no per-Windows-practice or OS validation. |
+| MP.VBR.4030 | ComprehensiveAdministrator | ViewAllUsers (`/api/v1/security/users`) | Complete bounded VBR users/groups inventory; advisory role, service-account and MFA review; no OS-account enablement inference. |
+| MP.VBR.4031 | ComprehensiveAdministrator | ViewAllApplications (`/api/v1/security/applications`) | REST 1.3-rev3 application inventory; advisory ownership, roles and secret-expiry metadata review; no secret values collected. |
+| MP.VBR.4032 | OperationalReader |  | Connector-recorded authentication method, server endpoint, API revision, connection time and TLS for this run; no token decoding or additional request. |
 | MP.VBR.5010 | ComprehensiveAdministrator |  | Always skipped: WDigest host validation not implemented; no OS instance inspected. |
 | MP.VBR.5011 | ComprehensiveAdministrator |  | Always skipped: LSA protected-process runtime validation not implemented; no OS instance inspected. |
 | MP.VBR.5012 | ComprehensiveAdministrator |  | Always skipped: Credential Guard runtime validation not implemented; no OS instance inspected. |

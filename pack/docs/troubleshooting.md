@@ -52,7 +52,7 @@ issue:
 | HTTPS server-time probe | Certificate error: approved trust chain and matching FQDN/SAN. HTML/404: confirm VBR endpoint and API path, not another Veeam product. |
 | Login/account | Verify credentials, VBR Users & Roles, and the approved integration-account MFA/service-account setup. Do not disable human MFA. |
 | Authenticated 403 | Ask the VBR administrator to verify the operation and object visibility; no automatic role or account fallback. |
-| API revision/build error | Confirm VBR 13.1 and `1.3-rev2`; older APIs are not qualified by this pack. |
+| API revision/build error | Password defaults to VBR 13.1 / `1.3-rev2`; Application requires VBR 13.2.0.193 or newer / `1.3-rev3`. Do not force an older revision. |
 
 1. Confirm the host name and configured REST listener with the VBR administrator. For VBR 13.1, HTTPS 443 is preferred; 9419 remains a backward-compatible endpoint.
 2. From the assessment computer, test only the relevant port with `Test-NetConnection vbr.example.net -Port 443` (or `9419`). TCP reachability alone does not prove REST health.
@@ -63,14 +63,25 @@ issue:
 
 Avoid `SkipCertificateCheck` for normal operation: it disables server identity verification. `AllowHttp` is a separate client opt-in, not VBR's default transport, and sends credentials and evidence without TLS protection. Do not store either opt-in in persistent configuration. If certificate bypass is used for a controlled diagnostic, treat the result as untrusted and restore strict validation immediately.
 
+For application authentication, confirm the application credential's client ID
+and secret, VBR role, VBR minimum build, and REST revision. `AuthenticationMethod`
+defaults to `Password`; application mode defaults to `1.3-rev3`. It cannot use
+`ComprehensiveAdministrator` or `1.3-rev2`; those combinations are rejected
+locally, with no password fallback. An application identity does not have the
+Backup Administrator role, and Microsoft Graph credentials or managed identity
+are not substitutes for VBR application credentials. Never include the client
+secret or access token in a diagnostic, report, command argument, or issue.
+
 ## Results are Investigate or Fail
 
 - **Investigate:** check whether data is absent, unknown, inaccessible, or incomplete. Correct endpoint, identity, inventory, or selection issues; do not infer missing facts.
 - **Fail:** compare the finding with the configured requirement and the observed evidence. A known disabled protection setting or known policy shortfall should not be made compliant by lowering the baseline unless the policy owner explicitly approves that change.
 - **3002:** the test assesses the latest completed backup result for each enabled job, not every historical run. Known disabled jobs are excluded and disclosed. A newer running or incomplete attempt, missing history, or no enabled jobs means Investigate; an older success does not supersede a newer attempt. Review the correlated run/retry chain and warnings.
 - **4011:** this is an advisory that always returns Investigate with Info severity. Review the reported setting and explicit classification for each job against its workload; SQL Server and Active Directory are known relevant scenarios, but do not classify jobs just to change the outcome. The result does not establish application consistency or restore success.
-- **3006 / 3007:** the default requires at least 14 actual listed points and 14 complete UTC dates before today, respectively. These are separate site-policy thresholds. Veeam's ordinary default for new jobs is 7 days; it is not equivalent to 14 restore points or the pack's 14-date window. Explicitly setting `RequiredRecoveryDays` to zero opts out and produces Investigate; use only when the policy owner approves the exception.
-- **2011:** VBR 13 uses point-based retention for existing legacy jobs but deprecates it for new jobs. A day-based setting is not converted to a point count; assess the applicable retention mode rather than changing units to force a pass.
+- **3006 / 3007:** the default requires at least 14 actual listed points and 14 complete UTC dates before today, respectively. These are separate site-policy thresholds, unchanged by 2010/2011. Veeam's ordinary default for new jobs is 7 days; it is not equivalent to 14 restore points or the pack's 14-date window. Explicitly setting `RequiredRecoveryDays` to zero opts out and produces Investigate; use only when the policy owner approves the exception.
+- **2010:** Requires day-based retention at or above `VBR.MinimumRetentionDays` (default 14). A verified point-based mode fails regardless of quantity; follow an approved site upgrade or migration to day-based retention. Unknown mode or unverified day quantity investigates. Assessment does not change VBR configuration.
+- **2011:** This is a legacy migration-mode check, not a point-count threshold; `VBR.MinimumRestorePoints` remains for backward compatibility and no longer affects its result. Any known point-based mode fails regardless of quantity; a complete, nonempty assessed supported-job set with known day-based modes natively skips, not passes. Empty/incomplete scope or unknown mode investigates. Mixed known day/point modes fail; mixed day/unknown modes investigate. Mode detection is independent of quantity, so known day mode with unknown quantity may skip 2011 while 2010 investigates. VBR 13 deprecates point-based retention for new jobs; existing point-based jobs may continue after upgrade. The pack's migration policy does not claim Veeam requires these jobs to stop working. Do not convert days to points or change VBR configuration as part of assessment.
+- **4030–4032:** These Info-severity security-review advisories always Investigate; they are not compliance verdicts. 4030 reads users at REST `1.3-rev2`, and 4031 reads registered applications at `1.3-rev3`; both endpoints are administrator-gated. 4032 reviews the current run's connection/authentication context. Review only the reported names, roles, MFA/service-account flags, owner, non-secret client ID and expiry where applicable. The checks do not establish underlying OS account enabled state or infer JWT configuration. Missing privileges or unavailable API evidence are not a clean result. Never share secret values from the connection or VBR console.
 
 ## Analyzer controls (1003 and 4020)
 

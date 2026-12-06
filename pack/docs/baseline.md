@@ -17,8 +17,8 @@ Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framewor
 | ServiceClassPolicyJson | Empty | 2015 explicit JSON classes and job assignments; no inferred tiers. |
 | CatchAllJobId / CatchAllJobName | Empty | 2016: explicitly designate one job by UUID or uniquely matched literal name; check configured retention and schedule, not universal coverage. |
 | MinimumServerBuild | 13.1.2.57 | Dated four-part pack default from the reviewed build baseline; revalidate patch guidance. |
-| MinimumRetentionDays | 14 | Day-based retention only. |
-| MinimumRestorePoints | 14 | Point-count retention only; not equivalent to days. |
+| MinimumRetentionDays | 14 | 2010: minimum day-based retention. A verified point-based mode fails regardless of quantity; unknown mode or unverified day quantity investigates. |
+| MinimumRestorePoints | 14 | Retained for backward compatibility; no longer affects 2011's mode-based legacy migration check. Not equivalent to days. |
 | MinimumAvailableRestorePoints | 14 | Actual API-listed points in one correlated job history per expected object (3006); independent of configured retention mode. |
 | RequiredRecoveryDays | 14 | Approved complete UTC-date coverage default before today (3007). Explicit zero opts out with Investigate; not derived from VBR retention. |
 | MinimumConfigurationBackupRestorePoints | 14 | Configuration-backup points. |
@@ -49,6 +49,17 @@ including when Maester runs on Windows VBR. They do not use WinRM or infer a hos
 connection from the VBR role. A skipped placeholder is not passed, compliant, or
 assessed; the listed Windows states remain unassessed until a host-bound OS
 collector and site policy are implemented.
+
+Controls 4030–4032 are **Info-severity review advisories** and always return
+**Investigate**. 4030 reviews VBR users through an administrator-gated REST
+`1.3-rev2` GET; 4031 reviews registered applications through an
+administrator-gated REST `1.3-rev3` GET. 4032 reviews the current run's
+connection and authentication context. They expose only review fields such as
+names, roles, MFA/service-account flags, application owner, non-secret client ID
+and expiry. They do not assess whether an underlying operating-system account is
+enabled, infer JWT configuration, or establish compliance. Missing access or
+evidence is not a clean result. Never include credential or token values in
+reports or configuration.
 
 ## First-run scope selection
 
@@ -138,8 +149,14 @@ none of these checks prove universal asset protection.
 
 ### Configured retention versus listed history
 
-2010 checks configured **days**; 2011 checks configured **restore-point quantity**.
-Neither counts listed inventory. 3006 separately counts unique API-listed points
+2010 requires configured **day-based retention**; 2011 checks retention mode as a
+legacy migration policy, not a restore-point quantity threshold. A complete,
+nonempty assessed job set with known day-based modes is natively Skipped by 2011,
+not Passed. Any known point-based mode fails; unknown modes or incomplete scope
+investigate. Mode detection is independent of quantity, so a known day mode with
+unknown quantity may skip 2011 while 2010 investigates. The `MinimumRestorePoints`
+setting remains for backward compatibility but no longer changes 2011. Neither
+2010 nor 2011 counts listed inventory. 3006 separately counts unique API-listed points
 within a single correlated job history, and 3007 checks an explicitly approved
 complete-UTC-date window. Multiple daily points, retries, missed jobs and retention
 boundaries prevent a general days-to-points equivalence. The UTC calendar window
@@ -147,13 +164,15 @@ also differs from elapsed-time retention and local schedules; an edge point can
 expire without demonstrating a missed local backup. Listed metadata is not a
 usability or restore verification claim.
 
-Veeam v13 deprecates point-based retention for **new jobs**, but keeps existing
-point-based jobs working after upgrade. Therefore 2011 still checks a configured
-`RestorePoints` policy where applicable; `Days` is Investigate/not comparable,
-not a numeric conversion. New controls 3006/3007 use actual listed IDs/timestamps
-and are independent of that configuration mode. The pack's configurable
-14-day/14-point baselines are site policy, not Veeam's documented ordinary-job
-default of 7 days. See [Veeam's retention guidance](https://helpcenter.veeam.com/docs/vbr/userguide/retention_policy.html).
+Veeam v13 deprecates point-based retention for **new jobs**; existing point-based
+jobs may continue after upgrade. The pack's 2010/2011 migration policy recommends
+reviewing known point-based jobs for an approved upgrade or migration to day-based
+retention; it does not claim Veeam requires existing jobs to stop working, and
+assessment does not change VBR configuration. No day/point number conversion is
+made. Controls 3006/3007 use actual listed IDs/timestamps and are independent of
+retention mode. The 14-day retention threshold and 14-listed-point threshold are
+separate site policies, not equivalent baselines; Veeam's documented ordinary-job
+default is 7 days. See [Veeam's retention guidance](https://helpcenter.veeam.com/docs/vbr/userguide/retention_policy.html).
 
 For an explicitly approved daily UTC policy, select the new controls and set both
 requirements independently:
@@ -255,4 +274,4 @@ Precedence is selected-test runtime parameter, native instance/test TestSettings
 
 Current limits: health-check control 2013 evaluates enablement only, not weekly frequency. Scope 2012 to jobs subject to the configured automatic weekday-coverage policy via test-specific ExpectedJobIds; do not apply it indiscriminately to approved manual/chained jobs. Encryption checks observe current configuration, not historical backup-file encryption. Restore freshness uses object-scoped reads and backup/job correlations, not the latest job timestamp; incomplete correlations Investigate. This does not prove every undeclared job/object or restore success.
 
-For retention controls 2010/2011, day and point-count units are not interchangeable; a known value in the other unit is Investigate in the selected control and should be assessed with the corresponding control. For repository controls 1002/3004, a known offline or outdated state is Fail even when other status or capacity evidence is unknown; missing evidence without a known failing state is Investigate.
+For retention controls 2010/2011, day and point-count units are not interchangeable. 2010 requires day-based retention and fails a verified point-based mode; unknown mode or unverified day quantity investigates. 2011 is a migration-mode check: any known point-based mode fails, a complete nonempty set of known day-based modes skips (not passes), and unknown mode or incomplete/empty scope investigates. Mode detection is independent of quantity. For repository controls 1002/3004, a known offline or outdated state is Fail even when other status or capacity evidence is unknown; missing evidence without a known failing state is Investigate.

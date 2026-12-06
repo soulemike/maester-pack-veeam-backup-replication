@@ -27,7 +27,7 @@
   }],
   "Settings": {
     "VBR.Server": {"Type":"string","Default":"","Description":"Approved VBR HTTPS origin. VBR 13.1 prefers https://vbr.example.net (443); 9419 is the compatibility port. Custom hostname/IP/ports supported; no API path or credentials."},
-    "VBR.MinimumServerBuild": {"Type":"string","Default":"13.1.2.57","Description":"Dated minimum approved four-part build; revalidate vendor recommendations."},
+    "VBR.MinimumServerBuild": {"Type":"string","Default":"13.1.2.57","Description":"Dated minimum approved four-part build, applied in addition to the supported product-family minimum (13.1.2.57 for 13.1; 13.2.0.193 for 13.2). Revalidate vendor recommendations."},
     "VBR.ScopeMode": {"Type":"string","Default":"All","AllowedValues":["All","Explicit"],"Description":"All automatically assesses API-visible supported inventory when an expected-ID list is empty. Explicit requires declared IDs and treats empty scope as Investigate. Nonempty lists override automatic scope for that object type."},
     "VBR.ExpectedJobIds": {"Type":"string[]","Default":[],"Description":"Optional job UUID scope override. Empty in All mode discovers API-visible supported jobs; empty in Explicit mode is unconfigured."},
     "VBR.ExpectedRepositoryIds": {"Type":"string[]","Default":[],"Description":"Optional repository UUID scope override. Empty in All mode uses API-visible repository state records; empty in Explicit mode is unconfigured."},
@@ -42,7 +42,7 @@
     "VBR.RequiredJobBackupDays": {"Type":"string[]","Default":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"Description":"Required weekdays covered by every expected job's enabled automatic schedule; default requires all seven days. Choose 1-7 unique weekday names."},
     "VBR.MinimumConfigurationBackupRestorePoints": {"Type":"int","Default":14},
     "VBR.MinimumRetentionDays": {"Type":"int","Default":14},
-    "VBR.MinimumRestorePoints": {"Type":"int","Default":14},
+    "VBR.MinimumRestorePoints": {"Type":"int","Default":14,"Description":"Legacy setting retained for configuration compatibility. 2011 now requires migration to day-based retention regardless of point count; this setting no longer affects its result. Actual listed-point quantity remains a separate 3006 policy."},
     "VBR.MinimumAvailableRestorePoints": {"Type":"int","Default":14,"Description":"Independent minimum listed correlated points in one job history per expected object; never derived from retention days."},
     "VBR.RequiredRecoveryDays": {"Type":"int","Default":14,"Description":"Approved default: 14 complete UTC dates before today. Explicit zero opts out with Investigate; not inferred from VBR retention or local scheduling."},
     "VBR.MaximumRestorePointAgeHours": {"Type":"int","Default":26},

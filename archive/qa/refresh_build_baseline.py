@@ -173,9 +173,25 @@ def parse(html):
 
 def baseline(root):
     data = json.loads((root / BASELINE).read_text(encoding='utf-8'))
-    if (set(data) != {'Family', 'MinimumVersion', 'Source', 'ReleaseDate', 'CheckedDate'} or
+    required={'Family', 'MinimumVersion', 'Source', 'ReleaseDate', 'CheckedDate'}
+    if (not required.issubset(data) or set(data)-required-{'SupportedFamilies'} or
             data['Family'] != '13.1' or data['Source'] != SOURCE):
         raise ValueError('Unexpected baseline metadata')
+    if 'SupportedFamilies' in data:
+        families=data['SupportedFamilies']
+        if not isinstance(families,list) or len(families)!=2 or {f.get('Family') for f in families if isinstance(f,dict)}!={'13.1','13.2'}:
+            raise ValueError('Unexpected supported families')
+        for family in families:
+            if (not {'Family','MinimumVersion','ApiRevision'}.issubset(family) or
+                set(family)-{'Family','MinimumVersion','ApiRevision','Source','ReleaseDate','CheckedDate'}):
+                raise ValueError('Unexpected supported family metadata')
+            value=family['MinimumVersion']
+            if not isinstance(value,str) or not re.fullmatch(r'\d+\.\d+\.\d+\.\d+',value):
+                raise ValueError('Invalid family minimum')
+            minimum=tuple(int(part) for part in value.split('.'))
+            expected_minor=1 if family['Family']=='13.1' else 2
+            if minimum[:2]!=(13,expected_minor) or family['ApiRevision']!=('1.3-rev2' if expected_minor==1 else '1.3-rev3'):
+                raise ValueError('Unsupported family/revision pair')
     version(data['MinimumVersion'])
     if date(data['ReleaseDate']) > date(data['CheckedDate']):
         raise ValueError('Release date follows checked date')

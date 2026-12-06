@@ -1,5 +1,5 @@
 {
-  "Framework": "vbr-nist800209-evidence",
+  "Framework": "nist-800-209",
   "Name": "VBR evidence contributions — not full NIST SP 800-209 compliance",
   "Version": "Final, October 2020; not the 2026 Revision 1 draft",
   "Url": "https://csrc.nist.gov/pubs/sp/800/209/final",

@@ -131,6 +131,8 @@ try {
         $test=@($result.Tests|Where-Object Id -CEQ $id)
         if($test.Count -ne 1 -or $test[0].Result -cne 'Skipped' -or $test[0].Benchmark){throw 'Lab.ApiBaselinePlaceholderExecuted'}
     }
+    $migration=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.2011')[0]
+    if($migration.Result -ceq 'Passed' -or ($migration.Result -ceq 'Skipped' -and $migration.ResultDetail.TestResult -notmatch 'All assessed jobs use day-based retention')){throw 'Lab.ApiBaselineRetentionOutcome'}
     $phase='Report'
     $html=@(Get-ChildItem -LiteralPath $output -Filter '*.html' -File)
     if($html.Count -ne 1){throw 'Lab.ApiBaselineReportMissing'}

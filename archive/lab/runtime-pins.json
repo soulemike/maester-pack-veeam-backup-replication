@@ -1,5 +1,6 @@
 {
   "VbrIso":{"FileName":"VeeamBackup&Replication_13.1.2.57_20261105.iso","Sha256":"659b737bf373f23e91d5afb5defc386f5160bd6bc28dc06df4f28fbca5663eae","Build":"13.1.2.57","Source":"https://www.veeam.com/kb4738"},
+  "VbrUpgradeIso":{"FileName":"VeeamBackup&Replication_13.2.0.193_20261126.iso","Sha256":"a5d5cf16d02899c4c3294eb881368f8c7ec09e9899ab5994d1a56d2853234ee3","Build":"13.2.0.193","Source":"https://www.veeam.com/kb4738"},
   "PowerShellWindows":{"Version":"7.7.0","Url":"https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip","Sha256":"7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f"},
   "MaesterVersion":"3.0.0"
   ,"OpenSshWindows":{"Version":"10.4.0.0p1-Preview","Url":"https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip","Sha256":"b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957"}

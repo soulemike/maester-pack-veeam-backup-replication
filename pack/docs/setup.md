@@ -1,8 +1,10 @@
 # Setup
 
-Use PowerShell **7.4+** and VBR **13.1 / REST 1.3-rev2**. Install the latest stable
-Maester; [compatibility](compatibility.md) lists the versions actually validated
-and the pack's minimum-build policy.
+Use PowerShell **7.4+** and the documented VBR REST API. Password authentication
+uses REST **1.3-rev2** by default; application authentication requires VBR
+**13.2.0.193 / REST 1.3-rev3**. Install the latest stable Maester;
+[compatibility](compatibility.md) lists supported minimum builds and validation
+status.
 
 ## Install, connect and run
 
@@ -54,7 +56,7 @@ configuration. `VBR.ScopeMode` defaults to **All**:
 job, repository-state and protected-object checks discover their API-visible
 supported scope automatically. The example above opts into administrator evidence;
 the connector itself defaults to `OperationalReader` when `Profile` is omitted.
-Both profiles assess without changing VBR and include all **31 controls**: 24
+Both profiles assess without changing VBR and include all **34 controls**: 27
 active VBR API checks and seven Windows-host placeholders that always return
 **Skipped**. Reader mode returns **Investigate** for administrator-only checks
 without requesting their evidence; no account or role is elevated automatically.
@@ -279,6 +281,62 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
 ```
 
 Only for a separately approved administrator assessment, set `Profile = 'ComprehensiveAdministrator'` and `AllowAdministrator = $true`. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
+
+## Application authentication
+
+Application authentication is available for reader automation on VBR **13.2.0.193**
+or newer, using REST **1.3-rev3**. Prefer an approved application credential for
+unattended reader runs. It uses the existing `PSCredential` input: `UserName` is
+the VBR application's client ID (including a `urn:` prefix if present), and
+`Password` is its client secret. For example:
+
+```powershell
+$applicationCredential = Get-Credential -Message 'VBR application client ID and client secret'
+NativeConnect-MaesterServiceSetting @{
+    Server = 'https://vbr.example.net'
+    AuthenticationMethod = 'Application'
+    Credential = $applicationCredential
+}
+```
+
+`AuthenticationMethod` defaults to `Password` for compatibility. `ApiRevision`
+is optional and defaults to `1.3-rev2` for password authentication and
+`1.3-rev3` for application authentication. The default profile remains
+`OperationalReader`. The application must have an approved VBR role; application
+roles include Backup Viewer, Security Administrator and Incident Operator, but
+not Backup Administrator. Do not grant roles as part of assessment setup.
+
+Application authentication cannot be combined with
+`ComprehensiveAdministrator`, API revision `1.3-rev2`, or `AllowHttp`; the
+connector rejects those combinations locally and does not fall back to password
+authentication.
+Keep the existing, separately approved Backup Administrator account for broad
+inventory and administrator-only server evidence. Do not replace it with an
+application credential or silently grant that role. Application registration
+and role configuration are separate VBR administration tasks; the pack does not
+create applications or change VBR.
+
+The connector sends a `POST` to the VBR token endpoint with the
+`grant_type=client_credentials` form field and HTTP Basic authentication using
+the URL-encoded client ID and secret. Tokens are access-only and are not
+refreshed; a new request obtains a new token. The connector retains
+its private `SecureString` clone only for the connection lifetime and disposes
+it on close. PowerShell/.NET cannot guarantee wiping plaintext copies from
+process memory, so do not print or persist credentials. Never put secrets in
+Maester configuration, command-line arguments, logs or reports. Before using
+application credentials, review module logging and PowerShell transcription
+policies: the connector avoids placing secret values in command arguments, but
+local logging policy still matters. Microsoft Graph application credentials and
+managed identity do not authenticate to a VBR application registration.
+
+The new 4030 and 4031 application/user review checks use administrator-gated
+GET endpoints; an identity without permission cannot provide their evidence.
+4032 reviews the current connection and always Investigates. These Info-severity
+advisories are not compliance verdicts and do not infer whether an account is
+enabled or whether JWT authentication is configured. The checks collect only
+the documented non-secret identity and configuration fields; they never report
+secret values. No check establishes whether the underlying operating-system
+account is enabled.
 
 ## Optional: inventory discovery and scoped policy
 

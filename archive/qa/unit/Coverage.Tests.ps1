@@ -77,7 +77,7 @@ function InvokeVbrCoverageTests {
             $catalog=Copy-TestCoverage;$catalog.Upstream.FeatureUrl='https://github.com/VeeamHub/veeam-healthcheck/blob/main/docs/features.md'
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.UnpinnedUpstreamSource'
         }
-        It 'requires a per-framework explanation and native evidence namespace for every alignment' {
+        It 'requires a per-framework explanation and native framework key for every alignment' {
             $catalog=Copy-TestCoverage;$catalog.WhyThisMatters['MP.VBR.2001']['csf']=''
             {Test-VbrCoverageCatalog -Root $coverageRoot -Catalog $catalog}|Should -Throw 'Coverage.MissingFrameworkExplanation'
             $catalog=Copy-TestCoverage;$catalog.NativeFrameworkKeys['scf']='vbr-scf-evidence'
@@ -87,14 +87,25 @@ function InvokeVbrCoverageTests {
             {Write-VbrCoverageTestMetadata -Root $coverageRoot -Check}|Should -Not -Throw
             $catalog=Copy-TestCoverage
             $classification=Get-VbrExpectedTestClassification $catalog 'MP.VBR.3006' $coverageRoot
-            $classification.Control|Should -Contain 'vbr-csf2-evidence:PR.DS-11'
-            $classification.Control|Should -Contain 'vbr-nist80053r5-evidence:CP-9'
-            $classification.Tag|Should -Contain 'ControlEvidence:vbr-csf2-evidence:PR.DS-11'
-            $classification.Tag|Should -Contain 'Alignment:Supporting:vbr-csf2-evidence:PR.DS-11'
+            $classification.Control|Should -Contain 'nist-csf-2.0:PR.DS-11'
+            $classification.Control|Should -Contain 'nist-800-53-r5:CP-9'
+            @($classification.Tag|Where-Object{$_ -match '^(ControlEvidence|Framework|FrameworkVersion|Alignment:Supporting):'}).Count|Should -Be 0
             foreach($id in @('MP.VBR.1003','MP.VBR.4020')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
                 $unmapped=Get-VbrExpectedTestClassification $catalog $id $coverageRoot
                 $unmapped.Control|Should -BeNullOrEmpty
                 @($unmapped.Tag|Where-Object{$_ -like 'ControlEvidence:*'}).Count|Should -Be 0
+            }
+        }
+        It 'uses the core NIST catalog without shadowing it and credits every test to the requested GitHub contributor' {
+            $suite=Get-Content "$coverageRoot/tests/suite.json" -Raw|ConvertFrom-Json
+            $suite.Frameworks.Key|Should -Not -Contain 'nist-800-53-r5'
+            Test-Path "$coverageRoot/tests/frameworks/nist-800-53-r5.json"|Should -BeFalse
+            foreach($file in Get-ChildItem "$coverageRoot/tests/Test.MP.VBR.*.ps1") {
+                $tokens=$null;$errors=$null
+                $ast=[Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+                $attribute=$ast.Find({param($node)$node -is [Management.Automation.Language.AttributeAst] -and $node.TypeName.Name -eq 'MaesterTest'},$true)
+                @($attribute.NamedArguments|Where-Object ArgumentName -EQ Contributor).Count|Should -Be 1
+                ($attribute.NamedArguments|Where-Object ArgumentName -EQ Contributor).Argument.SafeGetValue()|Should -Be 'TidusandYuna'
             }
         }
         It 'keeps planned Windows-host links unassessed and restricts their permissions to zero operations' {
@@ -124,7 +135,7 @@ function InvokeVbrCoverageTests {
         It 'exports all allowed framework references, including unassessed gaps, without scoring placeholders' {
             {Write-VbrCoverageFrameworks -Root $coverageRoot -Check}|Should -Not -Throw
             $catalog=Copy-TestCoverage
-            foreach($source in $catalog.Sources|Where-Object{$catalog.NativeFrameworkKeys[$_.Id]}) {
+            foreach($source in $catalog.Sources|Where-Object{$catalog.NativeFrameworkKeys[$_.Id] -and $_.Id -cne '800-53'}) {
                 $framework=Get-Content "$coverageRoot/tests/frameworks/$($catalog.NativeFrameworkKeys[$source.Id]).json" -Raw|ConvertFrom-Json -AsHashtable
                 $framework.Version|Should -Be $source.Version
                 $framework.Requirements.Count|Should -Be $source.AllowedReferences.Count

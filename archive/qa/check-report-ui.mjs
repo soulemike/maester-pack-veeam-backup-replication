@@ -14,7 +14,7 @@ const coverage = JSON.parse(fs.readFileSync('pack/catalog/coverage.json', 'utf8'
 const expectedIds = coverage.Controls.map(control => control.TestId);
 if (tests.length !== expectedIds.length || new Set(tests.map(test => test.Id)).size !== expectedIds.length || expectedIds.some(id => !tests.some(test => test.Id === id))) throw new Error('Expected every shipped classified native control');
 const placeholders = new Set(coverage.Controls.filter(control => control.Execution === 'AlwaysSkipped').map(control => control.TestId));
-if (tests.filter(test => test.Result === 'Skipped').length !== placeholders.size || placeholders.size !== 7 || tests.length !== 31) throw new Error('Expected 24 evaluated controls and seven always-skipped Windows placeholders');
+if (tests.some(test => test.Result === 'Skipped' && !placeholders.has(test.Id) && test.Id !== 'MP.VBR.2011') || placeholders.size !== 7 || tests.length !== expectedIds.length) throw new Error('Only seven host placeholders and the conditional 2011 migration check may skip');
 if (native.Frameworks?.some(framework => /host|windows benchmark|unassessed/i.test(framework.Name || ''))) throw new Error('Source evidence was labeled as a host benchmark');
 const browser = await chromium.launch({ headless: true });
 const checked = [];
@@ -35,12 +35,17 @@ try {
       checked.push({ Id: test.Id, Result: test.Result, WindowsPlaceholder: true });
       continue;
     }
+    if (test.Id === 'MP.VBR.2011' && test.Result === 'Skipped') {
+      if (!/All assessed jobs use day-based retention/.test(test.ResultDetail?.TestResult || '') || !await page.getByText('All assessed jobs use day-based retention', { exact: false }).count()) throw new Error('2011 skipped without visible verified all-day-based scope');
+      checked.push({ Id: test.Id, Result: test.Result, DayBasedRetention: true });
+      continue;
+    }
     await page.getByRole('heading', { name: 'What this checks', exact: true }).waitFor({ state: 'visible' });
     await page.getByRole('heading', { name: 'References', exact: true }).waitFor({ state: 'visible' });
     const markdown = page.locator('.mt-md:visible');
     if (!await markdown.getByText('Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification.', { exact: false }).count()) throw new Error(`${test.Id}: missing visible alignment limitation`);
     if (test.Benchmark) {
-      if (!test.Benchmark.Framework.endsWith('-evidence') || !/not benchmark compliance/.test(test.Benchmark.AssessmentScope || '')) throw new Error(`${test.Id}: native benchmark lost its evidence-only scope`);
+      if (!Object.values(coverage.NativeFrameworkKeys).includes(test.Benchmark.Framework) || !/not benchmark compliance/.test(test.Benchmark.AssessmentScope || '')) throw new Error(`${test.Id}: native benchmark lost its evidence-only scope`);
       if (!await markdown.first().getByText('Framework scope:', { exact: false }).count()) throw new Error(`${test.Id}: mapped finding omitted scope disclaimer`);
     }
     await markdown.getByRole('heading', { name: 'Why this matters', exact: true }).waitFor({ state: 'visible' });
@@ -50,7 +55,7 @@ try {
     if (await markdown.count() < 2 || await markdown.locator('ul').count() < 2) throw new Error(`${test.Id}: missing rendered explanatory content`);
     const tables = markdown.first().locator('table');
     const hasComparison = await tables.locator('thead th').filter({ hasText: /^Result$/ }).count() > 0;
-    const measuredCount = test.ResultDetail.TestResult.split('\n').filter(line => line.startsWith('| ') && /\| (?:✅ Passed|❌ Failed|🔎 Investigate|✅ Veeam-reported OK|❌ Veeam-reported violation) \|/u.test(line)).length;
+    const measuredCount = test.ResultDetail.TestResult.split('\n').filter(line => line.startsWith('| ') && /\| (?:✅ Passed|❌ Failed|🔎 Investigate(?: \([^)]*\))*|✅ Veeam-reported OK|❌ Veeam-reported violation) \|/u.test(line)).length;
     const multipleCards = (test.ResultDetail.TestResult.match(/^### (?:✅ Passed|❌ Failed|🔎 Investigate)/gm) || []).length > 1;
     if (multipleCards && !hasComparison) throw new Error(`${test.Id}: multi-item finding did not use a comparison table`);
     if (test.Id === 'MP.VBR.2003' || (test.Id === 'MP.VBR.2012' && !hasComparison)) {
@@ -65,9 +70,9 @@ try {
       const expectedTables = Math.max(1, Math.ceil(measuredCount / 20));
       if (await tables.count() !== expectedTables) throw new Error(`${test.Id}: expected ${expectedTables} comparison table(s)`);
       const rowCount = await tables.locator('tbody tr').count();
-      const optOut = (['MP.VBR.2014', 'MP.VBR.2015', 'MP.VBR.2016'].includes(test.Id) || (test.Id === 'MP.VBR.4020' && measuredCount === 0)) && test.Result === 'Investigate' && rowCount === 1;
+      const optOut = (['MP.VBR.2014', 'MP.VBR.2015', 'MP.VBR.2016'].includes(test.Id) || (['MP.VBR.4020','MP.VBR.4030','MP.VBR.4031'].includes(test.Id) && measuredCount === 0)) && test.Result === 'Investigate' && rowCount === 1;
       const minimumRows = test.Id === 'MP.VBR.2014' ? 2 : 3;
-      if (!optOut && rowCount < (test.Id === 'MP.VBR.4020' ? 2 : minimumRows)) throw new Error(`${test.Id}: comparison table has too few evaluated items plus the required row`);
+      if (!optOut && rowCount < (['MP.VBR.4020','MP.VBR.4030','MP.VBR.4031'].includes(test.Id) ? 2 : minimumRows)) throw new Error(`${test.Id}: comparison table has too few evaluated items plus the required row`);
       if (!optOut && !/✅ Passed|❌ Failed|🔎 Investigate|✅ Veeam-reported OK|❌ Veeam-reported violation/u.test((await tables.allTextContents()).join('\n'))) throw new Error(`${test.Id}: missing per-item results`);
       if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
         for (const table of await tables.all()) {
@@ -99,26 +104,26 @@ try {
     const finding = markdown.first();
     const text = await finding.innerText();
     if (/<br>|Assessment:/.test(text) || !text.includes('Current state') || !text.includes('Required state')) throw new Error(`${test.Id}: invalid rendered finding`);
-    if (test.Id === 'MP.VBR.2011' && text.includes('Retention mode: Days')) {
-      if (test.Result !== 'Investigate' || !text.includes('Not comparable to this control')) throw new Error('2011 unit mismatch is unclear');
-    }
-    if (test.Id === 'MP.VBR.2011' && hasComparison) {
-      const mismatched = tables.locator('tbody tr').filter({ hasText: 'Not comparable' });
-      const count = await mismatched.count();
-      if (count && !text.includes('Not comparable to this control')) throw new Error('2011 table omitted its unit-mismatch explanation');
-      for (const row of await mismatched.all()) {
-        const result = await row.locator('td').nth(1).innerText();
-        if (result !== '🔎 Investigate') throw new Error('2011 table marked a non-comparable unit as conformant');
+    if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
+      const legacy = hasComparison ? tables.locator('tbody tr').filter({ hasText: 'Upgrade to day-based retention' }) : null;
+      if ((legacy && await legacy.count()) || text.includes('Retention mode: Restore points')) {
+        if (test.Result !== 'Failed' || !text.includes('Upgrade')) throw new Error('Legacy retention did not fail with migration guidance');
+        for (const row of legacy ? await legacy.all() : []) {
+          if (await row.locator('td').nth(1).innerText() !== '❌ Failed') throw new Error('Restore-point-based job did not fail');
+        }
       }
-      if (count && count === measuredCount && test.Result !== 'Investigate') throw new Error('2011 all-unit-mismatch table did not investigate');
     }
     if (test.Id === 'MP.VBR.4011' && test.Result !== 'Investigate') throw new Error('4011 advisory review produced a pass/fail verdict');
-    if (test.Id === 'MP.VBR.4020' && (test.Result === 'Passed' || !text.includes('VEEAM-REPORTED') || !text.includes('not proof of association'))) throw new Error('4020 source association or aggregate guard missing');
-    if (test.Id === 'MP.VBR.1003' && !text.includes('VEEAM-REPORTED')) throw new Error('1003 source-only run health label missing');
+    if (['MP.VBR.4030','MP.VBR.4031','MP.VBR.4032'].includes(test.Id) && (test.Result !== 'Investigate' || test.Severity !== 'Info')) throw new Error(`${test.Id}: identity/provenance review produced a compliance verdict`);
+    if (test.Id === 'MP.VBR.4020') {
+      if (test.Result === 'Passed' || !text.includes('VEEAM-REPORTED') || !text.includes('not proof of association')) throw new Error('4020 source association or aggregate guard missing');
+      if ((await tables.first().locator('thead th').allTextContents()).join(',') !== 'API check name / ID,Veeam-reported status,Result' || /Duplicates \/ conflicts|No unresolved conflict/.test(text)) throw new Error('4020 redundant conflict column remains');
+    }
+    if (test.Id === 'MP.VBR.1003' && (!text.includes('VEEAM-REPORTED') || !text.includes('Run-health result:') || !text.includes('Warning policy:'))) throw new Error('1003 explicit run health or warning policy missing');
     if (test.Id === 'MP.VBR.3002' && text.includes('Canceled: Yes') && test.Result !== 'Failed') throw new Error('3002 canceled session did not fail');
     checked.push({ Id: test.Id, Result: test.Result, ListsRendered: true, VeeamReferencesVisible: true });
   }
-  if (/PRIVATE_FINDING_NOTE_SENTINEL|SECRET_OTHER_NOTE/.test(JSON.stringify(native) + overview)) throw new Error('Security Analyzer note leaked into native report');
+  if (/PRIVATE_FINDING_NOTE_SENTINEL|SECRET_OTHER_NOTE|PRIVATE_IDENTITY_PASSWORD_SENTINEL|PRIVATE_APPLICATION_SECRET_SENTINEL/.test(JSON.stringify(native) + overview)) throw new Error('Private analyzer or identity source field leaked into native report');
   await page.close();
 } finally {
   await browser.close();

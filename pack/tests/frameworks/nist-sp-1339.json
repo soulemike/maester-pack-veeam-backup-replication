@@ -1,35 +1,35 @@
 {
-  "Framework": "vbr-csf2-evidence",
-  "Name": "VBR evidence contributions — not full NIST Cybersecurity Framework compliance",
-  "Version": "2.0, final 2024-02-26",
-  "Url": "https://csrc.nist.gov/pubs/cswp/29/the-nist-cybersecurity-framework-csf-20/final",
+  "Framework": "nist-sp-1339",
+  "Name": "VBR evidence contributions — not full NIST SP 1339: OT Backup Quick Start Guide compliance",
+  "Version": "Final, 2026-06-17",
+  "Url": "https://csrc.nist.gov/pubs/sp/1339/final",
   "Requirements": [
     {
-      "Id": "PR.DS-11",
+      "Id": "ot-regular-backups",
       "AssessmentScope": "Partial evidence only — not benchmark compliance",
-      "Limitations": "Only selected backup configuration and point-in-time operational evidence are observed. Complete coverage, protection, maintained copies and tested recovery are not established.",
+      "Limitations": "OT applicability must be established by the organization. VBR schedule and execution evidence alone do not cover all OT assets or recovery procedures. This is a topic reference, not a numbered control.",
       "MissingEvidence": "Other required benchmark and organizational evidence remains outside these selected tests.",
       "WhyThisMatters": "Selected VBR evidence can contribute to review, but cannot establish the complete requirement."
     },
     {
-      "Id": "PR.PS-01",
+      "Id": "ot-backup-testing",
       "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
       "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
-      "MissingEvidence": "Effective Windows host configuration, runtime protection and approved policy for the actual VBR server; no OS instance is inspected.",
+      "MissingEvidence": "OT backup test execution and documented results.",
       "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
     },
     {
-      "Id": "RC.RP-03",
+      "Id": "ot-exercises",
       "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
       "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
-      "MissingEvidence": "Actual pre-restoration integrity verification tied to selected restoration assets.",
+      "MissingEvidence": "OT recovery exercises, operational validation and documented review.",
       "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
     },
     {
-      "Id": "RC.RP-05",
+      "Id": "ot-change-management",
       "AssessmentScope": "NotAssessed — no mapped test or executed evidence",
       "Limitations": "No currently mapped native Control. This requirement is not assessed by the pack.",
-      "MissingEvidence": "Restored-asset integrity, application/service validation and confirmation of normal operations.",
+      "MissingEvidence": "Backup integration with approved OT change-management processes.",
       "WhyThisMatters": "Explicit gap; a placeholder or absent test cannot establish a benchmark result."
     }
   ]

@@ -83,7 +83,7 @@ def secure_write(path, data):
         stream.write(data)
 
 
-def bundle_bytes(remote_assets=True):
+def bundle_bytes(remote_assets=True, maintenance=False):
     """Positive pack allowlist; no private files, installers or runtime downloads."""
     pack = ROOT / 'pack'
     files = [pack / x for x in ('maester-pack.json', 'maester-pack.guide.json', 'README.md',
@@ -97,6 +97,10 @@ def bundle_bytes(remote_assets=True):
                   'helpers/assets/NOTICE.md', 'assets/banner.png', 'assets/banner.svg')])
     guest = ROOT / 'archive/lab/guest/Invoke-ApiBaselineAssessment.ps1'
     files.append(guest)
+    allowed_guest={'Invoke-ApiBaselineAssessment.ps1'}
+    if maintenance:
+        allowed_guest.update({'Invoke-VbrUpgradePrecheck.ps1','Invoke-VbrUpgrade.ps1','Invoke-VbrUpgradeWorker.ps1','Invoke-VbrIdentityValidation.ps1'})
+        files.extend(ROOT/'archive/lab/guest'/name for name in sorted(allowed_guest) if name!='Invoke-ApiBaselineAssessment.ps1')
     versions = json.loads((ROOT / 'archive/qa/versions.json').read_text())
     hashes = {}
     for name, version in (('Maester', '3.0.0'), ('Pester', '5.7.1'),
@@ -140,7 +144,7 @@ def bundle_bytes(remote_assets=True):
             if not file.is_file() or file.is_symlink() or file.stat().st_size > 1_000_000:
                 fail('BundleFileInvalid')
             dest = 'pack/' + file.relative_to(pack).as_posix() if file.is_relative_to(pack) else 'guest/' + file.name
-            if not (dest.startswith('pack/') or dest == 'guest/Invoke-ApiBaselineAssessment.ps1'):
+            if not (dest.startswith('pack/') or dest.startswith('guest/') and file.name in allowed_guest):
                 fail('BundleEscape')
             archive.write(file, dest)
         archive.writestr('module-hashes.json', json.dumps(hashes, sort_keys=True))
@@ -667,7 +671,7 @@ def launch(args, azure_factory=Azure):
             if row['Id'] in skipped:
                 if row.get('Result') != 'Skipped':
                     fail('PlaceholderExecuted')
-            elif row.get('Result') not in ('Passed', 'Failed', 'Investigate', 'Error'):
+            elif row.get('Result') not in (('Failed', 'Investigate', 'Error', 'Skipped') if row['Id'] == 'MP.VBR.2011' else ('Passed', 'Failed', 'Investigate', 'Error')):
                 fail('ActiveTestNotAssessed')
         archive = pull(az, task, 'report', status.get('gzipBytes'), status.get('gzipSha256'))
         try:

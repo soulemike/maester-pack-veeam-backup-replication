@@ -49,12 +49,17 @@ function Get-VbrConnectionDescription {
     if (-not $script:VbrSession) { return $null }
     [pscustomobject]@{
         Service = 'VBR.RestApi'; Origin = $script:VbrSession.Origin.AbsoluteUri
+        ServerName = $script:VbrSession.ServerName; EndpointLabel = $script:VbrSession.EndpointLabel
         Principal = $script:VbrSession.Principal; Profile = $script:VbrSession.Profile
-        Generation = $script:VbrSession.Generation; ApiRevision = '1.3-rev2'
+        AuthenticationMethod = $(if ($script:VbrSession.AuthenticationMethod) { $script:VbrSession.AuthenticationMethod } else { 'Unknown' })
+        Generation = $script:VbrSession.Generation; ApiRevision = $(if ($script:VbrSession.ApiRevision) { $script:VbrSession.ApiRevision } else { '1.3-rev2' })
         ServerIdentity = $script:VbrSession.ServerIdentity
+        VbrId = $(if (Test-VbrGuid $script:VbrSession.ServerIdentity) { $script:VbrSession.ServerIdentity } else { $null })
         TransportSecurity = $script:VbrSession.TransportSecurity
+        ConnectedAt = $script:VbrSession.ConnectedAt
         ExpiresOn = $script:VbrSession.ExpiresOn
-        Qualification = 'PublicSchemaVerified; live verification pending'
+        SupportsApiRevision3 = ($script:VbrSession.SupportsApiRevision3 -is [bool] -and $script:VbrSession.SupportsApiRevision3 -eq $true)
+        Qualification = 'Connector-recorded session metadata; see compatibility documentation for qualification.'
     }
 }
 
@@ -65,8 +70,10 @@ function Initialize-VbrCatalog {
     $operations = @{}
     $commands = @{}
     foreach ($entry in $catalog.Operations) {
+        if ($entry.Revision -cnotin @('1.3-rev2', '1.3-rev3')) { throw 'VBR.InvalidEndpointCatalog' }
+        if ($entry.Contains('MaximumRecords') -and ($entry.MaximumRecords -isnot [int] -or $entry.MaximumRecords -lt 1 -or $entry.MaximumRecords -gt 100000)) { throw 'VBR.InvalidEndpointCatalog' }
         if ($entry.Id -notmatch '^[A-Za-z][A-Za-z0-9]+$' -or $operations.ContainsKey($entry.Id) -or
-            $entry.Method -cne 'GET' -or $entry.Revision -cne '1.3-rev2' -or
+            $entry.Method -cne 'GET' -or
             $entry.Path -notmatch '^/api/v1/[A-Za-z0-9/{}]+$' -or $entry.Path.Contains('//') -or
             $entry.Version -notmatch '^\d+$' -or $entry.Adapter -notmatch '^[A-Za-z][A-Za-z0-9]+$' -or
             $entry.Representation -notin @('Json', 'Text', 'Binary') -or

@@ -7,6 +7,7 @@ function InvokeVbrControlMatrixTests {
         BeforeAll {
             . "$PSScriptRoot/../../../pack/helpers/20.Capabilities.ps1"
             . "$PSScriptRoot/../../../pack/helpers/28.JobDesign.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/29.IdentityReview.ps1"
             . "$PSScriptRoot/../../../pack/helpers/00.Foundation.ps1"
             . "$PSScriptRoot/../../../pack/helpers/10.Transport.ps1"
             . "$PSScriptRoot/../../../pack/helpers/25.Inventory.ps1"
@@ -16,8 +17,9 @@ function InvokeVbrControlMatrixTests {
             . "$PSScriptRoot/../../../pack/helpers/35.Reporting.ps1"
             . "$PSScriptRoot/../../../pack/helpers/36.Presentation.ps1"
             . "$PSScriptRoot/../ControlScenarios.ps1"
-            function Add-MtTestResultDetail { param([switch]$Investigate, [string]$Result) }
+            function Add-MtTestResultDetail { param([switch]$Investigate, [string]$Result, [string]$SkippedBecause, [string]$SkippedCustomReason) }
             $script:scenario = $null
+            $script:VbrSession=@{SupportsApiRevision3=$true;AuthenticationMethod='Password';Profile='ComprehensiveAdministrator';Origin=[uri]'https://vbr.example.net:9419';ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419';ApiRevision='1.3-rev2';ConnectedAt=[DateTimeOffset]::UtcNow;ExpiresOn=[DateTimeOffset]::UtcNow.AddHours(1);TransportSecurity='Verified'}
             $script:details = @()
             Mock Get-VbrAssessmentEvidence {
                 if ($script:scenario.PSObject.Properties['JobsById'] -and $OperationId -eq 'GetJob') {
@@ -32,7 +34,7 @@ function InvokeVbrControlMatrixTests {
                 [pscustomobject]@{ Data = $script:scenario.Operations[$OperationId]; Complete = $true
                     ApiRevision = '1.3-rev2'; AcquiredAt = $script:scenario.AcquiredAt; CompletedAt = $script:scenario.AcquiredAt }
             }
-            Mock Add-MtTestResultDetail { $script:details += [pscustomobject]@{ Investigate = [bool]$Investigate; Result = $Result } }
+            Mock Add-MtTestResultDetail { $script:details += [pscustomobject]@{ Investigate = [bool]$Investigate; Result = $Result; SkippedBecause=$SkippedBecause; SkippedCustomReason=$SkippedCustomReason } }
         }
         It 'MP.VBR.<Control> yields <Outcome> through the real dispatcher and normalizers' -ForEach $cases {
             $script:scenario = Get-VbrControlScenario -Control $Control -Outcome $Outcome
@@ -42,6 +44,7 @@ function InvokeVbrControlMatrixTests {
                 'Pass' { $result | Should -BeTrue }
                 'Fail' { $result | Should -BeFalse }
                 'Investigate' { $result | Should -BeNullOrEmpty }
+                'Skipped' { $result | Should -BeNullOrEmpty; $script:details[0].SkippedBecause|Should -Be 'Custom' }
             }
             $script:details | Should -HaveCount 1
             $script:details[0].Investigate | Should -Be ($script:scenario.ExpectedStatus -eq 'Investigate')
@@ -57,6 +60,46 @@ function InvokeVbrControlMatrixTests {
             $script:scenario.Operations.GetSecurityAnalyzerSession.result.isCanceled=$false
             $script:scenario.Operations.GetSecurityAnalyzerSession.id='00000000-0000-0000-0000-000000000000'
             (Test-VbrAnalyzerHealth $script:scenario.Operations.GetSecurityAnalyzerSession 48).Status|Should -Be 'Investigate'
+        }
+        It 'explains the exact 1003 age failure without blaming a Warning under Investigate policy' {
+            $s=Get-VbrControlScenario 1003 Pass
+            $now=[DateTimeOffset]::UtcNow
+            $run=$s.Operations.GetSecurityAnalyzerSession
+            $run.creationTime=$now.AddHours(-72).AddMinutes(-1).ToString('o')
+            $run.endTime=$now.AddHours(-72).ToString('o')
+            $run.result.result='Warning'
+            $v=Test-VbrAnalyzerHealth $run 48 Investigate $now
+            $v.Status|Should -Be 'Fail'
+            $v.Reason|Should -Be 'The last completed run is 72.00 hours old, exceeding the 48-hour maximum.'
+            $text=ConvertTo-VbrAnalyzerFinding $v 1003
+            $text|Should -Match '(?s)Run-health result:.*Failed.*72.00 hours old.*Current state.*Completed \(Veeam state: Stopped\).*Warning.*Required state.*48.*Warning policy:.*Investigate'
+            $text|Should -Not -Match 'failed, was canceled|or warning policy requires failure'
+        }
+        It 'reports each applicable 1003 failure and distinguishes warning policy from cancellation and age' {
+            $s=Get-VbrControlScenario 1003 Pass
+            $run=$s.Operations.GetSecurityAnalyzerSession
+            $run.result.result='Warning'
+            (Test-VbrAnalyzerHealth $run 48 Investigate).Reason|Should -Be 'Veeam reports Warning, and the configured warning policy is Investigate.'
+            (Test-VbrAnalyzerHealth $run 48 Fail).Reason|Should -Be 'Veeam reports Warning, and the configured warning policy is Fail.'
+            $run.result.result='None'
+            (Test-VbrAnalyzerHealth $run 48 Investigate).Reason|Should -Be 'Veeam reports None: the completed run has no conclusive result.'
+            $run.result.result='Failed';$run.result.isCanceled=$true
+            $v=Test-VbrAnalyzerHealth $run 48 Investigate
+            $v.Reason|Should -Be 'Veeam reports that the run was canceled. Veeam reports a Failed run result.'
+        }
+        It 'simplifies 4020 presentation without hiding conflicting status or malformed evidence' {
+            $s=Get-VbrControlScenario 4020 Fail
+            $original=$s.Operations.GetBestPracticesComplianceResult.items[0]
+            $s.Operations.GetBestPracticesComplianceResult.items=@($original,$original,([ordered]@{id=$original.id;bestPractice=$original.bestPractice;status='OK';note=$null}),([ordered]@{id='bad';bestPractice='Missing identity';status='None'}))
+            $v=Test-VbrAnalyzerFindings $s.Operations.GetSecurityAnalyzerSession $s.Operations.GetBestPracticesComplianceResult $s.Operations.GetSecurityAnalyzerSession
+            $text=ConvertTo-VbrAnalyzerFinding $v 4020
+            $text|Should -Match '\| API check name / ID \| Veeam-reported status \| Result \|'
+            $text|Should -Match 'Conflict: OK, Violation.*Investigate'
+            $text|Should -Match 'Identical duplicates merged: 1'
+            $text|Should -Match 'Conflicting identities requiring review: 1'
+            $text|Should -Match 'Malformed or incomplete items requiring review: 1'
+            $text|Should -Not -Match 'Duplicates / conflicts|No unresolved conflict|\*\*Current state\*\*|\*\*Required state\*\*\r?\n'
+            $text|Should -Not -Match 'PRIVATE_FINDING_NOTE_SENTINEL'
         }
         It 'reads 4020 in uncached before/findings/after order and never promotes all OK to aggregate Pass' {
             $script:scenario=Get-VbrControlScenario 4020 Pass
@@ -176,21 +219,69 @@ function InvokeVbrControlMatrixTests {
             $script:details[-1].Result|Should -Match 'Assignment preference: \*\*Not configured\*\*'
             Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
         }
-        It 'rejects collection permission errors for every control without leaking private error text' -ForEach @($cases | Where-Object Outcome -EQ Pass) {
+        It 'rejects collection permission errors without leaking private error text' -ForEach @($cases | Where-Object {$_.Outcome -eq 'Pass' -and $_.Control -ne '4032'}) {
             $script:scenario = Get-VbrControlScenario -Control $Control -Outcome Pass
             Mock Get-VbrAssessmentEvidence { throw 'VBR.PermissionDenied' }
             { Invoke-VbrNativeControl $Control $script:scenario.Policy } | Should -Throw 'VBR.AssessmentError: VBR.PermissionDenied'
         }
-        It 'does not reinterpret v13 day-based retention as configured restore-point quantity in 2011' {
+        It 'skips 2011 for verified day-based mode regardless of quantity, leaving the minimum-days check to 2010' {
             foreach($quantity in @(14,28,90)){
                 $script:scenario=Get-VbrControlScenario -Control 2011 -Outcome Pass
                 $script:scenario.Operations.GetJob.storage.retentionPolicy.type='Days'
                 $script:scenario.Operations.GetJob.storage.retentionPolicy.quantity=$quantity
                 $script:details=@()
                 (Invoke-VbrNativeControl 2011 $script:scenario.Policy)|Should -BeNullOrEmpty
-                $script:details[0].Investigate|Should -BeTrue
-                $script:details[0].Result|Should -Match 'Not comparable'
+                $script:details[0].Investigate|Should -BeFalse
+                $script:details[0].SkippedBecause|Should -Be 'Custom'
+                $script:details[0].SkippedCustomReason|Should -Match 'All assessed jobs use day-based retention'
             }
+        }
+        It 'fails both retention controls for every verified legacy mode even when its quantity is large or unavailable' {
+            foreach($control in @('2010','2011')) {
+                foreach($quantity in @(1,14,9999,$null,'14')) {
+                    $script:scenario=Get-VbrControlScenario $control Pass
+                    $script:scenario.Operations.GetJob.storage.retentionPolicy.type='RestorePoints'
+                    $script:scenario.Operations.GetJob.storage.retentionPolicy.quantity=$quantity
+                    $script:details=@()
+                    (Invoke-VbrNativeControl $control $script:scenario.Policy)|Should -BeFalse
+                    $script:details[0].Result|Should -Match 'Upgrade required|must be upgraded to day-based'
+                    $script:details[0].Investigate|Should -BeFalse
+                    $script:details[0].SkippedBecause|Should -BeNullOrEmpty
+                }
+            }
+        }
+        It 'does not skip 2011 for unknown modes, unsupported job families, missing jobs or empty scope' {
+            foreach($type in @($null,'days','Unknown')) {
+                $script:scenario=Get-VbrControlScenario 2011 Pass
+                $script:scenario.Operations.GetJob.storage.retentionPolicy.type=$type
+                $script:details=@()
+                (Invoke-VbrNativeControl 2011 $script:scenario.Policy)|Should -BeNullOrEmpty
+                $script:details[0].Investigate|Should -BeTrue
+                $script:details[0].SkippedBecause|Should -BeNullOrEmpty
+            }
+            foreach($variant in @('Family','Missing','Empty')) {
+                $script:scenario=Get-VbrControlScenario 2011 Pass
+                switch($variant) {
+                    'Family' {$script:scenario.Operations.GetJob.type='Unsupported'}
+                    'Missing' {$script:scenario.Operations.GetAllJobs=@()}
+                    'Empty' {$script:scenario.Policy.ExpectedJobIds=@();$script:scenario.Policy.ScopeMode='Explicit'}
+                }
+                $script:details=@()
+                (Invoke-VbrNativeControl 2011 $script:scenario.Policy)|Should -BeNullOrEmpty
+                $script:details[0].Investigate|Should -BeTrue
+                $script:details[0].SkippedBecause|Should -BeNullOrEmpty
+            }
+        }
+        It 'uses verified mode alone for the 2011 skip while 2010 investigates a missing day quantity' {
+            $script:scenario=Get-VbrControlScenario 2011 Pass
+            $script:scenario.Operations.GetJob.storage.retentionPolicy.quantity=$null
+            $script:details=@()
+            (Invoke-VbrNativeControl 2011 $script:scenario.Policy)|Should -BeNullOrEmpty
+            $script:details[0].SkippedBecause|Should -Be 'Custom'
+            $script:details=@()
+            (Invoke-VbrNativeControl 2010 $script:scenario.Policy)|Should -BeNullOrEmpty
+            $script:details[0].Investigate|Should -BeTrue
+            $script:details[0].SkippedBecause|Should -BeNullOrEmpty
         }
         It 'clearly reports an unconfigured UTC lookback without pretending API evidence is missing' {
             $script:scenario=Get-VbrControlScenario -Control 3007 -Outcome Pass
@@ -278,8 +369,9 @@ function InvokeVbrControlMatrixTests {
             $script:scenario = Get-VbrControlScenario 2010 Pass
             $script:scenario.Operations.GetJob.storage.retentionPolicy.type = 'RestorePoints'
             $script:details = @()
-            Invoke-VbrNativeControl 2010 $script:scenario.Policy | Should -BeNullOrEmpty
-            $script:details[0].Investigate | Should -BeTrue
+            Invoke-VbrNativeControl 2010 $script:scenario.Policy | Should -BeFalse
+            $script:details[0].Investigate | Should -BeFalse
+            $script:details[0].Result | Should -Match 'Upgrade required'
         }
         It 'does not pass a job disabled despite a daily schedule' {
             $script:scenario = Get-VbrControlScenario 2012 Pass
@@ -362,7 +454,7 @@ function InvokeVbrControlMatrixTests {
             ([regex]::Matches($text,'(?m)^- ')).Count | Should -BeGreaterThan 3
             $text.IndexOf('## References') | Should -BeLessThan $text.IndexOf('## Remediation')
             $text | Should -Match '## Remediation'
-            $text | Should -Match 'https://helpcenter.veeam.com/docs/vbr/userguide/'
+            $text | Should -Match 'https://helpcenter.veeam.com/(docs/vbr/userguide/|references/vbr/13/rest/)'
             ([regex]::Matches($text,'%TestResult%')).Count | Should -Be 1
         }
         It 'applies the official embedded icon only to the supported product renderer' {
@@ -499,13 +591,14 @@ function InvokeVbrControlMatrixTests {
             Invoke-VbrNativeControl 2003 $script:scenario.Policy | Should -BeFalse
             $script:details[0].Result | Should -Match 'Scheduling: \*\*Disabled\*\*'
         }
-        It 'shows actual days-based retention without inventing a restore-point count' {
+        It 'shows actual days-based retention while natively skipping the legacy migration check' {
             $script:scenario = Get-VbrControlScenario 2011 Pass
             $script:scenario.Operations.GetJob.storage.retentionPolicy.type = 'Days'
             $script:details = @()
             Invoke-VbrNativeControl 2011 $script:scenario.Policy | Should -BeNullOrEmpty
-            $script:details[0].Result | Should -Match '(?s)Retention mode: \*\*Days\*\*.*Configured quantity: \*\*14\*\*.*Not comparable.*Required state.*Retention mode: \*\*Restore points\*\*'
-            $script:details[0].Investigate | Should -BeTrue
+            $script:details[0].Result | Should -Match '(?s)Retention mode: \*\*Days\*\*.*Configured quantity: \*\*14\*\*.*Required state.*Retention mode: \*\*Days\*\*'
+            $script:details[0].Investigate | Should -BeFalse
+            $script:details[0].SkippedBecause | Should -Be 'Custom'
         }
         It 'shows known application-aware state separately from missing application classification' {
             $script:scenario = Get-VbrControlScenario 4011 Pass

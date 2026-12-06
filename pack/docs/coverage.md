@@ -13,6 +13,10 @@ This crosswalk documents evidence contributions, not compliance or certification
 
 Seven Windows-host placeholders (5010–5016) always skip: no OS instance is inspected and none can pass. Their planned relationships are NotAssessed design metadata, not native Control mappings, scored evidence or executed checks. Analyzer 1003 and 4020 use only Veeam-reported API results at collection time; neither independently validates host or benchmark state.
 
+2011 is conditionally Skipped when the complete, nonempty assessed job set has verified day-based retention modes; unknown modes or scope never justify a skip. Restore-point-based jobs Fail with migration guidance, regardless of quantity. This is pack policy, not a framework mandate. 2010 separately assesses the day-based minimum, and a 2011 skip is not evidence that the retention duration passed.
+
+Framework references follow Maester core: `Control` uses `<framework-key>:<requirement-id>`. NIST SP 800-53 references use Maester's built-in `nist-800-53-r5` catalog, without a pack override. CSF 2.0 (`nist-csf-2.0`), SP 800-209 (`nist-800-209`) and SP 1339 (`nist-sp-1339`) use pack-supplied definitions because Maester 3.0.0 does not provide them. Their section/topic entries and mapped-subset limits remain explicit; these keys do not imply additional control coverage.
+
 ## Source and version boundaries
 
 - [NIST Cybersecurity Framework](https://csrc.nist.gov/pubs/cswp/29/the-nist-cybersecurity-framework-csf-20/final): **2.0, final 2024-02-26**.
@@ -37,7 +41,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.2002 | Active | Configuration | EvidenceContribution | Configured server configuration-backup restore-point retention. |
 | MP.VBR.2003 | Active | Configuration | EvidenceContribution | Enabled configuration-backup schedule covers configured required weekdays. |
 | MP.VBR.2010 | Active | Configuration | EvidenceContribution | Expected supported jobs meet configured day-based retention. |
-| MP.VBR.2011 | Active | Configuration | EvidenceContribution | Expected supported jobs meet configured restore-point-count retention. |
+| MP.VBR.2011 | Active | Configuration | EvidenceContribution | Verified restore-point-based jobs require migration to day-based retention; conditionally skipped when every assessed job has a verified day-based mode. |
 | MP.VBR.2012 | Active | Configuration | EvidenceContribution | Expected supported jobs are enabled, automatic and scheduled on required weekdays. |
 | MP.VBR.2013 | Active | Configuration | EvidenceContribution | Backup health-check configuration is enabled. |
 | MP.VBR.2014 | Active | Configuration | NoDirectAlignment | Opt-in preference compares VMware and Hyper-V Tag inclusion with explicit VM/template inclusion in selected job configurations; legacy opt-in remains VMware-only. |
@@ -54,6 +58,9 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.4010 | Active | Configuration | EvidenceContribution | Current encryption flags for expected supported backup jobs. |
 | MP.VBR.4011 | Active | Configuration | EvidenceContribution | Informational application-aware setting and explicitly listed application-job classification for every assessed job; always Investigate, not a compliance requirement. |
 | MP.VBR.4020 | Active | PointInTimeState | NoDirectAlignment | API-reported best-practices analyzer results reviewed as an aggregate, including unresolved, missing or suppressed reporting states. |
+| MP.VBR.4030 | Active | PointInTimeState | NoDirectAlignment | VBR-reported users/groups, role assignments, service-account flags and MFA; advisory review only. |
+| MP.VBR.4031 | Active | PointInTimeState | NoDirectAlignment | VBR-reported application ownership, roles and client-secret expiry metadata on REST 1.3-rev3; advisory review only. |
+| MP.VBR.4032 | Active | PointInTimeState | NoDirectAlignment | Connector-recorded authentication and transport provenance for the current run; application authentication preferred for supported reader automation. |
 | MP.VBR.5010 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned WDigest registry and effective OS instance validation; no Windows host inspected. |
 | MP.VBR.5011 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned LSA protected-process runtime validation; no Windows host inspected. |
 | MP.VBR.5012 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned Credential Guard runtime validation; no Windows host inspected. |
@@ -167,12 +174,12 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Agent, VMware, HyperV. Operations: `GetAllJobs`, `GetJob`.
 - **Partial** — csf: PR.DS-11.
-  - Why this matters: Point-count retention supports maintained recovery choices under PR.DS-11, but a configured count is not a count of currently listed points.
+  - Why this matters: Reviewing legacy retention modes supports backup maintenance under PR.DS-11; migration to day-based retention is pack policy, not a CSF mandate or proof of retained history.
 - **Partial** — 800-53: CP-9.
-  - Why this matters: The configured restore-point quantity contributes to CP-9 backup arrangements. Days cannot be substituted for point quantity without an explicit cadence policy.
+  - Why this matters: Retention-mode evidence can inform CP-9 backup arrangements, but CP-9 does not mandate the pack's day-based migration policy. Actual retained data and recovery objectives remain unverified.
 - **Partial** — 800-209: Section 4.2: Data Protection.
-  - Why this matters: Configured point retention is a data-protection setting; actual listed quantities and daily coverage are evaluated separately by 3006 and 3007.
-- Limits: Restore-point count is not days, independent copies or storage diversity; configured retention is not proof of retained data.
+  - Why this matters: Review of configured retention mode contributes to the Data Protection topic. Migration is pack policy; listed quantities and daily coverage are evaluated separately by 3006 and 3007.
+- Limits: Day-based migration is pack policy, not a framework mandate. A skip is not a pass; retention-mode evidence does not establish the required duration, retained data, independent copies or storage diversity.
 
 ### MP.VBR.2012
 
@@ -297,6 +304,21 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Server. Operations: `GetSecurityAnalyzerSession`, `GetBestPracticesComplianceResult`.
 - **NoDirectAlignment:** Aggregate Veeam-reported analyzer results are not independently verified Windows or benchmark evidence; they do not prove OS state or per-practice control equivalence.
+
+### MP.VBR.4030
+
+- Workloads: Server. Operations: `ViewAllUsers`.
+- **NoDirectAlignment:** Identity inventory is not an effective-access attestation or underlying OS-account validation; approved access policy remains external.
+
+### MP.VBR.4031
+
+- Workloads: Server. Operations: `ViewAllApplications`.
+- **NoDirectAlignment:** Application inventory and expiry metadata do not prove effective permissions, safe secret custody or complete identity governance.
+
+### MP.VBR.4032
+
+- Workloads: Common. Operations: .
+- **NoDirectAlignment:** A connector authentication method is operational provenance, not independent identity verification or full security compliance; administrator-only inventory requires a separate authorized user connection.
 
 ### MP.VBR.5010
 

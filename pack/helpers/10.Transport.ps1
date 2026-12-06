@@ -31,19 +31,43 @@ function Get-VbrTransportSecurityWarning {
     }
 }
 
+function Test-VbrSafeServerName {
+    param($Name)
+    if ($Name -isnot [string] -or $Name.Length -lt 1 -or $Name.Length -gt 255 -or
+        $Name -match '[\p{Cc}\p{Cf}]') { return $false }
+    $address = $null
+    if ([System.Net.IPAddress]::TryParse($Name.Trim([char[]]@('[', ']')), [ref]$address)) { return $true }
+    return ($Name -cmatch '^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$' -and
+        ($Name.Split('.') | Where-Object { $_.Length -gt 63 -or $_ -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$' }).Count -eq 0)
+}
+
 function Invoke-VbrHttp {
     # Only called by the transport and the explicit authentication lifecycle.
     param($Session, [uri] $Uri, [string] $Method, $Form,
-          [System.Threading.CancellationToken] $CancellationToken, [int] $MaximumBytes = 4194304)
+          [System.Threading.CancellationToken] $CancellationToken, [int] $MaximumBytes = 4194304,
+          [ValidateSet('1.3-rev2', '1.3-rev3')][string] $ApiRevision = '1.3-rev2',
+          [switch] $ApplicationTokenRequest)
     $httpOptIn = $Session.AllowHttp -is [bool] -and $Session.AllowHttp -eq $true
     if (-not $Uri.IsAbsoluteUri -or ($Uri.Scheme -cne 'https' -and -not ($Uri.Scheme -ceq 'http' -and $httpOptIn)) -or $Uri.GetLeftPart([System.UriPartial]::Authority) -cne
         $Session.Origin.GetLeftPart([System.UriPartial]::Authority) -or $Uri.UserInfo -or $Uri.Fragment) { throw 'VBR.UnsafeOrigin' }
     $request = $null; $response = $null; $stream = $null; $buffer = $null
     try {
         $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Uri)
-        $request.Headers.Add('x-api-version', '1.3-rev2')
+        $request.Headers.Add('x-api-version', $ApiRevision)
         $request.Headers.Accept.ParseAdd('application/json')
-        if ($Session.AccessToken) {
+        if ($ApplicationTokenRequest) {
+            if ($Uri.Scheme -cne 'https' -or $Method -cne 'POST' -or $Uri.AbsolutePath -cne '/api/oauth2/token' -or $ApiRevision -cne '1.3-rev3' -or
+                $Session.AuthenticationMethod -cne 'Application' -or -not $Session.ApplicationCredential) { throw 'VBR.InvalidApplicationTokenRequest' }
+            # Construct credentials through .NET methods here, never as a string
+            # argument to a PowerShell command that module logging may capture.
+            $secret = $null; $encoded = $null; $basic = $null
+            try {
+                $secret = $Session.ApplicationCredential.GetNetworkCredential().Password
+                $encoded = [Net.WebUtility]::UrlEncode($Session.ApplicationCredential.UserName) + ':' + [Net.WebUtility]::UrlEncode($secret)
+                $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($encoded))
+                $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Basic', $basic)
+            } finally { $secret = $null; $encoded = $null; $basic = $null }
+        } elseif ($Session.AccessToken) {
             $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Session.AccessToken)
         }
         if ($Form) {
@@ -72,6 +96,7 @@ function Invoke-VbrHttp {
     } catch {
         # Do not attach the original exception, URI, token, form or response as a target/inner exception.
         if ($_.Exception.Message -eq 'VBR.ResponseLimit') { throw 'VBR.ResponseLimit' }
+        if ($_.Exception.Message -eq 'VBR.InvalidApplicationTokenRequest') { throw 'VBR.InvalidApplicationTokenRequest' }
         throw 'VBR.TransportFailure'
     } finally {
         if ($buffer) { $buffer.Dispose() }; if ($stream) { $stream.Dispose() }
@@ -81,17 +106,53 @@ function Invoke-VbrHttp {
 
 function Set-VbrToken {
     param($Session, $Form, [System.Threading.CancellationToken] $CancellationToken)
-    $reply = Invoke-VbrHttp $Session ([uri]::new($Session.Origin, '/api/oauth2/token')) POST $Form $CancellationToken 65536
+    $revision = if ($Session.ApiRevision) { $Session.ApiRevision } else { '1.3-rev2' }
+    $method = if ($Session.AuthenticationMethod) { $Session.AuthenticationMethod } else { 'Password' }
+    if ($method -eq 'Application') {
+        if (-not $Session.ApplicationCredential -or -not $Session.ApplicationCredential.UserName) { throw 'VBR.MissingApplicationCredential' }
+        $Form = @{ grant_type = 'client_credentials' }
+    }
+    $reply = Invoke-VbrHttp $Session ([uri]::new($Session.Origin, '/api/oauth2/token')) POST $Form $CancellationToken 65536 $revision -ApplicationTokenRequest:($method -eq 'Application')
     if ($reply.Status -ne 200) { throw 'VBR.AuthenticationFailed' }
-    $token = ConvertFrom-VbrJson ([System.Text.Encoding]::UTF8.GetString($reply.Bytes))
-    if ($token.access_token -isnot [string] -or -not $token.access_token -or
-        $token.refresh_token -isnot [string] -or -not $token.refresh_token -or
-        $token.token_type -ine 'bearer' -or ($token.expires_in -isnot [int] -and $token.expires_in -isnot [double]) -or
-        $token.expires_in -lt 1 -or $token.expires_in -gt 86400) { throw 'VBR.InvalidAuthenticationResponse' }
-    $Session.AccessToken = $token.access_token
-    $Session.RefreshToken = $token.refresh_token
-    $Session.ExpiresOn = [DateTimeOffset]::UtcNow.AddSeconds($token.expires_in)
+    $document = $null
+    try {
+        # Never bind a token response string to ConvertFrom-Json or a PowerShell
+        # function: module logging may record that parameter's plaintext value.
+        $document = [Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new([byte[]]$reply.Bytes))
+        $root = $document.RootElement
+        if ($root.ValueKind -ne [Text.Json.JsonValueKind]::Object) { throw 'VBR.InvalidAuthenticationResponse' }
+        $names = [collections.generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($property in $root.EnumerateObject()) { if (-not $names.Add($property.Name)) { throw 'VBR.InvalidAuthenticationResponse' } }
+        $access = $root.GetProperty('access_token'); $type = $root.GetProperty('token_type'); $expiry = $root.GetProperty('expires_in')
+        if ($access.ValueKind -ne [Text.Json.JsonValueKind]::String -or -not $access.GetString() -or
+            $type.ValueKind -ne [Text.Json.JsonValueKind]::String -or $type.GetString() -ine 'bearer' -or
+            $expiry.ValueKind -ne [Text.Json.JsonValueKind]::Number) { throw 'VBR.InvalidAuthenticationResponse' }
+        $seconds = $expiry.GetDouble()
+        if ([double]::IsNaN($seconds) -or [double]::IsInfinity($seconds) -or $seconds -lt 1 -or $seconds -gt 86400) { throw 'VBR.InvalidAuthenticationResponse' }
+        $refresh = $null
+        if ($method -ne 'Application') {
+            $refreshElement = $root.GetProperty('refresh_token')
+            if ($refreshElement.ValueKind -ne [Text.Json.JsonValueKind]::String -or -not $refreshElement.GetString()) { throw 'VBR.InvalidAuthenticationResponse' }
+            $refresh = $refreshElement.GetString()
+        }
+        $Session.AccessToken = $access.GetString(); $Session.RefreshToken = $refresh
+        $Session.ExpiresOn = [DateTimeOffset]::UtcNow.AddSeconds($seconds)
+    } catch { throw 'VBR.InvalidAuthenticationResponse' }
+    finally {
+        if ($document) { $document.Dispose() }
+        if ($reply.Bytes) { [Array]::Clear($reply.Bytes, 0, $reply.Bytes.Length) }
+        $refresh = $null
+    }
     if ($script:VbrSession -and $script:VbrSession.Generation -eq $Session.Generation) { Set-VbrMaesterState }
+}
+
+function Renew-VbrToken {
+    param($Session, [System.Threading.CancellationToken] $CancellationToken)
+    if ($Session.AuthenticationMethod -eq 'Application') {
+        Set-VbrToken $Session $null $CancellationToken
+    } else {
+        Set-VbrToken $Session @{ grant_type = 'refresh_token'; refresh_token = $Session.RefreshToken } $CancellationToken
+    }
 }
 
 function Update-VbrConnection {
@@ -99,7 +160,7 @@ function Update-VbrConnection {
     param()
     if (-not $script:VbrSession) { throw 'VBR.NotConnected' }
     $deadline = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(30))
-    try { Set-VbrToken $script:VbrSession @{ grant_type = 'refresh_token'; refresh_token = $script:VbrSession.RefreshToken } $deadline.Token }
+    try { Renew-VbrToken $script:VbrSession $deadline.Token }
     catch { Clear-VbrCache; throw 'VBR.RenewalFailed' }
     finally { $deadline.Dispose() }
     Set-VbrMaesterState
@@ -153,6 +214,7 @@ function Invoke-VbrRestRequest {
     $adapters = $script:VbrAdapterCommands[$OperationId]
     if (-not $adapters) { throw 'VBR.UnregisteredAdapter' }
     if ($definition.AdminOnly -and $session.Profile -ne 'ComprehensiveAdministrator') { throw 'VBR.AdminProfileRequired' }
+    if ($definition.Revision -ceq '1.3-rev3' -and ($session.SupportsApiRevision3 -isnot [bool] -or $session.SupportsApiRevision3 -ne $true)) { throw 'VBR.ApiRevisionUnsupported' }
     if ($session.Busy) { throw 'VBR.ConcurrentRequestUnsupported' }
     $session.Busy = $true
     $deadline = [System.Threading.CancellationTokenSource]::CreateLinkedTokenSource($CancellationToken)
@@ -178,7 +240,7 @@ function Invoke-VbrRestRequest {
         $acquired = [DateTimeOffset]::UtcNow
         $refreshed = $false
         if ($session.ExpiresOn -lt $acquired.AddSeconds(30)) {
-            Set-VbrToken $session @{ grant_type = 'refresh_token'; refresh_token = $session.RefreshToken } $deadline.Token
+            Renew-VbrToken $session $deadline.Token
             $refreshed = $true
         }
         $pageState = $null; $total = -1; $aggregateBytes = 0
@@ -191,10 +253,10 @@ function Invoke-VbrRestRequest {
             $uri = Resolve-VbrOperationUri $session $definition $pageParameters
             $attempt = 0
             while ($true) {
-                $reply = Invoke-VbrHttp $session $uri GET $null $deadline.Token
+                $reply = Invoke-VbrHttp $session $uri GET $null $deadline.Token 4194304 $definition.Revision
                 if ($reply.Status -eq 401 -and -not $refreshed) {
                     Clear-VbrCache
-                    Set-VbrToken $session @{ grant_type = 'refresh_token'; refresh_token = $session.RefreshToken } $deadline.Token
+                    Renew-VbrToken $session $deadline.Token
                     $refreshed = $true; continue
                 }
                 if ($reply.Status -eq 403) { throw 'VBR.PermissionDenied' }
@@ -217,7 +279,9 @@ function Invoke-VbrRestRequest {
             $converted = & $adapters.Response $payload $definition $pageState
             if ($converted.Done -isnot [bool] -or $converted.Total -isnot [ValueType] -or $converted.Total -is [bool] -or
                 $converted.Total -lt 0 -or $converted.Total % 1 -ne 0) { throw 'VBR.InvalidAdapterResult' }
-            if ($converted.Total -gt 100000 -or ($total -ge 0 -and $total -ne $converted.Total)) { throw 'VBR.ChangingCollection' }
+            $maximumRecords = if ($definition.Contains('MaximumRecords')) { $definition.MaximumRecords } else { 100000 }
+            if ($converted.Total -gt $maximumRecords) { throw 'VBR.CollectionLimit' }
+            if ($total -ge 0 -and $total -ne $converted.Total) { throw 'VBR.ChangingCollection' }
             $total = $converted.Total
             if ($definition.Paged) {
                 foreach ($item in $converted.Data) {
@@ -238,7 +302,7 @@ function Invoke-VbrRestRequest {
         if (-not $converted.Done) { throw 'VBR.PageLimit' }
         $result = [ordered]@{
             Data = $(if ($definition.Paged) { ,$items.ToArray() } else { $converted.Data })
-            Complete = $true; OperationId = $OperationId; ApiRevision = '1.3-rev2'
+            Complete = $true; OperationId = $OperationId; ApiRevision = $definition.Revision
             AcquiredAt = $acquired.ToString('o'); CompletedAt = [DateTimeOffset]::UtcNow.ToString('o')
             Profile = $session.Profile; Principal = $session.Principal; ServerIdentity = $session.ServerIdentity
             VerificationStatus = $definition.VerificationStatus; CacheHit = $false

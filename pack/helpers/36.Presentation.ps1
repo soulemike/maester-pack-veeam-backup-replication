@@ -9,7 +9,7 @@ function Get-VbrFindingItemLabel {
         '2002' { 'Configuration backup retention' }
         '2003' { 'Configuration backup schedule' }
         '2010' { 'Day-based job retention' }
-        '2011' { 'Restore-point-count job retention' }
+        '2011' { 'Legacy restore-point retention migration' }
         '2012' { 'Job schedule' }
         '2013' { 'Backup health checks' }
         '2014' { 'Hypervisor tag-based job inclusion preference' }
@@ -26,6 +26,9 @@ function Get-VbrFindingItemLabel {
         '4010' { 'Job encryption' }
         '4011' { 'Application-aware processing' }
         '4020' { 'Veeam-reported Security Analyzer findings' }
+        '4030' { 'VBR users and groups review' }
+        '4031' { 'VBR registered applications review' }
+        '4032' { 'Current-run connection and authentication review' }
         default { 'Expected protection scope' }
     }
 }
@@ -93,8 +96,8 @@ function Get-VbrFindingCurrentLines {
             if ($Control -eq '2002') { $unit = 'RestorePoints' }
             $display = if ($unit -ceq 'Days') { '**Days**' } elseif ($unit -ceq 'RestorePoints') { '**Restore points**' } else { '_Not verifiable_' }
             $result = @(('- Retention mode: ' + $display), ('- Configured quantity: ' + (Format-VbrFindingScalar $value)))
-            if (($Control -eq '2010' -and $unit -ceq 'RestorePoints') -or ($Control -eq '2011' -and $unit -ceq 'Days')) {
-                $result += '- **Not comparable to this control:** the configured retention mode uses a different unit. Days and restore-point counts are not interchangeable.'
+            if ($Control -in @('2010','2011') -and $unit -ceq 'RestorePoints') {
+                $result += '- **Upgrade required:** migrate this job to day-based retention using an approved retention period; point counts are not converted to days.'
             }
             return $result
         }
@@ -152,15 +155,12 @@ function Get-VbrFindingRequiredLines {
     param([string]$Control, $Policy, [string]$Fallback)
     if ($Policy -isnot [collections.IDictionary]) { return @('- ' + $(if ($Fallback) { $Fallback } else { 'The configured protection requirement must be verifiable.' })) }
     switch ($Control) {
-        '1001' { return @(('- Build: at least **' + $Policy.MinimumVersion + '**'), '- Qualified family: **VBR 13.1**') }
+        '1001' { return @(('- Build: at least **' + $Policy.MinimumVersion + '** and the family minimum'), '- Supported family: **VBR 13.1 (13.1.2.57+) or 13.2 (13.2.0.193+)**; feature qualification is documented separately.') }
         '1002' { return @('- Repository: **Online**', '- Components: **Current**') }
         { $_ -in @('2001','4001','4010','2013') } { return @('- **Enabled**') }
         '2002' { return @('- Retention mode: **Restore points**', ('- Configured quantity: at least **' + $Policy.MinimumConfigurationBackupRestorePoints + '**')) }
-        { $_ -in @('2010','2011') } {
-            $unit = if ($Control -eq '2010') { 'Days' } else { 'Restore points' }
-            $minimum = if ($Control -eq '2010') { $Policy.MinimumRetentionDays } else { $Policy.MinimumRestorePoints }
-            return @(('- Retention mode: **' + $unit + '**'), ('- Configured quantity: at least **' + $minimum + '**'))
-        }
+        '2010' { return @('- Retention mode: **Days**', ('- Configured quantity: at least **' + $Policy.MinimumRetentionDays + '**')) }
+        '2011' { return @('- Retention mode: **Days**', '- Configured quantity: evaluated separately by **MP.VBR.2010**; no restore-point count can satisfy the migration requirement.') }
         { $_ -in @('2003','2012') } {
             $days = if ($Control -eq '2003') { $Policy.RequiredConfigurationBackupDays } else { $Policy.RequiredJobBackupDays }
             if (-not (Test-VbrRequiredScheduleDays $days)) { return @('- Required weekday policy: _Invalid_') }
@@ -337,34 +337,33 @@ function ConvertTo-VbrAnalyzerFinding {
     $lines = [collections.generic.List[string]]::new()
     $lines.Add('### ' + (Get-VbrFindingItemLabel $Control)); $lines.Add('')
     $lines.Add('**VEEAM-REPORTED — NOT OS INSTANCE VALIDATED.** Read-only REST source observations; no Windows host configuration was probed.')
-    $lines.Add(''); $lines.Add('**Current state**'); $lines.Add('')
     $m = $Verdict.Measured
     if ($Control -eq '1003') {
-        $lines.Add('- Run ID: ' + (Format-VbrReportValue (Get-VbrField $m @('Id'))))
-        foreach ($entry in @(@('CreationTime','Created (UTC)'),@('EndTime','Completed (UTC)'),@('AgeHours','Completion age (hours)'))) {
-            $lines.Add('- '+$entry[1]+': '+(Format-VbrReportValue (Get-VbrField $m @($entry[0]))))
-        }
-        foreach ($field in @('SessionType','State','Result')) {
-            $value=Get-VbrField $m @($field)
-            $safe=if($value -is [string] -and $value -cin @('SecurityComplianceAnalyzer','Stopped','Starting','Stopping','Working','Pausing','Resuming','WaitingTape','Idle','Postprocessing','WaitingRepository','WaitingSlot','ActionRequired','Success','Failed','Warning','None')){$value}else{'_Not verifiable_'}
-            $lines.Add('- '+$field+': '+$safe)
-        }
+        $outcome=switch($Verdict.Status){'Pass'{'✅ Passed'}'Fail'{'❌ Failed'}default{'🔎 Investigate'}}
+        $lines.Add(''); $lines.Add('**Run-health result: '+$outcome+'**')
+        $lines.Add(''); $lines.Add((Get-VbrFindingUsefulReason $Verdict.Reason))
+        $lines.Add(''); $lines.Add('**Current state**'); $lines.Add('')
+        $state=Get-VbrField $m @('State')
+        $activity=if($state -ceq 'Stopped'){'Completed (Veeam state: Stopped)'}elseif($state -cin @('Starting','Stopping','Working','Pausing','Resuming','WaitingTape','Idle','Postprocessing','WaitingRepository','WaitingSlot','ActionRequired')){'Not completed (Veeam state: '+$state+')'}else{'_Not verifiable_'}
+        $result=Get-VbrField $m @('Result')
+        if($result -cnotin @('Success','Failed','Warning','None')){$result='_Not verifiable_'}
+        $lines.Add('- Run: '+$activity+'; Veeam-reported result: **'+$result+'**.')
+        $lines.Add('- Last completed: '+(Format-VbrReportValue (Get-VbrField $m @('EndTime')))+'; age: **'+(Format-VbrReportValue (Get-VbrField $m @('AgeHours')))+' hours**.')
         $lines.Add('- Canceled: '+(Format-VbrFindingBoolean (Get-VbrField $m @('Canceled'))))
         $lines.Add('');$lines.Add('**Required state**');$lines.Add('')
-        $lines.Add('- Completed **Success**, not canceled; completion age no more than **'+(Format-VbrReportValue (Get-VbrField $Verdict @('Threshold')))+' hours**. Warnings follow configured policy.')
+        $lines.Add('- Completed **Success**, not canceled; completion age no more than **'+(Format-VbrReportValue (Get-VbrField $Verdict @('Threshold')))+' hours**.')
+        $warning=Get-VbrField $m @('WarningHandling')
+        $warningText=if($warning -ceq 'Fail'){'Fail'}elseif($warning -ceq 'Investigate'){'Investigate (unless another failure condition applies)'}else{'_Not verifiable_'}
+        $lines.Add('- Warning policy: **'+$warningText+'**.')
         $lines.Add('- This control evaluates run health only; it does not assess findings or Windows configuration.')
+        $lines.Add('');$lines.Add('**Source context**');$lines.Add('')
+        $lines.Add('- Run ID: '+(Format-VbrReportValue (Get-VbrField $m @('Id')))+'; started: '+(Format-VbrReportValue (Get-VbrField $m @('CreationTime')))+'.')
     } else {
-        $lines.Add('- Source items: '+(Format-VbrReportValue (Get-VbrField $m @('SourceItems')))+'; unique rows: '+(Format-VbrReportValue (Get-VbrField $m @('Unique')))+
-            '; identical duplicates: '+(Format-VbrReportValue (Get-VbrField $m @('Duplicates')))+'; conflicts: '+(Format-VbrReportValue (Get-VbrField $m @('Conflicts')))+
-            '; unresolved: '+(Format-VbrReportValue (Get-VbrField $m @('Unresolved')))+'.')
-        $lines.Add('- Last-run context ID: '+(Format-VbrReportValue (Get-VbrField $m @('RunId')))+'; findings retrieved: '+(Format-VbrReportValue (Get-VbrField $m @('RetrievedAt')))+'.')
-        $lines.Add('- Items lack run identity and timestamps; lastRun is context, not proof of association. A reported OK row is a source observation, never OS validation.')
-        $lines.Add('');$lines.Add('**Required state**');$lines.Add('')
-        $lines.Add('- Review every reported best practice; unresolved, suppressed and conflicting items need investigation. An aggregate clean result cannot be established from this API.')
-        $lines.Add('');$lines.Add('| API check name / ID | Veeam-reported status | Result | Duplicates / conflicts |')
-        $lines.Add('| --- | --- | --- | ---: |')
+        $lines.Add('');$lines.Add('**Current state / Required state**');$lines.Add('')
+        $lines.Add('| API check name / ID | Veeam-reported status | Result |')
+        $lines.Add('| --- | --- | --- |')
         $header=@($lines[$lines.Count-2],$lines[$lines.Count-1])
-        $required='| **Required state** | Review reported findings | No OS-validated Pass | No unresolved conflict |'
+        $required='| **Required state** | OK; investigate suppressed, incomplete or conflicting evidence | Review findings; no OS-validated Pass |'
         $lines.Add($required)
         $count=0
         foreach($row in @(Get-VbrField $m @('Items'))){
@@ -376,13 +375,18 @@ function ConvertTo-VbrAnalyzerFinding {
             $status=Get-VbrField $row @('ReportedStatus')
             if($status -isnot [string] -or $status -cnotmatch '\A(?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None|Unknown|Conflict: (?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None)(?:, (?:OK|Violation|Suppressed|UnableToCheck|Analyzing|None))*)\z'){$status='Unknown'}
             $marker=switch(Get-VbrField $row @('ItemStatus')){'Fail'{'❌ Veeam-reported violation'}'Pass'{'✅ Veeam-reported OK'}default{'🔎 Investigate'}}
-            $dup=Format-VbrReportValue (Get-VbrField $row @('DuplicateCount'))
-            $conflict=if((Get-VbrField $row @('Conflict')) -eq $true){'Conflict'}else{'None'}
-            $lines.Add('| '+$name+' ('+$identifier+') | '+$status+' | '+$marker+' | '+$dup+' / '+$conflict+' |')
+            $lines.Add('| '+$name+' ('+$identifier+') | '+$status+' | '+$marker+' |')
             $count++
         }
+        $lines.Add('');$lines.Add('**Source context**');$lines.Add('')
+        $lines.Add('- Returned '+(Format-VbrReportValue (Get-VbrField $m @('SourceItems')))+' source items; displayed '+(Format-VbrReportValue (Get-VbrField $m @('Unique')))+' rows after merging identical duplicates.')
+        foreach($entry in @(@('Duplicates','Identical duplicates merged'),@('Conflicts','Conflicting identities requiring review'),@('Unresolved','Malformed or incomplete items requiring review'))){
+            if((Get-VbrField $m @($entry[0])) -gt 0){$lines.Add('- '+$entry[1]+': '+(Format-VbrReportValue (Get-VbrField $m @($entry[0])))+'.')}
+        }
+        $lines.Add('- Last-run context ID: '+(Format-VbrReportValue (Get-VbrField $m @('RunId')))+'; findings retrieved: '+(Format-VbrReportValue (Get-VbrField $m @('RetrievedAt')))+'.')
+        $lines.Add('- Items lack run identity and timestamps; lastRun is context, not proof of association. Reported OK is not OS validation or an aggregate clean result.')
     }
-    if($Verdict.Status -ne 'Pass'){$lines.Add('');$lines.Add('**Explanation:** '+(Get-VbrFindingUsefulReason $Verdict.Reason))}
+    if($Control -ne '1003' -and $Verdict.Status -ne 'Pass'){$lines.Add('');$lines.Add('**Explanation:** '+(Get-VbrFindingUsefulReason $Verdict.Reason))}
     return ($lines -join "`n")
 }
 
@@ -431,9 +435,8 @@ function ConvertTo-VbrMultiFindingTable {
     }elseif($Control -eq '3004'){
         '| **Required state** | — | **Online** | **Current** | at least '+(Format-VbrFindingScalar (Get-VbrField $policy @('MinimumFreeSpaceGB')))+' | at least '+(Format-VbrFindingScalar (Get-VbrField $policy @('MinimumFreeSpacePercent')))+' |'
     }elseif($retention){
-        $unit=if($Control -eq '2010'){'Days'}else{'RestorePoints'}
-        $minimum=if($Control -eq '2010'){Get-VbrField $policy @('MinimumRetentionDays')}else{Get-VbrField $policy @('MinimumRestorePoints')}
-        '| **Required state** | — | '+(Format-VbrFindingRetentionText $unit $minimum -Minimum)+' |'
+        $target=if($Control -eq '2010'){Format-VbrFindingRetentionText 'Days' (Get-VbrField $policy @('MinimumRetentionDays')) -Minimum}else{'**Days** (minimum period assessed by MP.VBR.2010)'}
+        '| **Required state** | — | '+$target+' |'
     }elseif($Control -eq '1002'){'| **Required state** | — | **Online** | **Current** |'
     }elseif($Control -in @('2013','4010')){'| **Required state** | — | **Enabled** |'
     }elseif($Control -eq '4011'){'| **Review guidance** | — | Known SQL Server / Active Directory workload: verify applicability | Advisory, not mandatory for every job |'
@@ -471,10 +474,7 @@ function ConvertTo-VbrMultiFindingTable {
         }
         if($retention){
             $actual=Format-VbrFindingRetentionText (Get-VbrField $row @('Unit')) (Get-VbrField $row @('Value'))
-            $unit=if($Control -eq '2010'){'Days'}else{'RestorePoints'}
-            $minimum=if($Control -eq '2010'){Get-VbrField $policy @('MinimumRetentionDays')}else{Get-VbrField $policy @('MinimumRestorePoints')}
-            $target=Format-VbrFindingRetentionText $unit $minimum -Minimum
-            if($current.Count -gt 2){$actual+=' *Not comparable*';$mismatch=$true}
+            if((Get-VbrField $row @('Unit')) -ceq 'RestorePoints'){$actual+=' *Upgrade to day-based retention*';$mismatch=$true}
             $cells=@($item,$status,$actual)
         }elseif($Control -eq '2012'){
             $disabled=Get-VbrField $row @('Disabled');$enabled=if($disabled -is [bool]){-not $disabled}else{$null}
@@ -512,7 +512,7 @@ function ConvertTo-VbrMultiFindingTable {
         $rowsInChunk++
     }
     if($Control -eq '2012'){$lines.Add('');$lines.Add('Weekday marks: ✅ Scheduled/required · ❌ Not scheduled · — Not required · 🔎 Not verifiable.')}
-    if($mismatch){$lines.Add('');$lines.Add('**Not comparable to this control:** Days and restore-point counts are not interchangeable.')}
+    if($mismatch){$lines.Add('');$lines.Add('**Upgrade required:** restore-point-based jobs must be migrated to day-based retention. Days and restore-point counts are not interchangeable.')}
     if($ids.Count){
         $lines.Add('');$lines.Add('**Full identifiers**');$lines.Add('')
         foreach($identifier in $ids){$lines.Add('- '+(Format-VbrObjectIdentifier $identifier $Names))}
@@ -526,6 +526,7 @@ function ConvertTo-VbrReadableFindingCore {
     $control = [string](Get-VbrField $Verdict @('Control'))
     $names = Get-VbrField $Verdict @('JobNames')
     if ($control -in @('1003','4020')) { return ConvertTo-VbrAnalyzerFinding $Verdict $control }
+    if ($control -in @('4030','4031','4032')) { return ConvertTo-VbrIdentityReviewFinding -Verdict $Verdict -Control $control }
     if ($control -in @('2014','2015','2016')) { return ConvertTo-VbrJobDesignFinding $control $Verdict $names }
     $rows = [collections.generic.List[object]]::new()
     $displayed = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

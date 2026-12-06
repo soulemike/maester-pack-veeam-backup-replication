@@ -51,12 +51,21 @@ function Clean {
         $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$j.bridgePid) -ErrorAction SilentlyContinue
         if($process){
             $started=$process.CreationDate.ToUniversalTime().ToString('o')
-            if($started -cne $j.bridgeStartedUtc -or $process.ExecutablePath -ine 'C:\mpvbrstage\pwsh\pwsh.exe' -or
+            # A different creation time proves the recorded bridge has exited
+            # and Windows has reused its PID. Never stop that foreign process.
+            if($started -cne $j.bridgeStartedUtc){$process=$null}
+        }
+        if($process){
+            if($process.ExecutablePath -ine 'C:\mpvbrstage\pwsh\pwsh.exe' -or
                 $process.CommandLine -notlike ('*'+$folder+'*') -or $process.ProcessId -eq $PID){StopLab 'BridgeIdentity'}
             Stop-Process -Id $process.ProcessId -Force
             $until=[DateTimeOffset]::UtcNow.AddSeconds(15)
-            while((Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$j.bridgePid) -ErrorAction SilentlyContinue) -and [DateTimeOffset]::UtcNow -lt $until){Start-Sleep -Milliseconds 500}
-            if(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$j.bridgePid) -ErrorAction SilentlyContinue){StopLab 'BridgeRemaining'}
+            do{
+                $remaining=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$j.bridgePid) -ErrorAction SilentlyContinue
+                if(-not $remaining -or $remaining.CreationDate.ToUniversalTime().ToString('o') -cne $j.bridgeStartedUtc){break}
+                Start-Sleep -Milliseconds 500
+            }while([DateTimeOffset]::UtcNow -lt $until)
+            if($remaining -and $remaining.CreationDate.ToUniversalTime().ToString('o') -ceq $j.bridgeStartedUtc){StopLab 'BridgeRemaining'}
         }
     }
     foreach($name in @('credential-cipher.txt','protected-key.bin')){

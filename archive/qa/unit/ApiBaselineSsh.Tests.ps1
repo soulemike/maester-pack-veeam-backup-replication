@@ -36,6 +36,17 @@ function InvokeVbrApiBaselineSshTests {
             Remove-Item -LiteralPath $folder
             {& 'Clean'}|Should -Not -Throw
         }
+        It 'cleans task access without stopping a foreign process when Windows reuses the bridge PID' {
+            $j=@{taskId=$c.taskId;nonce=$c.nonce;runId=$c.runId;hostName=$c.hostName;state='RUNNING';keysFileExisted=$true;startedSshd=$false;bridgePid=777123;bridgeStartedUtc=[DateTime]::UtcNow.AddHours(-1).ToString('o')}
+            Journal $j
+            [IO.File]::WriteAllText($keys,"ssh-ed25519 FOREIGN keep`n"+$c.publicKey+"`n")
+            Mock Get-CimInstance {[pscustomobject]@{ProcessId=777123;CreationDate=[DateTime]::UtcNow;ExecutablePath='C:\Windows\System32\notepad.exe';CommandLine='foreign process'}}
+            Mock Stop-Process {}
+            & 'Clean'
+            Should -Invoke Stop-Process -Exactly -Times 0
+            [IO.File]::ReadAllText($keys)|Should -Be "ssh-ed25519 FOREIGN keep`n"
+            (Get-Content (Join-Path $folder 'journal.json') -Raw|ConvertFrom-Json).state|Should -Be 'CLEAN'
+        }
         It 'distinguishes existing private peer SSH rules from public exposure' {
             foreach($address in @('10.64.30.5/32','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')){PrivateAddress $address|Should -BeTrue}
             foreach($address in @('0.0.0.0/0','10.0.0.0/0','8.8.8.8/32','Internet','Any')){PrivateAddress $address|Should -BeFalse}

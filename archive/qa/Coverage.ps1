@@ -77,7 +77,7 @@ function Test-VbrCoverageCatalog {
             if ($requirements[$mapping.RequirementId].Assessment -ceq 'NotAssessed') { throw 'Coverage.UnsupportedAssurance' }
             if ($mapping.Strength -ceq 'Partial' -and $control.EvidenceKind -cne 'Configuration') { throw 'Coverage.InvalidEvidenceStrength' }
             $sourceId=$requirements[$mapping.RequirementId].SourceId
-            if (-not $Catalog.NativeFrameworkKeys[$sourceId] -or $Catalog.NativeFrameworkKeys[$sourceId] -cnotmatch '^vbr-[a-z0-9-]+-evidence$' -or
+            if (-not $Catalog.NativeFrameworkKeys[$sourceId] -or $Catalog.NativeFrameworkKeys[$sourceId] -cnotmatch '^nist-[a-z0-9.\-]+$' -or
                 -not $Catalog.WhyThisMatters[$control.TestId][$sourceId]) { throw 'Coverage.MissingFrameworkExplanation' }
         }
         $permission=@($permissions.Tests | Where-Object TestId -CEQ $control.TestId)
@@ -87,7 +87,7 @@ function Test-VbrCoverageCatalog {
         if ($control.Contains('EndpointIds') -or $control.Contains('Workloads')) { throw 'Coverage.DuplicatedPermissionEvidence' }
         $controls[$control.TestId]=$control
     }
-    foreach($id in @('MP.VBR.1003','MP.VBR.4020')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
+    foreach($id in @('MP.VBR.1003','MP.VBR.4020','MP.VBR.4030','MP.VBR.4031','MP.VBR.4032')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
         if(-not $controls.ContainsKey($id)){throw 'Coverage.MissingControl'}
     }
     if(@($Catalog.Controls|Where-Object Execution -CEQ AlwaysSkipped).Count -ne 7){throw 'Coverage.InvalidSkippedControl'}
@@ -123,7 +123,9 @@ function Get-VbrCoverageFrameworkArtifacts {
     if ($null -eq $Catalog) { $Catalog=Test-VbrCoverageCatalog -Root $Root -SkipFrameworkValidation }
     foreach($source in $Catalog.Sources) {
         $key=$Catalog.NativeFrameworkKeys[$source.Id]
-        if (-not $key) { continue }
+        # NIST 800-53 Rev. 5 is supplied by Maester itself. Never shadow its
+        # catalog with the pack's smaller evidence crosswalk.
+        if (-not $key -or $key -ceq 'nist-800-53-r5') { continue }
         $rows=[collections.generic.List[object]]::new()
         foreach($requirement in $Catalog.Requirements) {
             if($requirement.SourceId -cne $source.Id){continue}
@@ -146,7 +148,7 @@ function Assert-VbrCoverageFrameworks {
     param([string]$Root, $Catalog)
     $suite=Get-Content (Join-Path $Root 'tests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
     $artifacts=@(Get-VbrCoverageFrameworkArtifacts -Root $Root -Catalog $Catalog)
-    if(@($suite.Frameworks).Count -ne $artifacts.Count -or $artifacts.Count -ne 4){throw 'Coverage.InvalidFrameworkSuite'}
+    if(@($suite.Frameworks).Count -ne $artifacts.Count -or $artifacts.Count -ne 3){throw 'Coverage.InvalidFrameworkSuite'}
     foreach($artifact in $artifacts) {
         $expected=$artifact.Text|ConvertFrom-Json -AsHashtable
         if(@($suite.Frameworks|Where-Object { $_.Key -ceq $expected.Framework -and $_.Version -ceq $expected.Version }).Count -ne 1){throw 'Coverage.InvalidFrameworkSuite'}
@@ -189,6 +191,8 @@ function Get-VbrCoverageMarkdown {
     $lines.Add('- **NotAssessed:** required evidence is not collected; never infer a pass.')
     $lines.Add('- **NoDirectAlignment:** the VBR control remains useful but has no defensible direct match in this selected crosswalk.');$lines.Add('')
     $lines.Add('Seven Windows-host placeholders (5010–5016) always skip: no OS instance is inspected and none can pass. Their planned relationships are NotAssessed design metadata, not native Control mappings, scored evidence or executed checks. Analyzer 1003 and 4020 use only Veeam-reported API results at collection time; neither independently validates host or benchmark state.');$lines.Add('')
+    $lines.Add('2011 is conditionally Skipped when the complete, nonempty assessed job set has verified day-based retention modes; unknown modes or scope never justify a skip. Restore-point-based jobs Fail with migration guidance, regardless of quantity. This is pack policy, not a framework mandate. 2010 separately assesses the day-based minimum, and a 2011 skip is not evidence that the retention duration passed.');$lines.Add('')
+    $lines.Add('Framework references follow Maester core: `Control` uses `<framework-key>:<requirement-id>`. NIST SP 800-53 references use Maester''s built-in `nist-800-53-r5` catalog, without a pack override. CSF 2.0 (`nist-csf-2.0`), SP 800-209 (`nist-800-209`) and SP 1339 (`nist-sp-1339`) use pack-supplied definitions because Maester 3.0.0 does not provide them. Their section/topic entries and mapped-subset limits remain explicit; these keys do not imply additional control coverage.');$lines.Add('')
     $lines.Add('## Source and version boundaries');$lines.Add('')
     foreach($source in $catalog.Sources) {
         $lines.Add('- ['+$source.Name+']('+$source.Url+'): **'+$source.Version+'**.')
@@ -255,13 +259,7 @@ function Get-VbrExpectedTestClassification {
         # Native Control references bind current evidence to a subset of framework
         # requirements; a renderer score is not a whole-framework compliance verdict.
         $refs.Add($reference)
-        $tags.Add('ControlEvidence:'+$reference)
-        $frameworkTag='Framework:'+$source.Id
-        if(-not $tags.Contains($frameworkTag)){$tags.Add($frameworkTag)}
-        $versionTag='FrameworkVersion:'+$source.Id+':'+$source.Version.Replace(',',';')
-        if(-not $tags.Contains($versionTag)){$tags.Add($versionTag)}
         if($source.Id -ceq '1339' -and -not $tags.Contains('Applicability:OT-conditional')){$tags.Add('Applicability:OT-conditional')}
-        $tags.Add('Alignment:'+$mapping.Strength+':'+$reference)
     }
     foreach($planned in @($control.PlannedMappings | Where-Object { $null -ne $_ })){
         $requirement=@($Catalog.Requirements|Where-Object Id -CEQ $planned)[0]
@@ -282,7 +280,8 @@ function Get-VbrCoverageTestArtifacts {
         $attributes=@($ast.FindAll({param($node)$node -is [Management.Automation.Language.AttributeAst] -and $node.TypeName.Name -eq 'MaesterTest'},$true))
         if($errors.Count -or $attributes.Count -ne 1){throw 'Coverage.InvalidTestAttribute'}
         $attribute=$attributes[0];$classification=Get-VbrExpectedTestClassification $catalog $control.TestId $Root
-        $arguments=@($attribute.NamedArguments|Where-Object ArgumentName -NotIn @('Control','Tag')|ForEach-Object{$_.Extent.Text})
+        $arguments=@($attribute.NamedArguments|Where-Object ArgumentName -NotIn @('Control','Tag','Contributor')|ForEach-Object{$_.Extent.Text})
+        $arguments+=@("Contributor = 'TidusandYuna'")
         foreach($name in @('Control','Tag')){
             $values=@($classification.$name)
             if($values.Count){$arguments+=@($name+' = ('+(($values|ForEach-Object{"'"+$_.Replace("'","''")+"'"}) -join ', ')+')')}

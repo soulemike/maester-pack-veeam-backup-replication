@@ -1,6 +1,6 @@
 # Verdicts are pure data until the native wrapper maps them to Maester outcomes.
 function New-VbrVerdict {
-    param([ValidateSet('Pass','Fail','Investigate')][string]$Status, [string]$Reason,
+    param([ValidateSet('Pass','Fail','Investigate','Skipped')][string]$Status, [string]$Reason,
         [object[]]$ObjectIds = @(), $Measured = $null, $Threshold = $null, $AcquiredAt = $null)
     return [pscustomobject]@{ Status = $Status; Reason = $Reason; ObjectIds = @($ObjectIds)
         Measured = $Measured; Threshold = $Threshold; AcquiredAt = $AcquiredAt
@@ -32,7 +32,7 @@ function Test-VbrInventory {
 }
 
 function Test-VbrJobPolicy {
-    param([object[]]$Jobs, [string[]]$ExpectedJobIds, [ValidateSet('Days','RestorePoints','Encryption','Daily','Health','ApplicationAware')]$Check,
+    param([object[]]$Jobs, [string[]]$ExpectedJobIds, [ValidateSet('Days','RestorePoints','DayRetentionMode','Encryption','Daily','Health','ApplicationAware')]$Check,
         [int]$Minimum = 14, [string[]]$ClassifiedJobIds = @(),
         [string[]]$RequiredDays = @('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'))
     if ($Check -eq 'Daily' -and -not (Test-VbrRequiredScheduleDays $RequiredDays)) {
@@ -40,13 +40,14 @@ function Test-VbrJobPolicy {
     }
     $inventory = Test-VbrInventory $ExpectedJobIds $Jobs
     if ($inventory.Status -ne 'Pass') { return $inventory }
-    $fail = @(); $unknown = @(); $measured = @(); $unitMismatch = @(); $missingClassification = @(); $unknownCapability = @()
-    $target = if ($Check -in @('Days','RestorePoints')) { $Minimum } elseif ($Check -eq 'Daily') { @($RequiredDays) } else { $true }
+    $fail = @(); $unknown = @(); $measured = @(); $unitMismatch = @(); $missingClassification = @(); $unknownCapability = @(); $legacyRetention = @()
+    $target = if ($Check -in @('Days','RestorePoints')) { $Minimum } elseif ($Check -eq 'Daily') { @($RequiredDays) } elseif ($Check -eq 'DayRetentionMode') { $null } else { $true }
     foreach ($id in $ExpectedJobIds) {
         $job = @($Jobs | Where-Object { $_.Id -eq $id })[0]
         switch ($Check) {
             'Days' { $value = $job.Retention; $needed = 'Days' }
             'RestorePoints' { $value = $job.Retention; $needed = 'RestorePoints' }
+            'DayRetentionMode' { $value = $job.Retention }
             'Encryption' { $value = $job.Encryption }
             'Daily' { $value = $job.Daily }
             'Health' { $value = $job.Health }
@@ -80,8 +81,19 @@ function Test-VbrJobPolicy {
             if ($missingDays) { $fail += $id }
             continue
         }
+        if ($Check -in @('Days','DayRetentionMode') -and $value.Unit -ceq 'RestorePoints') {
+            $fail += $id; $legacyRetention += $id
+            $measured += [pscustomobject]@{Id=$id;Value=$value.Value;Unit=$value.Unit;ItemStatus='Fail'}
+            continue
+        }
+        if ($Check -eq 'DayRetentionMode') {
+            $itemStatus = if ($value.Unit -ceq 'Days') { 'Pass' } else { 'Investigate' }
+            $measured += [pscustomobject]@{Id=$id;Value=$value.Value;Unit=$value.Unit;ItemStatus=$itemStatus}
+            if ($itemStatus -eq 'Investigate') { $unknown += $id }
+            continue
+        }
         if ($Check -in @('Days','RestorePoints')) {
-            if ($value.State -ne 'Supported') { $unknown += $id; $measured += [pscustomobject]@{Id=$id;Value=$null;ItemStatus='Investigate'}; continue }
+            if ($value.State -ne 'Supported') { $unknown += $id; $measured += [pscustomobject]@{Id=$id;Value=$null;Unit=$value.Unit;ItemStatus='Investigate'}; continue }
             $itemStatus = if ($value.Unit -cne $needed) { 'Investigate' }
                 elseif ($value.Value -lt $Minimum) { 'Fail' } else { 'Pass' }
             $measured += [pscustomobject]@{ Id = $id; Value = $value.Value; Unit = $value.Unit; ItemStatus = $itemStatus }
@@ -98,7 +110,7 @@ function Test-VbrJobPolicy {
         return (New-VbrVerdict Investigate 'Advisory review: verify whether application-aware processing is appropriate for known SQL Server or Active Directory workloads; it is not a requirement for every job. Classification and workload applicability are not inferred from job names, operating systems or families.' $ExpectedJobIds $measured $null)
     }
     if ($fail.Count) {
-        $reason = 'Configured job protection is below policy.'
+        $reason = if ($legacyRetention.Count) { 'Restore-point-based jobs must be upgraded to day-based retention. Review the approved retention period and migration procedure; quantities are not converted between units.' } else { 'Configured job protection is below policy.' }
         if ($unitMismatch.Count) { $reason += ' Other jobs use a different retention unit from policy.' }
         if ($missingClassification.Count) { $reason += ' Other jobs are missing application classification.' }
         if ($unknownCapability.Count) { $reason += ' Other application-aware capabilities are unknown.' }
@@ -108,6 +120,9 @@ function Test-VbrJobPolicy {
         $reason = if ($unitMismatch.Count) { 'Retention is reported in a different unit from policy; days and restore points cannot be equated.' }
             else { 'Job capability or classification is unknown; no clean result is justified.' }
         return (New-VbrVerdict Investigate $reason $unknown $measured $target)
+    }
+    if ($Check -eq 'DayRetentionMode') {
+        return (New-VbrVerdict Skipped 'All assessed jobs use day-based retention; the legacy restore-point retention check is not applicable. Minimum days are assessed by MP.VBR.2010.' $ExpectedJobIds $measured)
     }
     return (New-VbrVerdict Pass 'Expected jobs meet the configured policy.' $ExpectedJobIds $measured $target)
 }
@@ -129,8 +144,10 @@ function Get-VbrAssessmentEvidence {
     } else {
         $envelope = Invoke-VbrRestRequest -OperationId $OperationId -Parameters $Parameters -BypassCache:$BypassCache -TimeoutSeconds $timeout
     }
+    if (-not $script:VbrOperations -or -not $script:VbrOperations.ContainsKey($OperationId)) { Initialize-VbrCatalog }
+    $expectedRevision = $script:VbrOperations[$OperationId].Revision
     if ($null -eq $envelope -or $envelope.Complete -isnot [bool] -or -not $envelope.Complete -or
-        $envelope.ApiRevision -cne '1.3-rev2' -or $null -eq $envelope.Data -or
+        $envelope.ApiRevision -cne $expectedRevision -or $null -eq $envelope.Data -or
         $null -eq (Get-VbrTimestamp $envelope.AcquiredAt) -or $null -eq (Get-VbrTimestamp $envelope.CompletedAt)) {
         throw 'VBR.CollectionIncomplete'
     }
@@ -285,9 +302,11 @@ function Test-VbrServerBuild {
     if ($build -isnot [string] -or $build -cnotmatch '^\d+\.\d+\.\d+\.\d+$') { return (New-VbrVerdict Investigate 'Server build version is unknown.') }
     $parsed = $null
     if (-not [version]::TryParse($build, [ref]$parsed)) { return (New-VbrVerdict Investigate 'Server build version is unknown.') }
-    if ($parsed.Major -ne 13 -or $parsed.Minor -ne 1) { return (New-VbrVerdict Investigate 'Server is outside the current VBR 13.1 qualification target.' @() $build) }
-    if ($parsed -lt $MinimumVersion) { return (New-VbrVerdict Fail 'Server build is below approved minimum.' @() $build "$MinimumVersion") }
-    return (New-VbrVerdict Pass 'Server build meets approved minimum.' @() $build "$MinimumVersion")
+    if ($parsed.Major -ne 13 -or $parsed.Minor -notin @(1,2)) { return (New-VbrVerdict Investigate 'Server is outside the supported VBR 13.1 and 13.2 product families.' @() $build) }
+    $familyMinimum = if ($parsed.Minor -eq 2) { [version]'13.2.0.193' } else { [version]'13.1.2.57' }
+    $requiredMinimum = if ($MinimumVersion -gt $familyMinimum) { $MinimumVersion } else { $familyMinimum }
+    if ($parsed -lt $requiredMinimum) { return (New-VbrVerdict Fail 'Server build is below the supported family or approved site minimum.' @() $build "$requiredMinimum") }
+    return (New-VbrVerdict Pass 'Server build meets the supported family and approved site minimum; this is not full feature qualification.' @() $build "$requiredMinimum")
 }
 
 function Test-VbrRestorePointFreshness {
@@ -580,8 +599,10 @@ function Test-VbrSessionPolicy {
 
 function Complete-VbrNativeResult {
     param($Verdict)
-    # Never include arbitrary API text, user names, notes, or connection secrets in results.
+    # Never include arbitrary API text, notes, or connection secrets. Identity-review
+    # controls may show explicitly normalized names in the private assessment report.
     $detail = ConvertTo-VbrVerdictMarkdown -Verdict $Verdict
+    if ($Verdict.Status -eq 'Skipped') { Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason $Verdict.Reason -Result $detail; return $null }
     if ($Verdict.Status -eq 'Investigate') { Add-MtTestResultDetail -Investigate -Result $detail; return $null }
     Add-MtTestResultDetail -Result $detail
     return ($Verdict.Status -eq 'Pass')
@@ -667,6 +688,18 @@ function Invoke-VbrNativeControl {
         if (-not $mode) { $v = New-VbrVerdict Investigate 'Scope mode must be All or Explicit.' }
         else {
         switch ($Control) {
+            '4030' {
+                $data = Get-VbrAssessmentEvidence 'ViewAllUsers' -BypassCache
+                $v = Test-VbrIdentityInventory -Items @($data.Data) -Kind Users -AcquiredAt (Get-VbrTimestamp $data.AcquiredAt)
+            }
+            '4031' {
+                if ($script:VbrSession.SupportsApiRevision3 -isnot [bool] -or $script:VbrSession.SupportsApiRevision3 -ne $true) {
+                    $v = New-VbrVerdict Investigate 'Applications review requires REST API 1.3-rev3 (VBR 13.2.0.193 or later); support was not established for this connection. No request was sent.'; break
+                }
+                $data = Get-VbrAssessmentEvidence 'ViewAllApplications' -BypassCache
+                $v = Test-VbrIdentityInventory -Items @($data.Data) -Kind Applications -AcquiredAt (Get-VbrTimestamp $data.AcquiredAt)
+            }
+            '4032' { $v = Test-VbrRunAuthenticationReview -Description (Get-VbrConnectionDescription) }
             '1003' {
                 if ($Policy.MaximumSecurityAnalyzerAgeHours -isnot [int] -or $Policy.MaximumSecurityAnalyzerAgeHours -le 0) {
                     $v = New-VbrVerdict Investigate 'Security Analyzer age policy must be a positive whole number; no request was sent.'; break
@@ -851,7 +884,7 @@ function Invoke-VbrNativeControl {
                 }
                 $jobs = Get-VbrExpectedJobs $Policy.ExpectedJobIds $jobList -VerifyListType:$autoJobs
                 if ($jobs.Verdict.Status -ne 'Pass') { $v = $jobs.Verdict; break }
-                $check = @{ '2010'='Days'; '2011'='RestorePoints'; '2012'='Daily'; '2013'='Health'; '4010'='Encryption'; '4011'='ApplicationAware' }[$Control]
+                $check = @{ '2010'='Days'; '2011'='DayRetentionMode'; '2012'='Daily'; '2013'='Health'; '4010'='Encryption'; '4011'='ApplicationAware' }[$Control]
                 $minimum = if ($check -eq 'Days') { $Policy.MinimumRetentionDays } else { $Policy.MinimumRestorePoints }
                 if ($check -eq 'Daily') {
                     $v = Test-VbrJobPolicy $jobs.Jobs $Policy.ExpectedJobIds $check $minimum $Policy.ClassifiedApplicationJobIds -RequiredDays $Policy.RequiredJobBackupDays

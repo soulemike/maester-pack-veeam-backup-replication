@@ -33,13 +33,14 @@ class FakeAzure:
         self.fail_at = None
         self.wrong_owner = False
         controls = json.loads((controller.ROOT / 'pack/catalog/coverage.json').read_text())['Controls']
+        self.test_count=len(controls)
         outcomes=[dict(Id=row['TestId'], Result='Skipped' if row.get('Execution') == 'AlwaysSkipped' else 'Investigate') for row in controls]
         embedded=base64.b64encode(gzip.compress(json.dumps({'Tests':outcomes}).encode()))
         self.html = b'<html><body>Offline placeholder - not live evidence</body><script id="maester-report-data" data-encoding="gzip+base64">'+embedded+b'</script></html>'
         self.report = gzip.compress(embedded)
         self.template_digest=controller.sha(self.html.replace(embedded,b'__MAESTER_DATA__'))
         self.receipt = json.dumps(dict(taskId=task, runId=controller.RUN, hostName=controller.HOST,
-            testCount=31, skippedCount=7, engine='3.0.0', certificateBypass=False, analyzerStarted=False,
+            testCount=self.test_count, skippedCount=7, engine='3.0.0', certificateBypass=False, analyzerStarted=False,
             backupOrRestoreCommandsIssued=False, htmlSha256=controller.sha(self.html),
             templateSha256=self.template_digest,transport='EmbeddedData',htmlBytes=len(self.html),
             gzipSha256=controller.sha(self.report), gzipBytes=len(self.report),
@@ -82,7 +83,7 @@ class FakeAzure:
         if name == 'STAGE':
             result.update(length=len(base64.b64decode(cipher)), state='STAGED')
         if name == 'STATUS':
-            result.update(testCount=31, receiptBytes=len(self.receipt), receiptSha256=controller.sha(self.receipt),
+            result.update(testCount=self.test_count, receiptBytes=len(self.receipt), receiptSha256=controller.sha(self.receipt),
                            gzipBytes=len(self.report), gzipSha256=controller.sha(self.report),
                            templateSha256=self.template_digest,transport='EmbeddedData',
                           htmlSha256=controller.sha(self.html))

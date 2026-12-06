@@ -31,13 +31,22 @@ function Test-VbrAnalyzerHealth {
     $run = ConvertTo-VbrAnalyzerSession $Session $Now
     $measured = [pscustomobject]@{ Id=$run.Id; CreationTime=$run.CreationTime; EndTime=$run.EndTime
         SessionType=$run.SessionType; State=$run.State; Result=$run.Result; Canceled=$run.Canceled
-        AgeHours=$run.AgeHours; MaximumAgeHours=$MaximumAgeHours }
+        AgeHours=$run.AgeHours; MaximumAgeHours=$MaximumAgeHours; WarningHandling=$WarningHandling }
     if (-not $run.Valid -or $run.State -cne 'Stopped') { return (New-VbrVerdict Investigate 'Veeam Security Analyzer last-run metadata is incomplete, malformed, or still running.' @() $measured $MaximumAgeHours) }
     if ($run.Canceled -or $run.Result -ceq 'Failed' -or $run.AgeHours -gt $MaximumAgeHours -or
         ($run.Result -ceq 'Warning' -and $WarningHandling -eq 'Fail')) {
-        return (New-VbrVerdict Fail 'Veeam-reported Security Analyzer run failed, was canceled, exceeded age policy, or warning policy requires failure; this does not validate OS configuration.' @($run.Id) $measured $MaximumAgeHours)
+        $reasons = [collections.generic.List[string]]::new()
+        if ($run.Canceled) { $reasons.Add('Veeam reports that the run was canceled.') }
+        if ($run.Result -ceq 'Failed') { $reasons.Add('Veeam reports a Failed run result.') }
+        if ($run.AgeHours -gt $MaximumAgeHours) {
+            $age = $run.AgeHours.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+            $reasons.Add("The last completed run is $age hours old, exceeding the $MaximumAgeHours-hour maximum.")
+        }
+        if ($run.Result -ceq 'Warning' -and $WarningHandling -eq 'Fail') { $reasons.Add('Veeam reports Warning, and the configured warning policy is Fail.') }
+        return (New-VbrVerdict Fail ($reasons -join ' ') @($run.Id) $measured $MaximumAgeHours)
     }
-    if ($run.Result -ceq 'Warning' -or $run.Result -ceq 'None') { return (New-VbrVerdict Investigate 'Veeam-reported Security Analyzer run has warning or no conclusive result; OS configuration is not validated.' @($run.Id) $measured $MaximumAgeHours) }
+    if ($run.Result -ceq 'Warning') { return (New-VbrVerdict Investigate 'Veeam reports Warning, and the configured warning policy is Investigate.' @($run.Id) $measured $MaximumAgeHours) }
+    if ($run.Result -ceq 'None') { return (New-VbrVerdict Investigate 'Veeam reports None: the completed run has no conclusive result.' @($run.Id) $measured $MaximumAgeHours) }
     return (New-VbrVerdict Pass 'Veeam-reported Security Analyzer run completed successfully within the age policy; findings and OS configuration are not validated by this control.' @($run.Id) $measured $MaximumAgeHours)
 }
 

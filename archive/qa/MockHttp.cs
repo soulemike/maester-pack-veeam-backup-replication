@@ -61,8 +61,11 @@ public sealed class VbrConnectionTestServer : IDisposable {
     readonly CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(15));
     readonly Task task;
     public readonly List<string> Requests = new();
+    public readonly List<string> AuthorizationSchemes = new();
+    public readonly List<string> ApiRevisions = new();
+    public readonly List<string> TokenBodies = new();
     public int Port { get; }
-    public VbrConnectionTestServer(bool tls, bool redirect = false) {
+    public VbrConnectionTestServer(bool tls, bool redirect = false, bool application = false) {
         if (tls) {
             using var rsa = System.Security.Cryptography.RSA.Create(2048);
             var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost", rsa,
@@ -88,8 +91,12 @@ public sealed class VbrConnectionTestServer : IDisposable {
                     }
                     string first = header.ToString().Split("\r\n")[0];
                     int length = 0;
-                    foreach (string line in header.ToString().Split("\r\n"))
+                    string scheme = "", revision = "";
+                    foreach (string line in header.ToString().Split("\r\n")) {
                         if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(line.Substring(15).Trim());
+                        if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) scheme = line.Substring(14).Trim().Split(' ')[0];
+                        if (line.StartsWith("x-api-version:", StringComparison.OrdinalIgnoreCase)) revision = line.Substring(14).Trim();
+                    }
                     if (length < 0 || length > 16384) throw new InvalidOperationException("Fixture body limit");
                     byte[] body = new byte[length];
                     int offset = 0;
@@ -99,8 +106,10 @@ public sealed class VbrConnectionTestServer : IDisposable {
                         offset += read;
                     }
                     Requests.Add(first);
+                    AuthorizationSchemes.Add(scheme); ApiRevisions.Add(revision);
+                    if (first.Contains("/api/oauth2/token")) TokenBodies.Add(Encoding.UTF8.GetString(body));
                     string response = first.Contains("/api/oauth2/token")
-                        ? "{\"access_token\":\"SYNTHETIC_ACCESS\",\"refresh_token\":\"SYNTHETIC_REFRESH\",\"token_type\":\"bearer\",\"expires_in\":900}"
+                        ? (application ? "{\"access_token\":\"SYNTHETIC_ACCESS\",\"token_type\":\"bearer\",\"expires_in\":900}" : "{\"access_token\":\"SYNTHETIC_ACCESS\",\"refresh_token\":\"SYNTHETIC_REFRESH\",\"token_type\":\"bearer\",\"expires_in\":900}")
                         : first.Contains("/api/v1/jobs") ? "{\"data\":[],\"pagination\":{\"total\":0,\"count\":0}}" : "{}";
                     byte[] bytes = Encoding.UTF8.GetBytes(response);
                     string headers = (redirect ? "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\n" : "HTTP/1.1 200 OK\r\n")

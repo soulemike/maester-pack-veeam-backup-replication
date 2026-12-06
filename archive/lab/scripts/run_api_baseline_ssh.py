@@ -21,6 +21,7 @@ import signal
 import subprocess
 import time
 import urllib.request
+import urllib.parse
 import uuid
 import zipfile
 import io
@@ -332,13 +333,15 @@ def ssh_args(folder, ip):
     return ['ssh', *options, 'opvbradmin@'+ip]
 
 
-def transfer(folder, ip, commands):
+def transfer(folder, ip, commands, timeout=180):
+    if not isinstance(timeout,int) or not 30 <= timeout <= 7200:
+        fail('TransferTimeout')
     batch = written(folder, 'sftp-'+uuid.uuid4().hex+'.txt', ('\n'.join(commands)+'\n').encode('ascii'))
     args = ssh_args(folder, ip)
     # SFTP shares pinned identity/trust options but does not use ssh's -T or trailing target syntax.
     options = args[1:-1]
     options = [x for x in options if x != '-T']
-    process(['sftp', *options, '-b', str(batch), 'opvbradmin@'+ip], timeout=180, limit=16384)
+    process(['sftp', *options, '-b', str(batch), 'opvbradmin@'+ip], timeout=timeout, limit=16384)
 
 
 def check_staged(folder, ip, task, metadata):
@@ -353,7 +356,8 @@ def check_staged(folder, ip, task, metadata):
     process(ssh_args(folder, ip)+[remote], timeout=60, limit=1024)
 
 
-def run_bridge(folder, ip, task, nonce, credential, source_ip):
+def run_bridge(folder, ip, task, nonce, credential, source_ip, timeout_seconds=1500, allow_restore_warning=False):
+    if type(timeout_seconds) is not int or not 30 <= timeout_seconds <= 10800:fail('BridgeDeadline')
     remote = 'C:/mpvbrstage/api-baseline-'+task
     command = 'C:\\mpvbrstage\\pwsh\\pwsh.exe -NoProfile -NonInteractive -File '+remote+'/bridge.ps1 -TaskFolder '+remote
     if len(command) > 1024:
@@ -366,7 +370,7 @@ def run_bridge(folder, ip, task, nonce, credential, source_ip):
     lines = []
     stage = 'KEY'
     key_until = time.monotonic() + 600  # Bounded preflight includes explicitly authorized service startup.
-    until = time.monotonic() + 1500  # Actual SSH/child upper bound; not a global VM deadline.
+    until = time.monotonic() + timeout_seconds  # Actual SSH/child bound; never a VM shutdown lease.
     try:
         for stream in buffers:
             selector.register(stream, selectors.EVENT_READ)
@@ -416,6 +420,9 @@ def run_bridge(folder, ip, task, nonce, credential, source_ip):
             fail('BridgeTimeout')
         if proc.wait(timeout=5) or len(lines) != 1:
             error=buffers[proc.stderr].decode('utf-8',errors='replace').strip()
+            if allow_restore_warning and len(lines)==1 and error=='Lab.ApiSsh.AnalyzerRestoreUnverified':
+                written(folder,'bridge-post-result-warning.json',{'code':error})
+                return lines[0]
             safe=error if re.fullmatch(r'Lab\.ApiSsh\.[A-Za-z0-9.]{1,96}',error) else 'Lab.ApiSsh.BridgeFailed'
             written(folder,'bridge-failure.json',{'stage':stage,'code':safe,'exitCode':proc.returncode})
             fail('BridgeFailed')
@@ -453,27 +460,31 @@ def validate_reports(folder, result, credential):
         digest(native_json) != result.get('jsonSha256')):
         fail('ReportHash')
     receipt = json.loads(receipt_bytes)
+    catalog = json.loads((ROOT/'pack/catalog/coverage.json').read_text())['Controls']
+    expected = {r['TestId']: r.get('Execution') for r in catalog}
+    placeholder_count = sum(v == 'AlwaysSkipped' for v in expected.values())
+    if len(expected) != len(catalog) or placeholder_count != 7:
+        fail('Catalog')
     if (receipt.get('taskId') != result['taskId'] or receipt.get('runId') != shared.RUN or
-        receipt.get('engine') != '3.0.0' or receipt.get('testCount') != 31 or receipt.get('skippedCount') != 7 or
+        receipt.get('engine') != '3.0.0' or receipt.get('testCount') != len(expected) or receipt.get('skippedCount') != placeholder_count or
         receipt.get('certificateBypass') is not False or receipt.get('analyzerStarted') is not False or
         receipt.get('backupOrRestoreCommandsIssued') is not False or digest(native_html) != receipt.get('htmlSha256')):
         fail('ReceiptIntegrity')
-    catalog = json.loads((ROOT/'pack/catalog/coverage.json').read_text())['Controls']
-    expected = {r['TestId']: r.get('Execution') for r in catalog}
-    if len(expected) != 31 or sum(v == 'AlwaysSkipped' for v in expected.values()) != 7:
-        fail('Catalog')
     outcomes = receipt.get('outcomes', [])
-    if (len(outcomes) != 31 or {x['Id'] for x in outcomes} != set(expected) or
+    if (len(outcomes) != len(expected) or {x['Id'] for x in outcomes} != set(expected) or
         any(x.get('Result') != 'Skipped' if expected[x['Id']] == 'AlwaysSkipped' else
-            x.get('Result') not in ('Passed', 'Failed', 'Investigate', 'Error') for x in outcomes)):
+            x.get('Result') not in (('Failed', 'Investigate', 'Error', 'Skipped') if x['Id'] == 'MP.VBR.2011' else ('Passed', 'Failed', 'Investigate', 'Error')) for x in outcomes)):
         fail('Outcomes')
     dataset = shared.report_json_bytes(native_html)
     if canonical_native_export(json.loads(native_json)) != canonical_native_export(json.loads(dataset)):
         fail('HtmlJsonMismatch')
     dataset_rows = json.loads(dataset).get('Tests', [])
-    if len(dataset_rows) != 31 or len({x.get('Id') for x in dataset_rows}) != 31 or {x.get('Id'): x.get('Result') for x in dataset_rows} != {
+    if len(dataset_rows) != len(expected) or len({x.get('Id') for x in dataset_rows}) != len(expected) or {x.get('Id'): x.get('Result') for x in dataset_rows} != {
             x['Id']: x['Result'] for x in outcomes}:
         fail('Dataset')
+    migration = next(x for x in dataset_rows if x['Id'] == 'MP.VBR.2011')
+    if migration['Result'] == 'Skipped' and 'All assessed jobs use day-based retention' not in migration.get('ResultDetail', {}).get('TestResult', ''):
+        fail('RetentionSkipEvidence')
     password = shared.read_approved_credential(credential)[1]
     utf16 = password.encode('utf-16-be')
     variants = {password.encode(), json.dumps(password, ensure_ascii=True)[1:-1].encode(),
@@ -485,25 +496,131 @@ def validate_reports(folder, result, credential):
     return native_html, native_json, outcomes
 
 
+def validate_upgrade_precheck(folder, result, credential):
+    data=(folder/'maintenance-receipt.json').read_bytes()
+    if len(data)>200000 or digest(data)!=result.get('receiptSha256'):
+        fail('MaintenanceReceiptHash')
+    receipt=json.loads(data)
+    if (receipt.get('taskId')!=result['taskId'] or receipt.get('nonce')!=result['nonce'] or
+        receipt.get('runId')!=shared.RUN or receipt.get('hostName','').lower()!=shared.HOST or
+        receipt.get('operation')!='UpgradePrecheck' or receipt.get('state') not in ('READY','BLOCKED')):
+        fail('MaintenanceReceiptIntegrity')
+    checks=receipt.get('checks')
+    required={'trustAndTls','restFacts','sessionsIdle','hostReadiness','loggingSafe','nativeAgentInventory'}
+    task_file=folder/'task.json'
+    if task_file.is_file() and json.loads(task_file.read_text()).get('authorizeAnalyzerQuiescence') is True:
+        required.add('analyzerQuiesced')
+    if (not isinstance(checks,dict) or set(checks)!=required or any(type(v) is not bool for v in checks.values()) or
+        (receipt['state']=='READY' and (any(v is not True for v in checks.values()) or receipt.get('blockedReasons')!=[]))):
+        fail('MaintenanceChecks')
+    password=shared.read_approved_credential(credential)[1]
+    if any(v in data for v in (password.encode(),json.dumps(password)[1:-1].encode(),html.escape(password).encode())):
+        fail('SecretInMaintenanceReceipt')
+    return receipt
+
+
+def validate_upgrade_execution(folder, result, credential):
+    data=(folder/'maintenance-receipt.json').read_bytes()
+    if len(data)>200000 or digest(data)!=result.get('receiptSha256'):fail('UpgradeReceiptHash')
+    r=json.loads(data)
+    if (r.get('operation')!='UpgradeExecution' or r.get('taskId')!=result['taskId'] or r.get('nonce')!=result['nonce'] or
+        r.get('runId')!=shared.RUN or r.get('hostName','').lower()!=shared.HOST or
+        r.get('state') not in ('BLOCKED','PENDING','FAILED','SUCCEEDED','REBOOT_REQUIRED') or
+        type(r.get('terminalSafeToDeallocate')) is not bool or type(r.get('pointOfNoReturn')) is not bool):fail('UpgradeReceiptIntegrity')
+    if r['state']=='PENDING' and r['terminalSafeToDeallocate']:fail('UnsafePendingUpgrade')
+    if r['state'] in ('SUCCEEDED','REBOOT_REQUIRED') and (not r['terminalSafeToDeallocate'] or not r.get('installerStarted') or not r['pointOfNoReturn']):fail('UpgradeSuccessEvidence')
+    secret=shared.read_approved_credential(credential)[1]
+    if any(v in data for v in (secret.encode(),json.dumps(secret)[1:-1].encode(),html.escape(secret).encode())):fail('SecretInUpgradeReceipt')
+    return r
+
+
+def retrieve_identity_reports(folder, status, ip, remote, credential):
+    transfer(folder,ip,['get '+remote+'maintenance-receipt.json '+str(folder/'maintenance-receipt.json'),'get '+remote+'ssh-receipt.json '+str(folder/'ssh-receipt.json'),'-get '+remote+'app-ownership.json '+str(folder/'app-ownership.json')])
+    if json.loads((folder/'ssh-receipt.json').read_text())!=status:fail('ReceiptReplay')
+    data=(folder/'maintenance-receipt.json').read_bytes()
+    if len(data)>200000 or digest(data)!=status.get('receiptSha256'):fail('IdentityReceiptHash')
+    r=json.loads(data)
+    if (r.get('operation')!='IdentityValidation' or r.get('taskId')!=status['taskId'] or r.get('nonce')!=status['nonce'] or r.get('runId')!=shared.RUN or r.get('hostName','').lower()!=shared.HOST):fail('IdentityReceiptIntegrity')
+    if r.get('state')!='COMPLETED' or r.get('applicationRemoved') is not True or r.get('secretScanPassed') is not True:fail('IdentityValidationIncomplete')
+    reports=r.get('reports',[])
+    if len(reports)!=2 or {x.get('label') for x in reports}!={'admin','application'}:fail('IdentityReports')
+    expected={c['TestId'] for c in json.loads((ROOT/'pack/catalog/coverage.json').read_text())['Controls']}
+    for report in reports:
+        label=report['label'];sub=folder/('report-'+label);sub.mkdir(mode=0o700)
+        if report.get('folder')!='report-'+label or report.get('engine')!='3.0.0' or report.get('errorCount')!=0 or report.get('testCount')!=len(expected) or report.get('authMethod')!=('Password' if label=='admin' else 'Application'):fail('IdentityReportMetadata')
+        for field in ('htmlName','jsonName'):
+            if not re.fullmatch(r'TestResults-[A-Za-z0-9_.-]+\.'+('html' if field=='htmlName' else 'json'),report.get(field,'')):fail('ReportName')
+        transfer(folder,ip,['get '+remote+report['folder']+'/'+report[field]+' '+str(sub/report[field]) for field in ('htmlName','jsonName')])
+        h=(sub/report['htmlName']).read_bytes();j=(sub/report['jsonName']).read_bytes()
+        if digest(h)!=report.get('htmlSha') or digest(j)!=report.get('jsonSha') or len(h)>10000000 or len(j)>10000000:fail('IdentityReportHash')
+        export=json.loads(j)
+        embedded=shared.report_json_bytes(h)
+        if canonical_native_export(export)!=canonical_native_export(json.loads(embedded)):fail('HtmlJsonMismatch')
+        if {t.get('Id') for t in export.get('Tests',[])}!=expected or len(export.get('Tests',[]))!=len(expected):fail('IdentityTestInventory')
+        if any(t['Result']!='Skipped' for t in export['Tests'] if re.fullmatch(r'MP\.VBR\.501[0-6]',t['Id'])):fail('PlaceholderExecuted')
+        if any(t['Result'] not in ('Passed','Failed','Investigate','Skipped') for t in export['Tests']):fail('IdentityNativeError')
+        tests={t['Id']:t for t in export['Tests']}
+        if any(tests['MP.VBR.'+i]['Result']!='Investigate' for i in ('4030','4031','4032')):fail('IdentityAdvisoryOutcome')
+        if {x.get('id'):x.get('result') for x in report.get('outcomes',[])}!={k:t['Result'] for k,t in tests.items()} or len(report.get('outcomes',[]))!=len(expected):fail('IdentityOutcomeMismatch')
+        provenance=tests['MP.VBR.4032'].get('ResultDetail',{}).get('TestResult','')
+        provenance=re.sub(r'\\([`*_{}\[\]()+.!|~\-:/])',r'\1',provenance)
+        method=re.search(r'^- Authentication method: (Application|Password)\s*$',provenance,re.M)
+        server=re.search(r'^- Server identity: ([^\r\n]+)',provenance,re.M)
+        if not method or method.group(1)!=report['authMethod'] or not server or not re.search(r'^- API revision: 1\.3-rev3\s*$',provenance,re.M) or not re.search(r'^- Transport security: Verified\s*$',provenance,re.M):fail('IdentityProvenanceMismatch')
+        if label=='application' and server.group(1).strip()!='_Unknown_':fail('IdentityProvenanceMismatch')
+        if label=='admin' and not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',server.group(1).strip(' `')):fail('IdentityProvenanceMismatch')
+        password=shared.read_approved_credential(credential)[1]
+        variants=(password,json.dumps(password)[1:-1],html.escape(password),urllib.parse.quote(password,safe=''),urllib.parse.quote_plus(password),base64.b64encode(password.encode()).decode())
+        if any(v.encode() in payload for v in variants for payload in (h,j,embedded)):fail('SecretInReport')
+        public=ROOT/'.tools/identity-auth-e2e'/r['taskId']/label;public.mkdir(parents=True,mode=0o700)
+        written(public,'review-report.html',h);written(public,'review-report.json',j)
+    return r
+
+
 def launch(args, azure_factory=Azure):
     if not all((args.authorize_start_deallocate, args.supervised_waiver, args.authorize_ssh)):
         fail('ExplicitAuthorizationRequired')
     if not args.credential:
         fail('CredentialRequired')
+    operation=getattr(args,'operation','Assessment')
+    if operation not in ('Assessment','UpgradePrecheck','UpgradeExecution','IdentityValidation') or (operation=='UpgradePrecheck' and not getattr(args,'authorize_upgrade_precheck',False)):
+        fail('MaintenanceAuthorizationRequired')
+    if operation=='UpgradeExecution' and not all((getattr(args,'authorize_upgrade',False),getattr(args,'accept_irreversible_upgrade',False),getattr(args,'authorize_analyzer_quiescence',False),getattr(args,'iso',None))):fail('UpgradeAuthorizationRequired')
+    if operation=='IdentityValidation' and not getattr(args,'authorize_application_validation',False):fail('ApplicationValidationAuthorizationRequired')
+    if operation=='IdentityValidation' and not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',getattr(args,'expected_vbr_id','') or ''):fail('InstallationIdentityRequired')
+    if getattr(args,'authorize_analyzer_quiescence',False) and operation not in ('UpgradePrecheck','UpgradeExecution'):
+        fail('AnalyzerOperationScope')
+    reused_task=getattr(args,'reuse_staged_iso_task',None)
+    if reused_task and (operation!='UpgradeExecution' or not re.fullmatch('[a-f0-9]{16}',reused_task)):fail('ReuseMediaScope')
+    resume_task=getattr(args,'resume_prerequisites_task',None)
+    if resume_task and (operation!='UpgradeExecution' or not reused_task or not re.fullmatch('[a-f0-9]{16}',resume_task)):fail('PrerequisiteContinuationScope')
     task, nonce = uuid.uuid4().hex[:16], uuid.uuid4().hex
     folder = shared.PRIVATE/('api-baseline-ssh-'+task)
     folder.mkdir(parents=True, mode=0o700, exist_ok=False)
     az = azure_factory(folder, task, nonce)
     problems = []
     cfg = None
+    safe_to_deallocate=True
+    upgrade_receipt=None
+    identity_may_remain=False
     try:
         # All local inputs must be validated before changing the VM/network.
         user, password = shared.read_approved_credential(args.credential)
         if Path(args.credential).name != 'rest-credentials.json' or len((user+'\n'+password).encode()) > 446:
             fail('CredentialScope')
-        bundle = shared.bundle_bytes(remote_assets=False)
+        iso=None
+        if operation=='UpgradeExecution':
+            iso=Path(args.iso).resolve()
+            if not iso.is_file() or iso.is_symlink() or iso.stat().st_size!=19515916288:fail('UpgradeMediaInput')
+        bundle = shared.bundle_bytes(remote_assets=False,maintenance=operation=='UpgradeExecution')
         with zipfile.ZipFile(io.BytesIO(bundle)) as z:
             child = z.read('guest/Invoke-ApiBaselineAssessment.ps1')
+        if operation=='UpgradePrecheck':
+            child=(GUEST/'Invoke-VbrUpgradePrecheck.ps1').read_bytes()
+        elif operation=='UpgradeExecution':
+            child=(GUEST/'Invoke-VbrUpgrade.ps1').read_bytes()
+        elif operation=='IdentityValidation':
+            child=(GUEST/'Invoke-VbrIdentityValidation.ps1').read_bytes()
         bridge = (GUEST/'Invoke-ApiBaselineSshBridge.ps1').read_bytes()
         bootstrap = (GUEST/'Initialize-ApiBaselineSsh.ps1').read_text()
         if az.vm(shared.VBR)[1] != 'PowerState/deallocated' or az.vm(shared.AGENT)[1] != 'PowerState/deallocated':
@@ -522,7 +639,7 @@ def launch(args, azure_factory=Azure):
         written(folder, 'authorization.json', {'taskId': task, 'runId': shared.RUN,
             'supervisedNoIndependentShutdownTimerWaiver': True, 'completionDriven': True,
             'existingGuestFirewallException':cfg['acceptExistingGuestFirewall'],
-            'recovery': 'Verify exact VM ID and tags, deallocate ONLY '+shared.VBR,
+            'recovery': ('Upgrade: do NOT deallocate until a terminal worker receipt and absent installer processes are verified. Otherwise retain VM running and report. Target: '+shared.VBR if operation=='UpgradeExecution' else 'Verify exact VM ID and tags, deallocate ONLY '+shared.VBR),
             'controllerCrashCanLeaveVmRunning': True})
         written(folder, 'local-intent.json', {'taskId': task, 'nonce': nonce, 'vmId': shared.VBR,
             'nsgId': az.nsg_id, 'publicIp': az.public_ip, 'privateIp': az.private_ip})
@@ -541,7 +658,19 @@ def launch(args, azure_factory=Azure):
         meta = dict(taskId=task, runId=shared.RUN, hostName=shared.HOST, nonce=nonce,
              controllerIp=az.controller_ip, bundleSha256=digest(bundle), childSha256=digest(child),
              bridgeSha256=digest(bridge), certificateSha256=shared.PIN, deadlineUtc='9999-12-31T23:59:59+00:00',
-             authorizeVeeamServices=bool(getattr(args,'authorize_veeam_services',False)))
+             authorizeVeeamServices=bool(getattr(args,'authorize_veeam_services',False)),operation=operation,
+             authorizeUpgradePrecheck=operation=='UpgradePrecheck',expectedAgentHostName=shared.AGENT.rsplit('/',1)[-1],
+             authorizeAnalyzerQuiescence=bool(getattr(args,'authorize_analyzer_quiescence',False)),
+             authorizeUpgrade=operation=='UpgradeExecution',acceptIrreversibleUpgrade=bool(getattr(args,'accept_irreversible_upgrade',False)),
+             authorizePrerequisiteContinuation=bool(resume_task),prerequisiteTaskId=resume_task,
+             authorizeApplicationValidation=operation=='IdentityValidation',sourceSha256=digest(child))
+        if operation=='IdentityValidation':
+            meta['deadlineUtc']=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=75)).isoformat()
+            meta['expectedVbrId']=args.expected_vbr_id.lower()
+        if operation=='UpgradeExecution':
+            precheck=(GUEST/'Invoke-VbrUpgradePrecheck.ps1').read_bytes();worker=(GUEST/'Invoke-VbrUpgradeWorker.ps1').read_bytes()
+            meta.update(precheckSha256=digest(precheck),workerSha256=digest(worker))
+            written(folder,'precheck.ps1',precheck);written(folder,'worker.ps1',worker)
         written(folder, 'task.json', meta)
         written(folder, 'source.zip', bundle)
         written(folder, 'child.ps1', child)
@@ -550,26 +679,84 @@ def launch(args, azure_factory=Azure):
         transfer(folder, az.public_ip, ['put '+str(folder/name)+' '+remote+target for name,target in (
             ('source.zip','source.zip'),('task.json','task.json'),('child.ps1','child.ps1'),('bridge.ps1','bridge.ps1'))])
         check_staged(folder, az.public_ip, task, meta)
+        if operation=='UpgradeExecution':
+            transfer(folder,az.public_ip,['put '+str(folder/'precheck.ps1')+' '+remote+'precheck.ps1','put '+str(folder/'worker.ps1')+' '+remote+'worker.ps1'])
+            space=r'C:\mpvbrstage\pwsh\pwsh.exe -NoProfile -NonInteractive -Command "if((Get-PSDrive -Name C).Free -lt 37044092928){exit 1}"'
+            process(ssh_args(folder,az.public_ip)+[space],timeout=30,limit=1024)
+            if reused_task:
+                old='C:/mpvbrstage/api-baseline-'+reused_task
+                reuse_script="""$ErrorActionPreference='Stop';$old='OLD';$dest='DEST';$o=Get-Content ($old+'/task.json') -Raw|ConvertFrom-Json;$r=Get-Content ($old+'/maintenance-receipt.json') -Raw|ConvertFrom-Json;if($o.runId -cne 'RUN' -or $r.runId -cne $o.runId -or $o.taskId -cne 'TASK' -or $r.taskId -cne $o.taskId -or $r.nonce -cne $o.nonce -or $o.hostName -ine $env:COMPUTERNAME -or $r.pointOfNoReturn -ne $false -or $r.installerStarted -ne $false -or $r.terminalSafeToDeallocate -ne $true -or (Test-Path -LiteralPath $dest)){exit 1};if((Get-FileHash -LiteralPath ($old+'/upgrade.iso') -Algorithm SHA256).Hash -ine 'a5d5cf16d02899c4c3294eb881368f8c7ec09e9899ab5994d1a56d2853234ee3'){exit 1};Move-Item -LiteralPath ($old+'/upgrade.iso') -Destination $dest -ErrorAction Stop""".replace('OLD',old).replace('DEST','C:/mpvbrstage/api-baseline-'+task+'/upgrade.iso').replace('RUN',shared.RUN).replace('TASK',reused_task)
+                if resume_task==reused_task:
+                    reuse_script="""$ErrorActionPreference='Stop';$old='OLD';$dest='DEST';$o=Get-Content ($old+'/task.json') -Raw|ConvertFrom-Json;$r=Get-Content ($old+'/maintenance-receipt.json') -Raw|ConvertFrom-Json;$w=Get-Content ($old+'/worker-receipt.json') -Raw|ConvertFrom-Json;if($o.runId -cne 'RUN' -or $r.runId -cne $o.runId -or $o.taskId -cne 'TASK' -or $r.taskId -cne $o.taskId -or $r.nonce -cne $o.nonce -or $r.installerExitCode -ne 3010 -or $w.exitCode -ne 3010 -or $w.state -cne 'EXITED' -or $r.terminalSafeToDeallocate -ne $true -or (Test-Path -LiteralPath $dest)){exit 1};$results=@(Get-ChildItem -LiteralPath ($old+'/upgrade-logs') -Filter 'UnattendedInstallationResult*.xml' -File);if($results.Count -ne 1){exit 1};$x=[xml][IO.File]::ReadAllText($results[0].FullName);$events=@($x.unattendedInstallationResult.events.event);if(-not $events.Count -or @($events|Where-Object id -CNE '012').Count){exit 1};if((Get-Item 'C:/Program Files/Veeam/Backup and Replication/Backup/Veeam.Backup.Service.exe').VersionInfo.FileVersion -cne '13.1.2.57'){exit 1};if((Get-FileHash -LiteralPath ($old+'/upgrade.iso') -Algorithm SHA256).Hash -ine 'a5d5cf16d02899c4c3294eb881368f8c7ec09e9899ab5994d1a56d2853234ee3'){exit 1};Move-Item -LiteralPath ($old+'/upgrade.iso') -Destination $dest -ErrorAction Stop""".replace('OLD',old).replace('DEST','C:/mpvbrstage/api-baseline-'+task+'/upgrade.iso').replace('RUN',shared.RUN).replace('TASK',reused_task)
+                reuse_file=written(folder,'reuse-media.ps1',reuse_script.encode())
+                transfer(folder,az.public_ip,['put '+str(reuse_file)+' '+remote+'reuse-media.ps1'])
+                reuse='C:\\mpvbrstage\\pwsh\\pwsh.exe -NoProfile -NonInteractive -File C:/mpvbrstage/api-baseline-'+task+'/reuse-media.ps1'
+                process(ssh_args(folder,az.public_ip)+[reuse],timeout=900,limit=1024)
+            else:
+                transfer(folder,az.public_ip,['put '+str(iso)+' '+remote+'upgrade.iso'],timeout=7200)
         try:
-            status = run_bridge(folder, az.public_ip, task, nonce, args.credential, az.controller_ip)
+            if operation=='UpgradeExecution':safe_to_deallocate=False
+            if operation=='IdentityValidation':identity_may_remain=True
+            status = run_bridge(folder, az.public_ip, task, nonce, args.credential, az.controller_ip,timeout_seconds=7200 if operation=='UpgradeExecution' else 4200 if operation=='IdentityValidation' else 1500,allow_restore_warning=operation=='UpgradeExecution')
         except BaseException:
             with contextlib.suppress(Exception):
                 transfer(folder,az.public_ip,['-get '+remote+'failed.txt '+str(folder/'failed.txt'),'-get '+remote+'readiness-diagnostic.json '+str(folder/'readiness-diagnostic.json')])
+            if operation=='IdentityValidation':
+                with contextlib.suppress(Exception):
+                    transfer(folder,az.public_ip,['-get '+remote+'app-ownership.json '+str(folder/'app-ownership.json'),'-get '+remote+'maintenance-receipt.json '+str(folder/'maintenance-receipt.json')])
+                    journal=json.loads((folder/'app-ownership.json').read_text())
+                    if journal.get('taskId')==task and journal.get('runId')==shared.RUN and journal.get('nonce')==nonce and journal.get('state')=='REMOVED':identity_may_remain=False
             raise
-        for field in ('htmlName','jsonName'):
-            if not re.fullmatch(r'TestResults-[A-Za-z0-9_.-]+\.'+('html' if field == 'htmlName' else 'json'),status.get(field,'')):
-                fail('ArtifactName')
-        transfer(folder, az.public_ip, ['get '+remote+'receipt.json '+str(folder/'receipt.json'),
-            'get '+remote+'ssh-receipt.json '+str(folder/'ssh-receipt.json'),
-            'get '+remote+'reports/'+status['htmlName']+' '+str(folder/status['htmlName']),
-            'get '+remote+'reports/'+status['jsonName']+' '+str(folder/status['jsonName'])])
-        if json.loads((folder/'ssh-receipt.json').read_text()) != status:
-            fail('ReceiptReplay')
-        native_html, native_json, outcomes = validate_reports(folder, status, args.credential)
-        written(folder, 'result-summary.json', {'taskId': task, 'testCount': len(outcomes),
-            'skippedCount': sum(x['Result'] == 'Skipped' for x in outcomes)})
+        if operation=='IdentityValidation':
+            identity=retrieve_identity_reports(folder,status,az.public_ip,remote,args.credential)
+            identity_may_remain=False
+            written(folder,'result-summary.json',{'taskId':task,'operation':operation,'state':identity['state'],'applicationRemoved':identity['applicationRemoved']})
+        elif operation in ('UpgradePrecheck','UpgradeExecution'):
+            if status.get('operation')!=operation:fail('MaintenanceOperation')
+            transfer(folder,az.public_ip,['get '+remote+'maintenance-receipt.json '+str(folder/'maintenance-receipt.json'),'get '+remote+'ssh-receipt.json '+str(folder/'ssh-receipt.json')])
+            if json.loads((folder/'ssh-receipt.json').read_text()) != status:fail('ReceiptReplay')
+            maintenance=validate_upgrade_precheck(folder,status,args.credential) if operation=='UpgradePrecheck' else validate_upgrade_execution(folder,status,args.credential)
+            if operation=='UpgradeExecution':
+                upgrade_receipt=maintenance;safe_to_deallocate=maintenance['terminalSafeToDeallocate']
+                transfer(folder,az.public_ip,['-get '+remote+'precheck-receipt.json '+str(folder/'precheck-receipt.json'),'-get '+remote+'upgrade-journal.json '+str(folder/'upgrade-journal.json'),'-get '+remote+'worker-receipt.json '+str(folder/'worker-receipt.json'),'-get '+remote+'preupgrade-config.bco '+str(folder/'preupgrade-config.bco'),'-get '+remote+'analyzer-quiescence.json '+str(folder/'analyzer-quiescence.json')])
+                if maintenance.get('backupSha256'):
+                    if not re.fullmatch('[a-f0-9]{64}',maintenance['backupSha256']) or not (folder/'preupgrade-config.bco').is_file() or digest((folder/'preupgrade-config.bco').read_bytes())!=maintenance['backupSha256']:fail('UpgradeBackupCopyHash')
+                if maintenance['state']=='REBOOT_REQUIRED' and safe_to_deallocate:
+                    az.cli(['vm','restart','--ids',shared.VBR,'--only-show-errors']);az.await_power('PowerState/running')
+                if maintenance['state'] in ('SUCCEEDED','REBOOT_REQUIRED') and safe_to_deallocate:
+                    verify=r'''C:\mpvbrstage\pwsh\pwsh.exe -NoProfile -NonInteractive -Command "if((Get-Item 'C:/Program Files/Veeam/Backup and Replication/Backup/Veeam.Backup.Service.exe').VersionInfo.FileVersion -notmatch '^13\.2\.0\.193(?:\.|$)'){exit 1}"'''
+                    ready_until=time.monotonic()+300
+                    while True:
+                        try:process(ssh_args(folder,az.public_ip)+[verify],timeout=60,limit=1024);break
+                        except RuntimeError:
+                            if time.monotonic()>=ready_until:raise
+                            time.sleep(10)
+                    quiescence=json.loads((folder/'analyzer-quiescence.json').read_text())
+                    if quiescence.get('taskId')!=task or quiescence.get('nonce')!=nonce or quiescence.get('name')!='VeeamDataAnalyzerSvc':fail('AnalyzerRestoreIdentity')
+                    if quiescence.get('initialState')=='Running' and quiescence.get('stopIssued') is True:
+                        restore=r'''C:\mpvbrstage\pwsh\pwsh.exe -NoProfile -NonInteractive -Command "$s=Get-Service -Name VeeamDataAnalyzerSvc;if($s.Status -ne 'Running'){Start-Service -Name VeeamDataAnalyzerSvc -ErrorAction Stop};$s.WaitForStatus('Running',[timespan]::FromSeconds(90))"'''
+                        process(ssh_args(folder,az.public_ip)+[restore],timeout=120,limit=1024)
+            written(folder,'result-summary.json',{'taskId':task,'operation':operation,'state':maintenance['state']})
+        else:
+            for field in ('htmlName','jsonName'):
+                if not re.fullmatch(r'TestResults-[A-Za-z0-9_.-]+\.'+('html' if field == 'htmlName' else 'json'),status.get(field,'')):
+                    fail('ArtifactName')
+            transfer(folder, az.public_ip, ['get '+remote+'receipt.json '+str(folder/'receipt.json'),
+                'get '+remote+'ssh-receipt.json '+str(folder/'ssh-receipt.json'),
+                'get '+remote+'reports/'+status['htmlName']+' '+str(folder/status['htmlName']),
+                'get '+remote+'reports/'+status['jsonName']+' '+str(folder/status['jsonName'])])
+            if json.loads((folder/'ssh-receipt.json').read_text()) != status:
+                fail('ReceiptReplay')
+            native_html, native_json, outcomes = validate_reports(folder, status, args.credential)
+            written(folder, 'result-summary.json', {'taskId': task, 'testCount': len(outcomes),
+                'skippedCount': sum(x['Result'] == 'Skipped' for x in outcomes)})
     finally:
         handlers={sig:signal.signal(sig,signal.SIG_IGN) for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP)}
+        if identity_may_remain:
+            with contextlib.suppress(Exception):
+                journal=json.loads((folder/'app-ownership.json').read_text())
+                if journal.get('taskId')==task and journal.get('runId')==shared.RUN and journal.get('nonce')==nonce and journal.get('state')=='REMOVED':identity_may_remain=False
+        if identity_may_remain:problems.append('IdentityApplicationMayRemain')
         if az.bootstrap_attempted and cfg:
             try:
                 # SSH cleanup first. Only a missing verified receipt authorizes one legacy fallback.
@@ -596,11 +783,13 @@ def launch(args, azure_factory=Azure):
             az.nsg_close()
         except BaseException:
             problems.append('NsgCleanupUnverified')
-        if az.started:
+        if az.started and safe_to_deallocate:
             try:
                 az.power('deallocate');az.await_power('PowerState/deallocated')
             except BaseException:
                 problems.append('VbrDeallocationUnverified')
+        elif az.started:
+            problems.append('InstallerPendingVmRetained')
         try:
             if az.vm(shared.AGENT)[1] != 'PowerState/deallocated':problems.append('AgentStateChanged')
         except BaseException:problems.append('AgentStateUnverified')
@@ -610,10 +799,12 @@ def launch(args, azure_factory=Azure):
             key_removed=not (folder/'id_ed25519').exists()
         except BaseException:problems.append('LocalKeyCleanupUnverified')
         written(folder, 'completion.json', {'taskId': task, 'issues': problems, 'agentNeverStarted': True,
-            'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and 'VbrDeallocationUnverified' not in problems})
+            'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and safe_to_deallocate and 'VbrDeallocationUnverified' not in problems,'installerMayBeRunning':not safe_to_deallocate,'identityApplicationMayRemain':identity_may_remain})
         for sig,handler in handlers.items():signal.signal(sig,handler)
         if problems:
             fail('.'.join(problems))
+    if operation in ('UpgradePrecheck','UpgradeExecution','IdentityValidation'):
+        return folder
     report = ROOT/'.tools/api-baseline-e2e-ssh'/task
     report.mkdir(mode=0o700, parents=True, exist_ok=False)
     written(report, 'review-report.html', native_html)
@@ -630,6 +821,16 @@ def main(argv=None):
     parser.add_argument('--authorize-ssh', action='store_true')
     parser.add_argument('--accept-existing-guest-firewall',action='store_true',help='Explicit user approval to preserve existing Windows firewall rules and enforce public SSH source restriction at the Azure NSG')
     parser.add_argument('--authorize-veeam-services',action='store_true',help='Explicit user approval to start existing Backup and REST services without changing startup settings')
+    parser.add_argument('--operation',choices=('Assessment','UpgradePrecheck','UpgradeExecution','IdentityValidation'),default='Assessment')
+    parser.add_argument('--authorize-upgrade-precheck',action='store_true',help='Explicit approval of read-only upgrade prerequisite inspection; never authorizes an installer launch')
+    parser.add_argument('--authorize-analyzer-quiescence',action='store_true',help='Explicit approval to gracefully stop the verified Veeam Data Analyzer service for this precheck and restore its prior running state afterward')
+    parser.add_argument('--authorize-upgrade',action='store_true')
+    parser.add_argument('--accept-irreversible-upgrade',action='store_true')
+    parser.add_argument('--iso',type=Path)
+    parser.add_argument('--reuse-staged-iso-task',help='Move only verified task-owned media from a prior non-started upgrade attempt; no installer retry is authorized')
+    parser.add_argument('--resume-prerequisites-task',help='Explicitly approved one-time continuation after a documented event-012 prerequisite reboot; must match the reused-media task')
+    parser.add_argument('--authorize-application-validation',action='store_true')
+    parser.add_argument('--expected-vbr-id',help='Approved installation GUID, compared before temporary identity creation')
     args = parser.parse_args(argv)
     shared.configure_lab(args.lab_manifest)
     previous={}

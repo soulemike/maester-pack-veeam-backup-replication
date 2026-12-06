@@ -1,24 +1,24 @@
 ## What this checks
 
 - Scope:
-  - Point-count retention for all API-visible supported backup jobs by default. Nonempty expected job IDs override discovery; Explicit mode requires them. Other retention units remain not comparable.
-  - In v13, point-based retention is deprecated for new jobs; existing point-based jobs continue after upgrade. This is a legacy-policy check, not a requirement to change new day-based jobs to points.
+  - Legacy point-based retention mode for all API-visible supported backup jobs by default. Nonempty expected job IDs override discovery; Explicit mode requires them.
+  - This is a site migration-policy check, not a claim that Veeam requires existing point-based jobs to stop working. Veeam v13 deprecates point-based retention for new jobs; existing point-based jobs may continue after upgrade.
 - Observed setting:
-  - Configured retention unit and value.
-  - A known day-based value is explicitly labelled as not comparable to the required restore-point-count mode.
-- Requirement/default: At least `VBR.MinimumRestorePoints` (default **14 points**).
+  - Retention mode is detected independently of the configured quantity.
+  - `VBR.MinimumRestorePoints` is retained for backward compatibility but does not affect this check. 3006 checks actual listed point quantity, and 3007 checks UTC-date coverage; neither control's behavior is changed here.
 - Result:
-  - **Pass:** Point-count retention meets or exceeds the point baseline.
-  - **Fail:** Point-count retention is below the point baseline.
-  - **Investigate:** Evidence is incomplete, or the known unit is day-based. Assess each applicable unit with its own control. Equal numbers in different units are not equivalent. Never convert days to points.
+  - **Skipped:** The complete, nonempty assessed supported-job set has known day-based retention modes. This is a native skip, not a pass; an empty scope never skips.
+  - **Fail:** Any assessed job has a known `RestorePoints` mode, regardless of its quantity. Mixed known day- and point-based modes fail and retain per-job evidence. Follow an approved site upgrade or migration to day-based jobs.
+  - **Investigate:** Scope is empty, incomplete or unknown, or any assessed job's mode is unknown. Mixed known-day and unknown modes investigate. Known day-based mode can be classified independently of quantity, so an unknown quantity may skip 2011 even while 2010 investigates it.
+  - Days and points are not interchangeable; never convert between them.
 - Not assessed: Execution success or recoverability.
-  - This checks configured point retention, not currently listed inventory. Use 3006 for listed point quantity and 3007 for explicitly required complete UTC dates. Fourteen retention days need not contain fourteen points.
+  - This checks retention mode, not configured point quantity or currently listed inventory. Use 3006 for listed point quantity and 3007 for explicitly required complete UTC dates. Fourteen retention days need not contain fourteen points.
 
 ## Why this matters
 
-- **NIST Cybersecurity Framework — PR.DS-11 (Partial):** Point-count retention supports maintained recovery choices under PR.DS-11, but a configured count is not a count of currently listed points. Source version: 2.0, final 2024-02-26.
-- **NIST SP 800-53 — CP-9 (Partial):** The configured restore-point quantity contributes to CP-9 backup arrangements. Days cannot be substituted for point quantity without an explicit cadence policy. Source version: Revision 5, control catalog Release 5.2.0.
-- **NIST SP 800-209 — Section 4.2: Data Protection (Partial):** Configured point retention is a data-protection setting; actual listed quantities and daily coverage are evaluated separately by 3006 and 3007. Source version: Final, October 2020; not the 2026 Revision 1 draft.
+- **NIST Cybersecurity Framework — PR.DS-11 (Partial):** Reviewing legacy retention modes supports backup maintenance under PR.DS-11; migration to day-based retention is pack policy, not a CSF mandate or proof of retained history. Source version: 2.0, final 2024-02-26.
+- **NIST SP 800-53 — CP-9 (Partial):** Retention-mode evidence can inform CP-9 backup arrangements, but CP-9 does not mandate the pack's day-based migration policy. Actual retained data and recovery objectives remain unverified. Source version: Revision 5, control catalog Release 5.2.0.
+- **NIST SP 800-209 — Section 4.2: Data Protection (Partial):** Review of configured retention mode contributes to the Data Protection topic. Migration is pack policy; listed quantities and daily coverage are evaluated separately by 3006 and 3007. Source version: Final, October 2020; not the 2026 Revision 1 draft.
 
 Native Control references identify limited evidence contributions only, not full framework coverage, compliance or certification. Framework views cover only mapped tests; unassessed requirements remain outside that scope. See the pack's `docs/coverage.md`.
 
@@ -31,8 +31,9 @@ Native Control references identify limited evidence contributions only, not full
 
 ## Remediation
 
-1. Confirm the applicable policy mode and approved retention count. Do not convert days to points.
-2. Review Veeam's Agent policy target guidance and document any site-specific alternative.
+1. Review any known `RestorePoints` mode under the site's approved migration policy; where approved, upgrade or migrate the job to day-based retention. This policy does not assert that Veeam requires existing jobs to stop working, and assessment itself does not change VBR configuration.
+2. Resolve unknown mode or incomplete scope evidence before relying on the result. Do not convert days to points.
+3. Review Veeam's Agent policy target guidance and document any site-specific alternative.
 
 <!--- Results --->
 %TestResult%

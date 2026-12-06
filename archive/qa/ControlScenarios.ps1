@@ -1,7 +1,7 @@
 function Get-VbrControlScenario {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('1001','1002','1003','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011','4020')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('1001','1002','1003','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011','4020','4030','4031','4032')][string]$Control,
         [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
     )
     # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
@@ -48,6 +48,13 @@ function Get-VbrControlScenario {
     $finding=[ordered]@{id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';bestPractice='Synthetic Windows setting'
         status=$findingStatus;note='PRIVATE_FINDING_NOTE_SENTINEL'}
     $bestPractices=[ordered]@{items=@($finding)}
+    $role=[ordered]@{id='dddddddd-dddd-dddd-dddd-dddddddddddd';name='Backup Viewer';isBuiltIn=$true}
+    $users=@([ordered]@{id='cccccccc-cccc-cccc-cccc-cccccccccccc';name='EXAMPLE\synthetic-reader';type='InternalUser';roles=@($role);isServiceAccount=$true;mfaEnabled=$false;password='PRIVATE_IDENTITY_PASSWORD_SENTINEL'})
+    $applications=@([ordered]@{id='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';clientId='urn:veeam:oauth:client:synthetic-app';name='Synthetic application';owner='EXAMPLE\synthetic-admin';roles=@($role);creationTime=$now.AddHours(-2).ToString('o');secretDetails=@{creationTime=$now.AddHours(-1).ToString('o');expirationTime=$now.AddHours(2).ToString('o')};secret='PRIVATE_APPLICATION_SECRET_SENTINEL'})
+    if($Control -eq '4030' -and $Outcome -eq 'Fail'){$users[0].mfaEnabled='false'}
+    if($Control -eq '4030' -and $Outcome -eq 'Investigate'){$users[0].type='Unknown'}
+    if($Control -eq '4031' -and $Outcome -eq 'Fail'){$applications[0].secretDetails.expirationTime=$now.AddHours(-3).ToString('o')}
+    if($Control -eq '4031' -and $Outcome -eq 'Investigate'){$applications[0].owner=$null}
     if($Control -eq '4020' -and $Outcome -eq 'Investigate'){$bestPractices.items=@($finding,([ordered]@{id=$finding.id;bestPractice='Different name';status='Suppressed';note='SECRET_OTHER_NOTE'}))}
     $policy = @{ ExpectedJobIds = @($jobId); ExpectedRepositoryIds = @($repositoryId)
         ExpectedProtectedObjectIds = @($objectId); ClassifiedApplicationJobIds = @($jobId)
@@ -95,8 +102,8 @@ function Get-VbrControlScenario {
             '2003' { $config.schedule.daily.dailyKind = if ($Outcome -eq 'Fail') { 'WeekDays' } else { $null } }
             '2010' { $job.storage.retentionPolicy.quantity = if ($Outcome -eq 'Fail') { 13 } else { $null } }
             '2011' {
-                $job.storage.retentionPolicy.type = 'RestorePoints'
-                $job.storage.retentionPolicy.quantity = if ($Outcome -eq 'Fail') { 13 } else { $null }
+                $job.storage.retentionPolicy.type = if ($Outcome -eq 'Fail') { 'RestorePoints' } else { $null }
+                $job.storage.retentionPolicy.quantity = if ($Outcome -eq 'Fail') { 90 } else { $null }
             }
             '2012' { $job.schedule.runAutomatically = if ($Outcome -eq 'Fail') { $false } else { $null } }
             '2013' { $job.storage.advancedSettings.backupHealth.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
@@ -121,7 +128,6 @@ function Get-VbrControlScenario {
             '4011' { $job.guestProcessing.appAwareProcessing.isEnabled = if ($Outcome -eq 'Fail') { $false } else { $null } }
         }
     }
-    if ($Control -eq '2011' -and $Outcome -eq 'Pass') { $job.storage.retentionPolicy.type = 'RestorePoints' }
     if ($Control -eq '3003' -and $Outcome -eq 'Pass') { $session.state = 'Working'; $session.endTime = $null }
     $operations = @{
         GetServerInfo = $server; GetConfigBackupOptions = $config
@@ -130,10 +136,11 @@ function Get-VbrControlScenario {
         GetAllRepositoriesStates = @($repo); GetAllJobs = @([pscustomobject]@{ id = $jobId; name = $job.name; type = $job.type })
         GetJob = $job; GetAllBackups = @($backup); GetBackupObjectRestorePointsWithFiltering = $history
         GetAllSessions = @($session); GetSecurityAnalyzerSession=$analyzer;GetBestPracticesComplianceResult=$bestPractices
+        ViewAllUsers=$users;ViewAllApplications=$applications
     }
     if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId;type=$job.type;name=$job.name},[pscustomobject]@{id=$secondJobId;type=$second.type;name=$second.name}) }
     $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
-        ExpectedStatus = $(if ($Control -eq '4011' -or ($Control -eq '4020' -and $Outcome -eq 'Pass')) { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
+        ExpectedStatus = $(if ($Control -eq '2011' -and $Outcome -eq 'Pass') { 'Skipped' } elseif ($Control -in @('4011','4030','4031','4032') -or ($Control -eq '4020' -and $Outcome -eq 'Pass')) { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
     if ($jobsById) { $scenario | Add-Member -NotePropertyName JobsById -NotePropertyValue $jobsById }
     return $scenario

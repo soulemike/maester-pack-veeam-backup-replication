@@ -13,10 +13,14 @@ function CheckOwner {
     $j=Get-Content -LiteralPath (Join-Path $TaskFolder 'journal.json') -Raw|ConvertFrom-Json
     if($j.taskId -cne $task.taskId -or $j.nonce -cne $task.nonce -or $j.state -cne 'OPEN'){StopLab 'Journal'}
 }
-$rsa=$null;$secure=$null;$credential=$null;$clear=$null;$zip=$null
+$rsa=$null;$secure=$null;$credential=$null;$clear=$null;$zip=$null;$analyzerQuiesced=$false;$analyzerName=$null;$analyzerRestoreFailure=$false
 try{
     if($TaskFolder -cnotmatch '^C:[/\\]mpvbrstage[/\\]api-baseline-[a-f0-9]{16}$'){StopLab 'TaskPath'}
     $task=Get-Content -LiteralPath (Join-Path $TaskFolder 'task.json') -Raw|ConvertFrom-Json
+    $operation=if($task.operation){$task.operation}else{'Assessment'}
+    if($operation -cnotin @('Assessment','UpgradePrecheck','UpgradeExecution','IdentityValidation') -or ($operation -ceq 'UpgradePrecheck' -and $task.authorizeUpgradePrecheck -ne $true) -or
+        ($operation -ceq 'IdentityValidation' -and $task.authorizeApplicationValidation -ne $true) -or
+        ($operation -ceq 'UpgradeExecution' -and ($task.authorizeUpgrade -ne $true -or $task.acceptIrreversibleUpgrade -ne $true -or $task.authorizeAnalyzerQuiescence -ne $true))){StopLab 'OperationAuthorization'}
     if($task.taskId -cnotmatch '^[a-f0-9]{16}$' -or $task.nonce -cnotmatch '^[a-f0-9]{32}$' -or
         $TaskFolder.Replace('\','/') -cne ('C:/mpvbrstage/api-baseline-'+$task.taskId) -or
         $task.bundleSha256 -cnotmatch '^[a-f0-9]{64}$' -or $task.childSha256 -cnotmatch '^[a-f0-9]{64}$' -or
@@ -32,6 +36,13 @@ try{
     if(-not $entry -or $entry.Length -gt 300000){StopLab 'PinInventory'}
     $stream=$entry.Open();$reader=[IO.StreamReader]::new($stream)
     try{$pins=$reader.ReadToEnd()|ConvertFrom-Json -AsHashtable}finally{$reader.Dispose();$stream.Dispose()}
+    $coverageEntry=$zip.GetEntry('pack/catalog/coverage.json')
+    if(-not $coverageEntry -or $coverageEntry.Length -gt 1000000){StopLab 'TestInventory'}
+    $coverageStream=$coverageEntry.Open();$coverageReader=[IO.StreamReader]::new($coverageStream)
+    try{$coverage=$coverageReader.ReadToEnd()|ConvertFrom-Json}finally{$coverageReader.Dispose();$coverageStream.Dispose()}
+    $expectedIds=@($coverage.Controls.TestId)
+    $placeholderIds=@($coverage.Controls|Where-Object Execution -CEQ 'AlwaysSkipped'|ForEach-Object TestId)
+    if(@($expectedIds|Select-Object -Unique).Count -ne $expectedIds.Count -or $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
     if($pins.Count -lt 3 -or $pins.Count -gt 3000){StopLab 'PinInventory'}
     $matched=$false
     foreach($dir in @(Get-ChildItem -LiteralPath 'C:/mpvbrstage' -Directory -Filter 'retained-*')){
@@ -46,13 +57,33 @@ try{
         if($ok){$matched=$true;break}
     }
     if(-not $matched){StopLab 'PinnedModules'}
+    $servicePreparation=[collections.generic.List[object]]::new()
     if($task.authorizeVeeamServices -eq $true){
         foreach($name in @('VeeamBackupSvc','VeeamBackupRESTSvc')){
             $service=Get-Service -Name $name -ErrorAction Stop
+            $initial=[string]$service.Status;$startIssued=$service.Status -eq 'Stopped'
             if($service.StartType -eq 'Disabled'){StopLab 'VeeamServiceDisabled'}
-            if($service.Status -ne 'Running'){Start-Service -Name $name -ErrorAction Stop}
+            if($service.Status -eq 'Stopped'){Start-Service -Name $name -ErrorAction Stop}
+            elseif($service.Status -notin @('Running','StartPending')){StopLab 'VeeamServiceState'}
             $service.WaitForStatus('Running',[timespan]::FromMinutes(3))
+            $servicePreparation.Add([pscustomobject]@{Name=$name;InitialState=$initial;FinalState=[string]$service.Status;StartIssued=$startIssued})
         }
+    }
+    [IO.File]::WriteAllText((Join-Path $TaskFolder 'service-preparation.json'),(@{taskId=$task.taskId;runId=$task.runId;nonce=$task.nonce;authorized=($task.authorizeVeeamServices -eq $true);services=$servicePreparation.ToArray()}|ConvertTo-Json -Depth 5 -Compress))
+    if($task.authorizeAnalyzerQuiescence -eq $true){
+        if($operation -cnotin @('UpgradePrecheck','UpgradeExecution')){StopLab 'AnalyzerOperationScope'}
+        $matches=@(Get-CimInstance Win32_Service|Where-Object {$_.Name -ceq 'VeeamDataAnalyzerSvc' -or $_.DisplayName -ceq 'Veeam Data Analyzer Service'})
+        if($matches.Count -ne 1){StopLab 'AnalyzerServiceIdentity'}
+        $analyzer=$matches[0];$pathMatch=[regex]::Match($analyzer.PathName,'^\s*"([^"]+\.exe)"|^\s*(\S+\.exe)(?:\s|$)')
+        if(-not $pathMatch.Success){StopLab 'AnalyzerBinaryIdentity'}
+        $binary=if($pathMatch.Groups[1].Success){$pathMatch.Groups[1].Value}else{$pathMatch.Groups[2].Value}
+        if(-not $binary.StartsWith('C:\Program Files\Veeam\',[StringComparison]::OrdinalIgnoreCase)){StopLab 'AnalyzerBinaryIdentity'}
+        $signature=Get-AuthenticodeSignature -LiteralPath $binary
+        if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Veeam'){StopLab 'AnalyzerBinarySignature'}
+        $analyzerName=$analyzer.Name;$service=Get-Service -Name $analyzerName
+        $quiescence=@{taskId=$task.taskId;runId=$task.runId;nonce=$task.nonce;name=$analyzerName;initialState=[string]$service.Status;startType=[string]$service.StartType;stopIssued=$false;restored=$false}
+        [IO.File]::WriteAllText((Join-Path $TaskFolder 'analyzer-quiescence.json'),($quiescence|ConvertTo-Json -Compress))
+        if($service.Status -notin @('Running','Stopped')){StopLab 'AnalyzerServiceState'}
     }
     $pin=Get-Content -LiteralPath 'C:/mpvbrlab/sdk-trust.json' -Raw|ConvertFrom-Json
     $seed=Get-Content -LiteralPath 'C:/mpvbrlab/seed.json' -Raw|ConvertFrom-Json
@@ -91,23 +122,65 @@ try{
     $global:LASTEXITCODE=0
     & $child -TaskFolder $TaskFolder -AssessmentCredential $credential
     if($LASTEXITCODE -ne 0 -or -not(Test-Path -LiteralPath (Join-Path $TaskFolder 'completed.txt'))){StopLab 'ChildFailed'}
+    if($operation -cin @('UpgradePrecheck','UpgradeExecution','IdentityValidation')){
+        $receiptPath=Join-Path $TaskFolder 'maintenance-receipt.json'
+        $maintenance=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
+        $allowedStates=if($operation -ceq 'UpgradeExecution'){@('BLOCKED','PENDING','FAILED','SUCCEEDED','REBOOT_REQUIRED')}elseif($operation -ceq 'IdentityValidation'){@('COMPLETED','FAILED')}else{@('READY','BLOCKED')}
+        if($maintenance.taskId -cne $task.taskId -or $maintenance.runId -cne $task.runId -or $maintenance.nonce -cne $task.nonce -or $maintenance.operation -cne $operation -or $maintenance.state -cnotin $allowedStates){StopLab 'MaintenanceReceipt'}
+        $status=@{action='RESULT';taskId=$task.taskId;runId=$task.runId;hostName=$env:COMPUTERNAME;nonce=$task.nonce;operation=$operation;receiptSha256=(Digest $receiptPath)}
+        [IO.File]::WriteAllText((Join-Path $TaskFolder 'ssh-receipt.json'),($status|ConvertTo-Json -Compress))
+        [Console]::Out.WriteLine(($status|ConvertTo-Json -Compress));[Console]::Out.Flush()
+        return
+    }
     $receipt=Get-Content -LiteralPath (Join-Path $TaskFolder 'receipt.json') -Raw|ConvertFrom-Json
-    if($receipt.taskId -cne $task.taskId -or $receipt.runId -cne $task.runId -or $receipt.testCount -ne 31 -or $receipt.skippedCount -ne 7){StopLab 'Receipt'}
+    if($receipt.taskId -cne $task.taskId -or $receipt.runId -cne $task.runId -or $receipt.testCount -ne $expectedIds.Count -or $receipt.skippedCount -ne $placeholderIds.Count){StopLab 'Receipt'}
     $reports=Join-Path $TaskFolder 'reports'
     $html=@(Get-ChildItem -LiteralPath $reports -File -Filter 'TestResults-*.html')
     $json=@(Get-ChildItem -LiteralPath $reports -File -Filter 'TestResults-*.json')
     if($html.Count -ne 1 -or $json.Count -ne 1 -or $html[0].Length -gt 10000000 -or $json[0].Length -gt 10000000){StopLab 'NativeReport'}
     $status=@{action='RESULT';taskId=$task.taskId;runId=$task.runId;hostName=$env:COMPUTERNAME;nonce=$task.nonce;
         htmlName=$html[0].Name;jsonName=$json[0].Name;htmlSha256=(Digest $html[0].FullName);jsonSha256=(Digest $json[0].FullName);
-        receiptSha256=(Digest (Join-Path $TaskFolder 'receipt.json'));testCount=31;skippedCount=7}
+        receiptSha256=(Digest (Join-Path $TaskFolder 'receipt.json'));testCount=$expectedIds.Count;skippedCount=$placeholderIds.Count}
     [IO.File]::WriteAllText((Join-Path $TaskFolder 'ssh-receipt.json'),($status|ConvertTo-Json -Compress))
     [Console]::Out.WriteLine(($status|ConvertTo-Json -Compress));[Console]::Out.Flush()
 }catch{
     $code=if($_.Exception.Message -cmatch '^Lab\.ApiSsh\.[A-Za-z0-9.]+$'){$_.Exception.Message}else{'Lab.ApiSsh.BridgeFailed'}
     [Console]::Error.WriteLine($code);exit 1
 }finally{
+    if($task -and $task.authorizeAnalyzerQuiescence -eq $true){
+        try{
+            $path=Join-Path $TaskFolder 'analyzer-quiescence.json'
+            if([IO.File]::Exists($path)){
+                $observed=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+                if($observed.taskId -cne $task.taskId -or $observed.runId -cne $task.runId -or $observed.nonce -cne $task.nonce -or $observed.name -cne $analyzerName){StopLab 'AnalyzerRestoreIdentity'}
+                if($observed.stopIssued -eq $true -and $observed.initialState -ceq 'Running'){$analyzerQuiesced=$true;$quiescence=$observed}
+            }
+        }catch{$analyzerRestoreFailure=$true}
+    }
+    $restorePermitted=$true
+    if($task -and $task.operation -ceq 'UpgradeExecution'){
+        $restorePermitted=$false
+        try{
+            $terminal=Get-Content -LiteralPath (Join-Path $TaskFolder 'maintenance-receipt.json') -Raw|ConvertFrom-Json
+            $restorePermitted=$terminal.operation -ceq 'UpgradeExecution' -and $terminal.taskId -ceq $task.taskId -and $terminal.nonce -ceq $task.nonce -and $terminal.terminalSafeToDeallocate -eq $true
+            if($restorePermitted -and $terminal.state -ceq 'REBOOT_REQUIRED'){
+                $restorePermitted=$false
+                $quiescence|Add-Member -NotePropertyName restoreDeferred -NotePropertyValue 'RequiredReboot' -Force
+                [IO.File]::WriteAllText((Join-Path $TaskFolder 'analyzer-quiescence.json'),($quiescence|ConvertTo-Json -Compress))
+            }
+        }catch{}
+    }
+    if($analyzerQuiesced -and $restorePermitted){
+        try{
+            Start-Service -Name $analyzerName -ErrorAction Stop
+            (Get-Service -Name $analyzerName).WaitForStatus('Running',[timespan]::FromSeconds(90))
+            $quiescence.restored=$true
+            [IO.File]::WriteAllText((Join-Path $TaskFolder 'analyzer-quiescence.json'),($quiescence|ConvertTo-Json -Compress))
+        }catch{[Console]::Error.WriteLine('Lab.ApiSsh.AnalyzerRestoreUnverified');$analyzerRestoreFailure=$true}
+    }
     if($clear){[Array]::Clear($clear,0,$clear.Length)}
     if($rsa){$rsa.Dispose()};if($zip){$zip.Dispose()}
     $credential=$null
     if($secure){$secure.Dispose()}
+    if($analyzerRestoreFailure){exit 1}
 }
