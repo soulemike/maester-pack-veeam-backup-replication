@@ -3,8 +3,6 @@
 Read-only community Maester pack with **34 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
-![Demo](./mp.vbr.gif)
-
 ## Quickstart
 
 Use a fresh **PowerShell 7.4+** session with VBR **13.1 or 13.2**, an approved
@@ -41,6 +39,8 @@ Open the generated HTML report and expand a control to compare **Current state**
 with **Required state**. Results reflect collected API evidence; assets never
 backed up may not be discoverable, and a passing rule does not prove every asset
 is protected or that a restore will succeed.
+
+![Demo](./mp.vbr.gif)
 
 ## More information
 
