@@ -40,6 +40,8 @@ with **Required state**. Results reflect collected API evidence; assets never
 backed up may not be discoverable, and a passing rule does not prove every asset
 is protected or that a restore will succeed.
 
+## Demo Recording
+
 ![Demo](./mp.vbr.gif)
 
 ## More information
