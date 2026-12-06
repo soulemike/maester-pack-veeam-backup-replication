@@ -20,7 +20,8 @@ function Invoke-VbrReaderPermissionNoticeTests {
                     $verdict=[pscustomobject]@{Status='Investigate';Control=$test.TestId.Substring(7)}
                     $notice=Get-VbrReaderAdministratorNotice $verdict
                     $notice|Should -Match '^> \*\*⚠ Administrator permissions required'
-                    $notice|Should -Match 'Investigate.*OperationalReader'
+                    $notice|Should -Match 'Administrator-only evidence collection was explicitly restricted for this run, so that evidence was not requested\.'
+                    $notice|Should -Not -Match 'OperationalReader|ComprehensiveAdministrator|Unvalidated'
                     $notice|Should -Match 'approved identity authorized for the required endpoint.*No profile or administrator opt-in'
                 }
             }
@@ -41,7 +42,7 @@ function Invoke-VbrReaderPermissionNoticeTests {
             & $readerNoticeModule {
                 foreach($method in @('Password','Application')){
                     $script:VbrSession.AuthenticationMethod=$method
-                    Get-VbrReaderAdministratorNotice ([pscustomobject]@{Status='Investigate';Control='4031'})|Should -Match 'explicit \*\*OperationalReader\*\* collection restriction'
+                    Get-VbrReaderAdministratorNotice ([pscustomobject]@{Status='Investigate';Control='4031'})|Should -Match 'Administrator-only evidence collection was explicitly restricted for this run, so that evidence was not requested\.'
                 }
             }
         }

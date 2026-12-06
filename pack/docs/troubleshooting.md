@@ -99,7 +99,7 @@ secret or access token in a diagnostic, report, command argument, or issue.
 
 These checks report Veeam Security & Compliance Analyzer metadata and findings;
 they do not validate Windows operating-system settings directly. Both require
-administrator-profile evidence. A missing required response key or failed HTTP
+administrator-authorized evidence. A missing required response key or failed HTTP
 request, including 404, is **Error**; do not interpret it as no analyzer run or
 an empty clean result. Verify the VBR endpoint, permissions, and supported API
 response with the VBR administrator.

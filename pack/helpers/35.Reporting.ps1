@@ -85,7 +85,7 @@ function Get-VbrReaderAdministratorNotice {
     }
     if ('MP.VBR.' + $control -cnotin $script:VbrAdministratorTestIds) { return $null }
     $explanation = if ($explicitReader) {
-        'This run used the explicit **OperationalReader** collection restriction, so administrator-only evidence was not requested.'
+        'Administrator-only evidence collection was explicitly restricted for this run, so that evidence was not requested.'
     } else {
         'The API denied the administrator-only evidence read for this test (HTTP 403). Access to other endpoints may differ; identity inventory access does not establish every endpoint permission.'
     }

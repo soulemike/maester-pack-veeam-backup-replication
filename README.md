@@ -17,17 +17,22 @@ Include the configured port if needed, such as `https://vbr01.contoso.com:9419`.
 Do not leave the example address unchanged or append `/api` to the URL.
 The install commands are one-time setup; skip them if already installed.
 
-The connector automatically validates read access; no profile or administrator
-opt-in is required. Use an approved Veeam identity. A Backup Administrator account
+The connector automatically validates read access. **Do not select a connection
+profile in the quickstart**; no administrator opt-in is required. Use an approved
+Veeam identity. A Backup Administrator account
 can modify VBR even though this assessment only reads evidence. Connection details
 show directly assigned roles from a unique users/application inventory match, or
 explicitly assumed reader when discovery is denied or unavailable. Effective
 group-inherited roles remain unverified. See [VBR identity](pack/docs/setup.md#vbr-identity).
 
+Connection details show authentication, API revision, TLS and discovered role
+assignments or the reader assumption—not the old pack profile labels.
+
 All 34 controls remain included: 27 active API/provenance checks and seven
 always-skipped Windows-host placeholders. Denied administrator evidence returns
-**Investigate**. Explicit `Profile = 'OperationalReader'` remains available to
-prohibit administrator-only requests. Access alone does not guarantee conclusive
+**Investigate**. Legacy scripts can still use `Profile = 'OperationalReader'` to
+restrict administrator-only requests; it is not required for new connections.
+Access alone does not guarantee conclusive
 results; site-specific policy and sufficient evidence are still required.
 
 ```powershell
@@ -98,7 +103,7 @@ repeat on long tables.
 The report identifies its discovered scope and any excluded or unresolved
 objects. Assets never backed up may not be discoverable through these API reads.
 Passing a rule is not proof that every organizational asset is protected or that
-a restore will succeed. Reader mode still Investigates administrator-only checks;
+a restore will succeed. Denied administrator-only evidence still Investigates;
 tagging preference, service classes and a catch-all job need explicit site policy.
 The Veeam-reported analyzer findings are not direct validation of Windows settings.
 The seven host-validation placeholders do not assess the Windows VBR server or any

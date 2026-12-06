@@ -5,6 +5,12 @@ function Connect-VbrRest {
           [switch] $AllowAdministrator, [switch] $SkipCertificateCheck, [switch] $AllowHttp,
           [ValidateSet('Password','Application')][string] $AuthenticationMethod = 'Password',
           [ValidateSet('1.3-rev2','1.3-rev3')][string] $ApiRevision)
+    # ValidateSet accepts mixed case; keep legacy restrictions and their metadata consistent.
+    $Profile = switch ($Profile) {
+        'Auto' { 'Auto' }
+        'OperationalReader' { 'OperationalReader' }
+        'ComprehensiveAdministrator' { 'ComprehensiveAdministrator' }
+    }
     # Reject incompatible choices before prompting or making a network request.
     if ($AuthenticationMethod -eq 'Application' -and $Profile -eq 'ComprehensiveAdministrator') { throw 'VBR.ApplicationAdministratorUnsupported' }
     if (-not $PSBoundParameters.ContainsKey('ApiRevision')) {
@@ -98,21 +104,24 @@ function Set-VbrMaesterState {
     $shortLabel = $session.EndpointLabel
     if ($shortLabel.Length -gt 100) { $shortLabel = $shortLabel.Substring(0, 100) }
     $roleSummary = 'role unknown; effective role unverified'
-    if ($session.RoleValidation -ceq 'AssumedReader') { $roleSummary = 'assumed reader (not verified Backup Viewer); effective role unverified' }
+    if ($session.Profile -ceq 'OperationalReader') { $roleSummary = 'administrator evidence restricted; effective role unverified' }
+    elseif ($session.RoleValidation -ceq 'AssumedReader') { $roleSummary = 'assumed reader (not verified Backup Viewer); effective role unverified' }
     elseif ($session.RoleValidation -ceq 'DirectAssignmentMatched') {
         $names = @(Copy-VbrDirectAssignedRoles $session.AssignedRoles | ForEach-Object { $_.Name })
         $summary = $names -join ', '
         if ($summary.Length -gt 120) { $summary = $summary.Substring(0, 120) + '…' }
         $roleSummary = "direct assigned roles: $summary; effective role unverified"
     }
-    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.AccessMode)/$($session.ApiRevision)/$($session.TransportSecurity) | $($session.AccessValidation); $roleSummary"
+    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.ApiRevision)/$($session.TransportSecurity) | $roleSummary"
     Set-MtConnectionState -Service VBR.RestApi -Value @{
         Handle = $script:VbrSession.Generation; ExpiresOn = $script:VbrSession.ExpiresOn.UtcDateTime; Assess = $entryPoint
         TransportSecurity = $script:VbrSession.TransportSecurity
         Origin = $session.Origin.AbsoluteUri; ServerName = $session.ServerName; EndpointLabel = $session.EndpointLabel
         VbrId = $(if (Test-VbrGuid $session.ServerIdentity) { $session.ServerIdentity } else { $null })
-        AuthenticationMethod = $session.AuthenticationMethod; Profile = $session.Profile; ApiRevision = $session.ApiRevision
-        AccessMode = $session.AccessMode; AccessValidation = $session.AccessValidation
+        AuthenticationMethod = $session.AuthenticationMethod; ApiRevision = $session.ApiRevision
+        AutomaticAccessDiscovery = ($session.Profile -ceq 'Auto')
+        AdministratorReadsRestricted = ($session.Profile -ceq 'OperationalReader')
+        AccessValidation = $session.AccessValidation
         RoleValidation = $session.RoleValidation; RoleSource = $session.RoleSource
         MatchedIdentityId = $session.MatchedIdentityId; AssignedRoles = (Copy-VbrDirectAssignedRoles $session.AssignedRoles)
         AccessValidatedAt = $session.AccessValidatedAt

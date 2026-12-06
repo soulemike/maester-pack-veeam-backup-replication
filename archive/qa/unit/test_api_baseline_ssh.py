@@ -21,8 +21,8 @@ class OfflineTests(unittest.TestCase):
         controls=json.loads((ssh.ROOT/'pack/catalog/coverage.json').read_text())['Controls']
         tests=[{'Id':c['TestId'],'Result':('Skipped' if c.get('Execution')=='AlwaysSkipped' else retention_result if c['TestId']=='MP.VBR.2011' else 'Passed'),'ResultDetail':{'TestResult':reason if c['TestId']=='MP.VBR.2011' else 'Synthetic evidence'}} for c in controls]
         expected_id='12345678-1234-1234-1234-123456789abc'
-        proof=dict(profile='Auto',authenticationMethod='Password',apiRevision='1.3-rev3',transportSecurity='Verified',accessMode='ComprehensiveAdministrator',accessValidation='IdentityInventoryReadValidated',roleSource='ViewAllUsers',adminOperationAccess='ReadValidated',vbrId=expected_id,origin='https://'+ssh.shared.HOST+':9419/',roleValidation='Unavailable',assignedRoles=[],connectedAt='2026-01-01T00:00:00Z',accessValidatedAt='2026-01-01T00:00:01Z',adminOperationValidatedAt='2026-01-01T00:00:02Z')
-        visible=provenance if provenance is not None else '\n'.join('- '+k+': '+v for k,v in {'Authentication method':'Password','API revision':'1.3-rev3','Transport security':'Verified','Server identity':expected_id,'Requested restriction':'Auto','Detected access mode':'ComprehensiveAdministrator','Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers'}.items())+'\n- Administrator endpoint ViewAllUsers: ReadValidated; GET access checked at: 2026-01-01 UTC'
+        proof=dict(automaticAccessDiscovery=True,administratorReadsRestricted=False,authenticationMethod='Password',apiRevision='1.3-rev3',transportSecurity='Verified',accessValidation='IdentityInventoryReadValidated',roleSource='ViewAllUsers',adminOperationAccess='ReadValidated',vbrId=expected_id,origin='https://'+ssh.shared.HOST+':9419/',roleValidation='Unavailable',assignedRoles=[],connectedAt='2026-01-01T00:00:00Z',accessValidatedAt='2026-01-01T00:00:01Z',adminOperationValidatedAt='2026-01-01T00:00:02Z')
+        visible=provenance if provenance is not None else '\n'.join('- '+k+': '+v for k,v in {'Authentication method':'Password','API revision':'1.3-rev3','Transport security':'Verified','Server identity':expected_id,'Automatic access discovery':'Yes','Administrator reads restricted':'No','Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers'}.items())+'\n- Administrator endpoint ViewAllUsers: ReadValidated; GET access checked at: 2026-01-01 UTC'
         next(t for t in tests if t['Id']=='MP.VBR.4032')['ResultDetail']['TestResult']=visible
         if other_skip:next(t for t in tests if t['Id']=='MP.VBR.2010')['Result']='Skipped'
         if change:change(tests,proof)
@@ -66,7 +66,7 @@ class OfflineTests(unittest.TestCase):
         def mutate_receipt(tests,proof):pass
         mutate_receipt.receipt=lambda r:r.update(presentedCertificateSha256='f'*64 if ssh.shared.PIN != 'f'*64 else 'e'*64)
         with self.assertRaisesRegex(RuntimeError,'ReceiptIntegrity'):self.validate_retention_fixture(change=mutate_receipt)
-        mutate_receipt.receipt=lambda r:r['postRunProof'].update(profile='ComprehensiveAdministrator')
+        mutate_receipt.receipt=lambda r:r['postRunProof'].update(profile='Auto')
         with self.assertRaisesRegex(RuntimeError,'ConnectionProof'):self.validate_retention_fixture(change=mutate_receipt)
         mutate_receipt.receipt=lambda r:r.update(errorCount=1)
         with self.assertRaisesRegex(RuntimeError,'ReceiptIntegrity'):self.validate_retention_fixture(change=mutate_receipt)
@@ -74,6 +74,31 @@ class OfflineTests(unittest.TestCase):
             self.validate_retention_fixture(provenance='- Authentication method: Password\n- API revision: 1.3-rev2')
         with self.assertRaisesRegex(RuntimeError,'Outcomes'):
             self.validate_retention_fixture(change=lambda tests,proof:next(t for t in tests if t['Id']=='MP.VBR.2010').update(Result='Error'))
+
+    def test_connection_proof_requires_exact_flags_and_no_legacy_aliases(self):
+        def mutation(tests, proof):pass
+        for key, values in (('automaticAccessDiscovery', (False, 1, 'true', None)),
+                            ('administratorReadsRestricted', (True, 0, 'false', None))):
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    mutation.receipt=lambda receipt, key=key, value=value:receipt['postRunProof'].__setitem__(key, value)
+                    with self.assertRaisesRegex(RuntimeError, 'ConnectionProof'):
+                        self.validate_retention_fixture(change=mutation)
+        for alias in ('profile','accessMode'):
+            with self.subTest(alias=alias):
+                mutation.receipt=lambda receipt, alias=alias:receipt['postRunProof'].__setitem__(alias, 'Auto')
+                with self.assertRaisesRegex(RuntimeError, 'ConnectionProof'):
+                    self.validate_retention_fixture(change=mutation)
+
+    def test_rendered_provenance_requires_literal_flag_rows(self):
+        normal='\n'.join('- '+k+': '+v for k,v in {'Authentication method':'Password','API revision':'1.3-rev3','Transport security':'Verified','Server identity':'12345678-1234-1234-1234-123456789abc','Automatic access discovery':'Yes','Administrator reads restricted':'No','Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers'}.items())+'\n- Administrator endpoint ViewAllUsers: ReadValidated; GET access checked at: 2026-01-01 UTC'
+        for replaced in ('- Automatic access discovery: No','- Administrator reads restricted: Yes','- Requested restriction: Auto','- Detected access mode: ComprehensiveAdministrator'):
+            original='- Automatic access discovery: Yes' if 'discovery' in replaced or 'Requested' in replaced else '- Administrator reads restricted: No'
+            with self.subTest(replaced=replaced),self.assertRaisesRegex(RuntimeError, 'ProvenanceMismatch'):
+                self.validate_retention_fixture(provenance=normal.replace(original,replaced))
+        for alias in ('- Requested restriction: Auto','- Detected access mode: ComprehensiveAdministrator'):
+            with self.subTest(alias=alias),self.assertRaisesRegex(RuntimeError, 'ProvenanceMismatch'):
+                self.validate_retention_fixture(provenance=normal+'\n'+alias)
 
     def test_assessment_rejects_missing_or_invalid_guid_before_factory(self):
         for guid in (None,'not-a-guid','00000000-0000-0000-0000-00000000000g'):

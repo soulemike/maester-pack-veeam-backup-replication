@@ -473,11 +473,12 @@ def canonical_native_export(value):
 
 
 def validate_connection_proof(proof, expected_id):
-    required = dict(profile='Auto', authenticationMethod='Password', apiRevision='1.3-rev3',
-                    transportSecurity='Verified', accessMode='ComprehensiveAdministrator',
-                    accessValidation='IdentityInventoryReadValidated', roleSource='ViewAllUsers',
-                    adminOperationAccess='ReadValidated', vbrId=expected_id)
-    if not isinstance(proof, dict) or any(proof.get(k) != v for k, v in required.items()):
+    required = dict(authenticationMethod='Password', apiRevision='1.3-rev3',
+                     transportSecurity='Verified',
+                     accessValidation='IdentityInventoryReadValidated', roleSource='ViewAllUsers',
+                     adminOperationAccess='ReadValidated', vbrId=expected_id)
+    if (not isinstance(proof, dict) or any(proof.get(k) != v for k, v in required.items()) or
+        proof.get('automaticAccessDiscovery') is not True or proof.get('administratorReadsRestricted') is not False):
         fail('ConnectionProof')
     if (proof.get('roleValidation') not in ('DirectAssignmentMatched', 'Unavailable', 'InventoryIncomplete') or
         not isinstance(proof.get('origin'), str) or not re.fullmatch(r'https://'+re.escape(shared.HOST)+r'(?::(?:443|9419))?/', proof['origin'], re.I)):
@@ -501,7 +502,7 @@ def validate_connection_proof(proof, expected_id):
         try:
             if dt.datetime.fromisoformat(value).tzinfo is None:fail('ConnectionProof')
         except ValueError:fail('ConnectionProof')
-    if set(proof) != set(required) | {'roleValidation','origin','assignedRoles','connectedAt','accessValidatedAt','adminOperationValidatedAt'}:
+    if set(proof) != set(required) | {'automaticAccessDiscovery','administratorReadsRestricted','roleValidation','origin','assignedRoles','connectedAt','accessValidatedAt','adminOperationValidatedAt'}:
         fail('ConnectionProof')
 
 
@@ -554,9 +555,11 @@ def validate_reports(folder, result, credential, expected_vbr_id):
     provenance = next(x for x in dataset_rows if x['Id'] == 'MP.VBR.4032').get('ResultDetail', {}).get('TestResult', '')
     if not isinstance(provenance, str):fail('ProvenanceMismatch')
     provenance = re.sub(r'\\([`*_{}\[\]()+.!|~\-:/])', r'\1', provenance)
+    if re.search(r'^- (?:Requested restriction|Detected access mode):', provenance, re.M):
+        fail('ProvenanceMismatch')
     labels = {'Authentication method':'Password','API revision':'1.3-rev3',
               'Transport security':'Verified','Server identity':expected_vbr_id,
-              'Requested restriction':'Auto','Detected access mode':'ComprehensiveAdministrator',
+               'Automatic access discovery':'Yes','Administrator reads restricted':'No',
               'Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers',
               'Administrator endpoint ViewAllUsers':'ReadValidated'}
     for label, value in labels.items():

@@ -11,7 +11,7 @@ function Update-VbrPermissionMatrix {
     $lines.Add('')
     $lines.Add('All assessment operations below are GET reads. Backup Administrator is nevertheless a privileged, writable account role; a GET-only pack does not make that account read-only. Connections automatically validate access with the supplied approved identity; no profile or administrator opt-in is required.')
     $lines.Add('')
-    $lines.Add('| Test | Profile | GET operations | Required visibility |')
+    $lines.Add('| Test | Evidence access | GET operations | Required visibility |')
     $lines.Add('| --- | --- | --- | --- |')
     foreach ($test in $permissions.Tests) {
         $operations = foreach ($id in $test.Operations) {
@@ -19,10 +19,14 @@ function Update-VbrPermissionMatrix {
             if (-not $operation) { throw "Unregistered permission operation: $id" }
             "$id (``$($operation.Path)``)"
         }
-        $lines.Add("| $($test.TestId) | $($test.Profile) | $($operations -join '<br>') | $($test.Scope) |")
+        $access = if ($test.Operations.Count -eq 0) {
+            if ($test.TestId -ceq 'MP.VBR.4032') { 'Connection metadata' } else { 'Not collected (placeholder)' }
+        } elseif ($test.Profile -ceq 'ComprehensiveAdministrator') { 'Privileged read' }
+        else { 'Standard read' }
+        $lines.Add("| $($test.TestId) | $access | $($operations -join '<br>') | $($test.Scope) |")
     }
     $lines.Add('')
-    $lines.Add('The table''s profiles describe evidence categories, not the connection''s effective Veeam role. Connection discovery uses the same users/application inventories as 4030/4031 and records directly assigned roles for a unique matching identity. Missing or ambiguous matches leave roles unknown; group inheritance is not inferred. Denied or unavailable inventory is explicitly assumed reader, not a verified Backup Viewer assignment. Inventory access is not proof of access to every administrator endpoint; each assessment GET remains subject to server authorization, including analyzer access for Security Administrator identities.')
+    $lines.Add('The table labels describe required evidence access, not a connection profile or effective Veeam role. Connection discovery uses the same users/application inventories as 4030/4031 and records directly assigned roles for a unique matching identity. Missing or ambiguous matches leave roles unknown; group inheritance is not inferred. Denied or unavailable inventory is explicitly assumed reader, not a verified Backup Viewer assignment. Inventory access is not proof of access to every administrator endpoint; each assessment GET remains subject to server authorization, including analyzer access for Security Administrator identities.')
     $lines.Add('')
     $lines.Add('The read-only inventory helper uses '+($permissions.Inventory.Operations -join ', ')+'. It returns candidate IDs for manual scope approval, requires selected jobs for protected objects, and reports caps or incomplete collections explicitly. It does not grant roles, write configuration or start backups.')
     $lines.Add('')

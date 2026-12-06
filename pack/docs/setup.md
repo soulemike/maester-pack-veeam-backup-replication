@@ -16,6 +16,11 @@ identity: a Backup Administrator account can modify VBR even though this pack
 only reads evidence. The connector does not grant roles. See
 [VBR identity](#vbr-identity) for access detection and optional restrictions.
 
+**For new connections, omit `Profile` and `AllowAdministrator`.** Connection
+details display discovered roles or an explicit reader assumption, not the former
+profile names. Keep only `Server` and any needed credential/authentication or TLS
+settings in the standard connection hashtable below.
+
 ```powershell
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
@@ -134,7 +139,7 @@ variable for the first run.
 
 ## VBR identity
 
-Use an approved, dedicated identity. The default `Profile = 'Auto'` validates
+Use an approved, dedicated identity. Automatic connection discovery validates
 the same identity inventories used by 4030/4031 after authentication: password
 connections read `/api/v1/security/users`; application connections read
 `/api/v1/security/applications`. A denied or unavailable endpoint (403/404)
@@ -165,7 +170,15 @@ The connection summary displays discovered direct-role names or **assumed reader
 Control 4032 records the discovery source and limits alongside authentication,
 endpoint and transport details; it remains an informational Investigate review.
 
-For compatibility, `Profile = 'OperationalReader'` explicitly restricts
+### Legacy connection parameters
+
+Profiles have been removed from normal connection setup and displayed connection
+details. The `Profile` parameter is accepted for compatibility with existing
+scripts; it is not the account's Veeam role. New quickstarts should omit it.
+The automatic-discovery flag describes default automatic access selection. A
+legacy explicit administrator requirement reports that flag as No, even though
+its inventory access is still validated.
+For those legacy scripts, `Profile = 'OperationalReader'` explicitly restricts
 collection: it sends no administrator-only probe or assessment requests.
 `Profile = 'ComprehensiveAdministrator'` requires identity-inventory read access.
 `AllowAdministrator` is deprecated and no longer required. Auto mode sends an
@@ -294,15 +307,14 @@ For unattended runs, retrieve a **PSCredential** from your approved secret
 manager and pass it as `Credential` inside `-ServiceSetting`. Supplying it avoids
 the credential prompt; do not put passwords in scripts or configuration files.
 
-To supply a credential explicitly in an interactive **reader** session (an
-alternative to the administrator quickstart):
+To supply a credential explicitly in an interactive session, let discovery
+determine its available access:
 
 ```powershell
 $credential = Get-Credential
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     Server = 'https://vbr.example.net'
     Credential = $credential
-    Profile = 'OperationalReader'
 }
 ```
 

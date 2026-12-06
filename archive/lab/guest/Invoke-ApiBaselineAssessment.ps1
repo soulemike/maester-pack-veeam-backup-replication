@@ -25,9 +25,10 @@ function Test-ApiBaselineTlsLeaf {
 function Get-ApiBaselineConnectionProof {
     param([string]$ExpectedVbrId,[uri]$Origin)
     $state=Get-MtConnectionState -Service VBR.RestApi
-    if(-not $state -or $state.Profile -cne 'Auto' -or $state.AuthenticationMethod -cne 'Password' -or
+    if(-not $state -or $state.AutomaticAccessDiscovery -isnot [bool] -or $state.AutomaticAccessDiscovery -ne $true -or
+        $state.AdministratorReadsRestricted -isnot [bool] -or $state.AdministratorReadsRestricted -ne $false -or
+        $state.AuthenticationMethod -cne 'Password' -or
         $state.ApiRevision -cne '1.3-rev3' -or $state.TransportSecurity -cne 'Verified' -or
-        $state.AccessMode -cne 'ComprehensiveAdministrator' -or
         $state.AccessValidation -cne 'IdentityInventoryReadValidated' -or
         $state.RoleSource -cne 'ViewAllUsers' -or
         $state.AdminOperationAccess.ViewAllUsers -cne 'ReadValidated' -or
@@ -53,8 +54,9 @@ function Get-ApiBaselineConnectionProof {
     }
     $operationTime=$state.AdminOperationValidatedAt.ViewAllUsers
     if($null -eq $operationTime -or $operationTime -isnot [datetime] -and $operationTime -isnot [datetimeoffset]){throw 'Lab.ApiBaselineConnectionTime'}
-    return @{profile='Auto';authenticationMethod='Password';apiRevision='1.3-rev3';transportSecurity='Verified'
-        accessMode='ComprehensiveAdministrator';accessValidation='IdentityInventoryReadValidated';roleSource='ViewAllUsers'
+    return @{automaticAccessDiscovery=$true;administratorReadsRestricted=$false
+        authenticationMethod='Password';apiRevision='1.3-rev3';transportSecurity='Verified'
+        accessValidation='IdentityInventoryReadValidated';roleSource='ViewAllUsers'
         adminOperationAccess='ReadValidated';vbrId=([guid]$state.VbrId).ToString('D');origin=$Origin.AbsoluteUri
         roleValidation=$state.RoleValidation;assignedRoles=$roles;connectedAt=$times.ConnectedAt
         accessValidatedAt=$times.AccessValidatedAt;adminOperationValidatedAt=$operationTime.ToUniversalTime().ToString('o')}

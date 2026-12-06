@@ -50,8 +50,10 @@ function Get-VbrConnectionDescription {
     [pscustomobject]@{
         Service = 'VBR.RestApi'; Origin = $script:VbrSession.Origin.AbsoluteUri
         ServerName = $script:VbrSession.ServerName; EndpointLabel = $script:VbrSession.EndpointLabel
-        Principal = $script:VbrSession.Principal; Profile = $script:VbrSession.Profile
-        AccessMode = $script:VbrSession.AccessMode; AccessValidation = $script:VbrSession.AccessValidation
+        Principal = $script:VbrSession.Principal
+        AutomaticAccessDiscovery = ($script:VbrSession.Profile -ceq 'Auto')
+        AdministratorReadsRestricted = ($script:VbrSession.Profile -ceq 'OperationalReader')
+        AccessValidation = $script:VbrSession.AccessValidation
         RoleValidation = $script:VbrSession.RoleValidation; RoleSource = $script:VbrSession.RoleSource
         MatchedIdentityId = $script:VbrSession.MatchedIdentityId; AssignedRoles = (Copy-VbrDirectAssignedRoles $script:VbrSession.AssignedRoles)
         AccessValidatedAt = $script:VbrSession.AccessValidatedAt

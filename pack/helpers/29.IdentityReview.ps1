@@ -132,8 +132,8 @@ function Test-VbrRunAuthenticationReview {
         EndpointLabel=(Get-VbrIdentityReviewText (Get-VbrField $Description @('EndpointLabel')))
         ServerIdentity=$(if (Test-VbrGuid $serverId) { ([guid]$serverId).ToString('D') } else { $null })
         Principal=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Principal')))
-        Profile=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Profile')))
-        AccessMode=$(if ((Get-VbrField $Description @('AccessMode')) -cin @('ComprehensiveAdministrator','OperationalReader','Unvalidated')) { Get-VbrField $Description @('AccessMode') } else { $null })
+        AutomaticAccessDiscovery=$(if ((Get-VbrField $Description @('AutomaticAccessDiscovery')) -is [bool]) { Get-VbrField $Description @('AutomaticAccessDiscovery') } else { $null })
+        AdministratorReadsRestricted=$(if ((Get-VbrField $Description @('AdministratorReadsRestricted')) -is [bool]) { Get-VbrField $Description @('AdministratorReadsRestricted') } else { $null })
         AccessValidation=$(if ((Get-VbrField $Description @('AccessValidation')) -cin @('IdentityInventoryReadValidated','IdentityInventoryDenied','IdentityInventoryUnavailable','ExplicitReaderRestriction','Unavailable')) { Get-VbrField $Description @('AccessValidation') } else { $null })
         RoleValidation=$(if ((Get-VbrField $Description @('RoleValidation')) -cin @('Unavailable','AssumedReader','InventoryIncomplete','DirectAssignmentMatched')) { Get-VbrField $Description @('RoleValidation') } else { $null })
         RoleSource=$(if ((Get-VbrField $Description @('RoleSource')) -cin @('ViewAllUsers','ViewAllApplications')) { Get-VbrField $Description @('RoleSource') } else { $null })
@@ -175,8 +175,13 @@ function ConvertTo-VbrIdentityReviewFinding {
     $m = Get-VbrField $Verdict @('Measured')
     if ($Control -eq '4032') {
         $lines.Add('- Provenance: **Connector-recorded current run**; no extra API request or token decoding.')
-        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('Profile','Requested restriction'),@('AccessMode','Detected access mode'),@('AccessValidation','Access validation'),@('RoleValidation','Veeam role validation'),@('RoleSource','Role source'),@('MatchedIdentityId','Matched identity ID'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
+        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('AccessValidation','Access validation'),@('RoleValidation','Veeam role validation'),@('RoleSource','Role source'),@('MatchedIdentityId','Matched identity ID'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
             $lines.Add('- ' + $entry[1] + ': ' + (Format-VbrIdentityReviewText (Get-VbrField $m @($entry[0]))))
+        }
+        foreach ($entry in @(@('AutomaticAccessDiscovery','Automatic access discovery'),@('AdministratorReadsRestricted','Administrator reads restricted'))) {
+            $value=Get-VbrField $m @($entry[0])
+            $text=if($value -is [bool]){if($value){'Yes'}else{'No'}}else{'_Unknown_'}
+            $lines.Add('- ' + $entry[1] + ': ' + $text)
         }
         foreach ($role in @(Get-VbrField $m @('AssignedRoles'))) {
             $id = if (Test-VbrGuid $role.Id) { ([guid]$role.Id).ToString('D') } else { 'unknown ID' }

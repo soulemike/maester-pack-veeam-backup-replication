@@ -159,19 +159,27 @@ It 'escapes hostile names, roles, client IDs and owners rather than generating a
 
 It 'whitelists current-run connector description without parsing JWTs or unknown fields and allows administrator password provenance' {
     $description=@{ Origin='https://vbr.example.net:9419/'; ServerName='vbr.example.net'; EndpointLabel='vbr.example.net:9419'
-        ServerIdentity=$identityId; Principal='synthetic-admin'; Profile='ComprehensiveAdministrator'; AuthenticationMethod='Password'
+        ServerIdentity=$identityId; Principal='synthetic-admin'; Profile='ComprehensiveAdministrator';AccessMode='ComprehensiveAdministrator'
+        AutomaticAccessDiscovery=$true;AdministratorReadsRestricted=$false;AccessValidation='IdentityInventoryReadValidated';AuthenticationMethod='Password'
         ApiRevision='1.3-rev3'; SupportsApiRevision3=$true; ConnectedAt=$stamp; ExpiresOn='2026-12-01T14:00:00+01:00'
         TransportSecurity='Verified'; token='SYNTHETIC_JWT_SECRET'; decodedJwt='SYNTHETIC_JWT_ROLE'; unknown='SYNTHETIC_UNKNOWN_FIELD' }
     $result=& $identityPack { param($d) Test-VbrRunAuthenticationReview $d } $description
     $result.Status | Should -Be 'Investigate'
     $result.Measured.AuthenticationMethod | Should -Be 'Password'
-    $result.Measured.Profile | Should -Be 'ComprehensiveAdministrator'
+    $result.Measured.AutomaticAccessDiscovery | Should -BeTrue
+    $result.Measured.AdministratorReadsRestricted | Should -BeFalse
+    $result.Measured.AccessValidation | Should -Be 'IdentityInventoryReadValidated'
+    $result.Measured.PSObject.Properties.Name | Should -Not -Contain 'Profile'
+    $result.Measured.PSObject.Properties.Name | Should -Not -Contain 'AccessMode'
     $result.Measured.Origin | Should -Be 'https://vbr.example.net:9419'
     $result.Measured.Provenance | Should -Be 'Connector-recorded current run'
     $result.Reason | Should -Match 'identity inventory read access'
     $result.Reason | Should -Match 'do not verify effective Veeam role'
     $markdown=& $identityPack { param($v) ConvertTo-VbrIdentityReviewFinding $v '4032' } $result
     $markdown | Should -Match 'Password authentication can be legitimate'
+    $markdown | Should -Match '(?m)^- Automatic access discovery: Yes\s*$'
+    $markdown | Should -Match '(?m)^- Administrator reads restricted: No\s*$'
+    $markdown | Should -Not -Match 'Requested restriction|Detected access mode|ComprehensiveAdministrator|OperationalReader|Unvalidated'
     (ConvertTo-Json -InputObject $result -Depth 8) + $markdown | Should -Not -Match 'SYNTHETIC_JWT_SECRET|SYNTHETIC_JWT_ROLE|SYNTHETIC_UNKNOWN_FIELD'
     $description.AuthenticationMethod='Application'; $description.Profile='OperationalReader'
     $appReview=& $identityPack { param($d) Test-VbrRunAuthenticationReview $d } $description
@@ -181,6 +189,30 @@ It 'whitelists current-run connector description without parsing JWTs or unknown
     $untrusted.Measured.AuthenticationMethod | Should -BeNullOrEmpty
     $untrusted.Measured.SupportsApiRevision | Should -BeNullOrEmpty
     $untrusted.Measured.Principal | Should -BeNullOrEmpty
+    $description.Remove('AutomaticAccessDiscovery')
+    $description.Remove('AdministratorReadsRestricted')
+    $missingFlags=& $identityPack { param($d) Test-VbrRunAuthenticationReview $d } $description
+    $missingFlags.Measured.AutomaticAccessDiscovery | Should -BeNullOrEmpty
+    $missingFlags.Measured.AdministratorReadsRestricted | Should -BeNullOrEmpty
+}
+It 'renders role and restriction evidence without leaking private mode aliases into 4032' {
+    foreach($case in @(
+        @{Auto=$true;Restricted=$false;Validation='IdentityInventoryReadValidated';Role='DirectAssignmentMatched'},
+        @{Auto=$true;Restricted=$false;Validation='IdentityInventoryDenied';Role='AssumedReader'},
+        @{Auto=$false;Restricted=$true;Validation='ExplicitReaderRestriction';Role='Unavailable'}
+    )) {
+        $description=@{Origin='https://vbr.example.net:9419/';Profile='OperationalReader';AccessMode='OperationalReader'
+            AutomaticAccessDiscovery=$case.Auto;AdministratorReadsRestricted=$case.Restricted
+            AccessValidation=$case.Validation;RoleValidation=$case.Role;AuthenticationMethod='Password'
+            ApiRevision='1.3-rev3';TransportSecurity='Verified'}
+        $verdict=& $identityPack {param($d) Test-VbrRunAuthenticationReview $d} $description
+        $finding=& $identityPack {param($v) ConvertTo-VbrIdentityReviewFinding $v '4032'} $verdict
+        $verdict.Measured.PSObject.Properties.Name | Should -Not -Contain 'Profile'
+        $verdict.Measured.PSObject.Properties.Name | Should -Not -Contain 'AccessMode'
+        $finding | Should -Match ('(?m)^- Automatic access discovery: '+$(if($case.Auto){'Yes'}else{'No'})+'\s*$')
+        $finding | Should -Match ('(?m)^- Administrator reads restricted: '+$(if($case.Restricted){'Yes'}else{'No'})+'\s*$')
+        $finding | Should -Not -Match 'Requested restriction|Detected access mode|ComprehensiveAdministrator|OperationalReader|Unvalidated'
+    }
 }
 It 'copies direct assigned roles across description, public state and report boundaries' {
     & $identityPack {
@@ -194,6 +226,10 @@ It 'copies direct assigned roles across description, public state and report bou
         try {
             $description=Get-VbrConnectionDescription
             $verdict=Test-VbrRunAuthenticationReview $description
+            $description.AutomaticAccessDiscovery | Should -BeTrue
+            $description.AdministratorReadsRestricted | Should -BeFalse
+            $description.PSObject.Properties.Name | Should -Not -Contain 'Profile'
+            $description.PSObject.Properties.Name | Should -Not -Contain 'AccessMode'
             $description.AssignedRoles[0].Name='Changed externally'
             $verdict.Measured.AssignedRoles[0].Name='Changed report'
             $session.AssignedRoles[0].Name | Should -Be 'Backup Viewer'

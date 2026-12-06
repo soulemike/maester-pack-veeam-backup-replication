@@ -127,23 +127,29 @@ function InvokeVbrApiBaselineSshTests {
             }
             $script:expectedId='12345678-1234-1234-1234-123456789abc'
             $script:origin=[uri]'https://fixture:9419/'
-            $script:state=@{Profile='Auto';AuthenticationMethod='Password';ApiRevision='1.3-rev3';TransportSecurity='Verified'
-                AccessMode='ComprehensiveAdministrator';AccessValidation='IdentityInventoryReadValidated';RoleSource='ViewAllUsers'
+            $script:state=@{AutomaticAccessDiscovery=$true;AdministratorReadsRestricted=$false;AuthenticationMethod='Password';ApiRevision='1.3-rev3';TransportSecurity='Verified'
+                AccessValidation='IdentityInventoryReadValidated';RoleSource='ViewAllUsers'
                 AdminOperationAccess=@{ViewAllUsers='ReadValidated'};VbrId=$script:expectedId;Origin=$script:origin.AbsoluteUri
                 RoleValidation='Unavailable';AssignedRoles=@();ConnectedAt=[datetime]::UtcNow
                 AccessValidatedAt=[datetime]::UtcNow;AdminOperationValidatedAt=@{ViewAllUsers=[datetime]::UtcNow}}
             function Get-MtConnectionState {param($Service) return $script:state}
         }
         BeforeEach {
-            $script:state.Profile='Auto'; $script:state.VbrId=$script:expectedId
+            $script:state.AutomaticAccessDiscovery=$true; $script:state.AdministratorReadsRestricted=$false; $script:state.VbrId=$script:expectedId
             $script:state.RoleValidation='Unavailable'; $script:state.AssignedRoles=@()
             $script:state.AdminOperationAccess.ViewAllUsers='ReadValidated'
         }
         It 'requires Auto administrator inventory access and exact identity before and after an assessment' {
-            (Get-ApiBaselineConnectionProof $expectedId $origin).profile|Should -BeExactly 'Auto'
-            $state.Profile='ComprehensiveAdministrator'
+            $proof=Get-ApiBaselineConnectionProof $expectedId $origin
+            $proof.automaticAccessDiscovery|Should -BeTrue
+            $proof.administratorReadsRestricted|Should -BeFalse
+            @($proof.Keys)|Should -Not -Contain 'profile'
+            @($proof.Keys)|Should -Not -Contain 'accessMode'
+            $state.AutomaticAccessDiscovery=1
             {Get-ApiBaselineConnectionProof $expectedId $origin}|Should -Throw '*Lab.ApiBaselineConnectionProof*'
-            $state.Profile='Auto';$state.VbrId='ffffffff-ffff-ffff-ffff-ffffffffffff'
+            $state.AutomaticAccessDiscovery=$true;$state.AdministratorReadsRestricted=0
+            {Get-ApiBaselineConnectionProof $expectedId $origin}|Should -Throw '*Lab.ApiBaselineConnectionProof*'
+            $state.AdministratorReadsRestricted=$false;$state.VbrId='ffffffff-ffff-ffff-ffff-ffffffffffff'
             {Get-ApiBaselineConnectionProof $expectedId $origin}|Should -Throw '*Lab.ApiBaselineConnectionProof*'
         }
         It 'does not require a direct role match but rejects unsafe roles and unvalidated inventory' {

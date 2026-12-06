@@ -55,8 +55,10 @@ HTML/JSON equivalence and checksums were verified, and browser checks covered al
   Passed and 2011 Skipped. The eighth skip is 2011, in addition to the seven
   unconditional Windows-host placeholders. Restore-point-mode failures were
   tested synthetically; no lab job was changed to create that scenario.
-- Connection summaries identify host and port, actual authentication method,
-  profile, revision and TLS rather than displaying only a GUID. The installation
+- Current connection summaries identify host and port, authentication method,
+  discovered role assignments or an assumed reader, revision and TLS rather than
+  displaying a profile or only a GUID. Historical reports retain their original
+  presentation. The installation
   GUID remains private cache identity; reader runs do not infer an unavailable GUID.
 - The single temporary Backup Viewer application had a 60-minute secret and was
   deleted afterward, with absence verified. Secret scans passed; task keys and
@@ -176,6 +178,8 @@ Current code at **`2ac4e15`** ran all **34 controls** through native Maester
 **3.0.0** against retained Windows VBR **13.2.0.193**, with password authentication,
 the **Auto** connection mode and selected REST revision **1.3-rev3**. This is a
 current-code qualification, not a rerun of the 22-control `v0.6` tag.
+The later profile-free connection presentation is covered by offline/native and
+browser tests; the preserved live reports retain their original connection format.
 
 The report contains **13 Passed, 5 Failed, 8 Investigate and 8 Skipped**, with
 **zero Errors**. All seven Windows-host placeholders remained Skipped. Job

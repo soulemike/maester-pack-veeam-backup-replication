@@ -64,7 +64,9 @@ No new release tag or published release has been created.
   (403/404) is explicitly reported as assumed reader. Effective and
   group-inherited roles remain unverified. Each administrator-only assessment
   request is still independently authorized. `OperationalReader` remains
-  available to prohibit administrator-only requests.
+  accepted as a legacy restriction, not a required connection selection.
+  Connection details no longer display profile or internal access-mode labels;
+  they show discovered roles, access evidence, authentication, API revision and TLS.
 - **More explicit retention and outcome handling:** job retention must be
   day-based; restore-point-based job retention fails with migration guidance.
   Control 2011 skips only when the

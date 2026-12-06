@@ -107,7 +107,7 @@ try {
       const notice = finding.locator('blockquote').filter({ hasText: 'Administrator permissions required' });
       if (test.Result !== 'Investigate' || await notice.count() !== 1 || !await notice.isVisible()) throw new Error(`${test.Id}: reader administrator notice is not visible`);
       const noticeText = await notice.innerText();
-      if (!(noticeText.includes('OperationalReader') || noticeText.includes('HTTP 403')) || !noticeText.includes('approved identity authorized for the required endpoint') || !noticeText.includes('administrator opt-in') || !noticeText.includes('Backup Administrator')) throw new Error(`${test.Id}: access notice does not explain unavailable evidence and how to collect it`);
+      if (!(noticeText.includes('Administrator-only evidence collection was explicitly restricted for this run, so that evidence was not requested.') || noticeText.includes('HTTP 403')) || !noticeText.includes('approved identity authorized for the required endpoint') || !noticeText.includes('administrator opt-in') || !noticeText.includes('Backup Administrator')) throw new Error(`${test.Id}: access notice does not explain unavailable evidence and how to collect it`);
     }
     if (/<br>|Assessment:/.test(text) || !text.includes('Current state') || !text.includes('Required state')) throw new Error(`${test.Id}: invalid rendered finding`);
     if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {

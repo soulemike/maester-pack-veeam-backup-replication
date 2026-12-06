@@ -41,7 +41,13 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
             $script:handler.Enqueue(200,$token); $script:handler.Enqueue(200,$page); $script:handler.Enqueue(200,$info)
             Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential
             $d=Get-VbrConnectionDescription
-            $d.AccessMode | Should -Be 'ComprehensiveAdministrator'
+            $d.AutomaticAccessDiscovery | Should -BeTrue
+            $d.AdministratorReadsRestricted | Should -BeFalse
+            $d.PSObject.Properties.Name | Should -Not -Contain 'Profile'
+            $d.PSObject.Properties.Name | Should -Not -Contain 'AccessMode'
+            @($script:state.Keys) | Should -Not -Contain 'Profile'
+            @($script:state.Keys) | Should -Not -Contain 'AccessMode'
+            $script:tenant | Should -Not -Match 'ComprehensiveAdministrator|OperationalReader|Unvalidated'
             $d.AccessValidation | Should -Be 'IdentityInventoryReadValidated'
             $d.RoleValidation | Should -Be 'DirectAssignmentMatched'
             $d.RoleSource | Should -Be 'ViewAllUsers'
@@ -72,6 +78,16 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
             $script:handler.Requests[1].ApiVersion | Should -Be '1.3-rev3'
         } $appToken $page $info
     }
+    It 'summarizes a direct Backup Administrator assignment without printing the private profile alias' {
+        $page=New-AutoPage ($user.Replace('Backup Operator','Backup Administrator')) 1 1 0
+        & $pack {param($token,$page,$info)
+            $script:handler.Enqueue(200,$token);$script:handler.Enqueue(200,$page);$script:handler.Enqueue(200,$info)
+            Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential
+            $script:tenant | Should -Match 'direct assigned roles: Backup Administrator; effective role unverified'
+            $script:tenant | Should -Not -Match 'ComprehensiveAdministrator|OperationalReader|Unvalidated'
+            (Get-VbrConnectionDescription).AutomaticAccessDiscovery | Should -BeTrue
+        } $token $page $info
+    }
     It 'assumes reader for denied or unavailable application inventories without claiming a role' {
         foreach($status in @(403,404)) {
             & $pack {param($token,$status,$jobs)
@@ -80,7 +96,8 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
                 $script:handler.Enqueue(200,$jobs)
                 Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential -AuthenticationMethod Application
                 $d=Get-VbrConnectionDescription
-                $d.AccessMode | Should -Be 'OperationalReader'
+                $d.AutomaticAccessDiscovery | Should -BeTrue
+                $d.AdministratorReadsRestricted | Should -BeFalse
                 $d.RoleValidation | Should -Be 'AssumedReader'
                 $d.AssignedRoles.Count | Should -Be 0
                 $d.RoleSource | Should -Be 'ViewAllApplications'
@@ -104,7 +121,9 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
                 $d.AccessValidation | Should -Be $(if($status -eq 403){'IdentityInventoryDenied'}else{'IdentityInventoryUnavailable'})
                 $d.RoleValidation | Should -Be 'AssumedReader'
                 $script:tenant | Should -Match 'assumed reader \(not verified Backup Viewer\)'
-                $d.AccessMode | Should -Be 'OperationalReader'
+                $script:tenant | Should -Not -Match 'ComprehensiveAdministrator|OperationalReader|Unvalidated'
+                $d.AutomaticAccessDiscovery | Should -BeTrue
+                $d.AdministratorReadsRestricted | Should -BeFalse
                 $d.AdminOperationAccess.ViewAllUsers | Should -Be $(if($status -eq 403){'ReadDenied'}else{'ReadUnavailable'})
                 (Test-VbrRunAuthenticationReview $d).Measured.AdminOperationAccess.ViewAllUsers | Should -Be $d.AdminOperationAccess.ViewAllUsers
                 $d.VbrId | Should -BeNullOrEmpty
@@ -122,6 +141,12 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
         & $pack {param($token,$jobs)
             $script:handler.Enqueue(200,$token); $script:handler.Enqueue(200,$jobs)
             Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential -Profile OperationalReader
+            $d=Get-VbrConnectionDescription
+            $d.AutomaticAccessDiscovery | Should -BeFalse
+            $d.AdministratorReadsRestricted | Should -BeTrue
+            $d.AccessValidation | Should -Be 'ExplicitReaderRestriction'
+            $script:tenant | Should -Match 'administrator evidence restricted'
+            $script:tenant | Should -Not -Match 'ComprehensiveAdministrator|OperationalReader|Unvalidated'
             $script:handler.Requests.Count | Should -Be 2
             $script:handler.Requests[1].Path | Should -Be '/api/v1/jobs?limit=200&skip=0'
             {Invoke-VbrRestRequest ViewAllUsers} | Should -Throw 'VBR.AdminProfileRequired'
@@ -132,6 +157,27 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
             {Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential -Profile ComprehensiveAdministrator} | Should -Throw 'VBR.ConnectionFailed'
             $script:handler.Requests.Count | Should -Be 2
         } $token
+    }
+    It 'canonicalizes mixed-case legacy restrictions without displaying profile labels' {
+        & $pack {param($token,$jobs)
+            $script:handler.Enqueue(200,$token); $script:handler.Enqueue(200,$jobs)
+            Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential -Profile operationalreader
+            $d=Get-VbrConnectionDescription
+            $d.AutomaticAccessDiscovery | Should -BeFalse
+            $d.AdministratorReadsRestricted | Should -BeTrue
+            $script:tenant | Should -Match 'administrator evidence restricted'
+            $script:tenant | Should -Not -Match 'OperationalReader|ComprehensiveAdministrator'
+            {Invoke-VbrRestRequest ViewAllUsers} | Should -Throw 'VBR.AdminProfileRequired'
+            $script:handler.Requests.Count | Should -Be 2
+        } $token $jobs
+        & $pack {param($token,$jobs)
+            $script:handler=[VbrAuthMockHttpHandler]::new()
+            $script:handler.Enqueue(200,$token); $script:handler.Enqueue(403,'SYNTHETIC_PRIVATE_ERROR'); $script:handler.Enqueue(200,$jobs)
+            Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential -Profile aUtO
+            (Get-VbrConnectionDescription).AutomaticAccessDiscovery | Should -BeTrue
+            $script:handler.Enqueue(403,'SYNTHETIC_PRIVATE_ERROR')
+            {Invoke-VbrRestRequest ViewAllUsers} | Should -Throw 'VBR.AdminOperationDenied'
+        } $token $jobs
     }
     It 'fails closed on malformed envelopes, 401, 429, 5xx, duplicate IDs and bad paging' {
         foreach($scenario in @(
@@ -200,7 +246,8 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
             (Invoke-VbrRestRequest GetAllJobs).Complete | Should -BeTrue
             $script:VbrSession.AccessGeneration | Should -Not -Be $oldGeneration
             $script:state.RoleValidation | Should -Be 'AssumedReader'
-            $script:state.AccessMode | Should -Be 'OperationalReader'
+            $script:state.AutomaticAccessDiscovery | Should -BeTrue
+            $script:state.AdministratorReadsRestricted | Should -BeFalse
             $script:handler.Requests.Count | Should -Be 6
             @($script:handler.Requests | Where-Object Path -EQ '/api/v1/serverInfo').Count | Should -Be 0
         } $token $jobs
@@ -246,7 +293,9 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
             Connect-VbrRest -Server 'https://vbr.example.net:9419' -Credential $script:credential
             $script:handler.Enqueue(200,$token); $script:handler.Enqueue(403,'PRIVATE'); $script:handler.Enqueue(404,'PRIVATE')
             {Update-VbrConnection} | Should -Throw 'VBR.RenewalFailed'
-            $script:state.AccessMode | Should -Be 'Unvalidated'
+            $script:state.AccessValidation | Should -Be 'Unavailable'
+            $script:state.AutomaticAccessDiscovery | Should -BeTrue
+            $script:state.AdministratorReadsRestricted | Should -BeFalse
             $script:state.RoleValidation | Should -Be 'Unavailable'
             $script:state.AssignedRoles.Count | Should -Be 0
             $script:VbrSession.ServerIdentity | Should -Be '11111111-1111-1111-1111-111111111111'
@@ -279,7 +328,9 @@ Describe 'Inventory-based automatic access detection (synthetic HTTP)' {
                 $script:VbrSession.MatchedIdentityId | Should -BeNullOrEmpty
                 $script:VbrSession.AssignedRoles.Count | Should -Be 0
                 $script:VbrSession.AdminOperationAccess.Count | Should -Be 0
-                $script:state.AccessMode | Should -Be 'Unvalidated'
+                $script:state.AccessValidation | Should -Be 'Unavailable'
+                $script:state.AutomaticAccessDiscovery | Should -BeTrue
+                $script:state.AdministratorReadsRestricted | Should -BeFalse
                 $script:state.AccessValidation | Should -Be 'Unavailable'
                 $script:state.RoleValidation | Should -Be 'Unavailable'
                 $script:state.AssignedRoles.Count | Should -Be 0
