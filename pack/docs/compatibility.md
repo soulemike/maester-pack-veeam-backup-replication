@@ -150,10 +150,11 @@ not production certification or additional role/edition qualification.
 
 ## Automatic connection access validation
 
-The automatic connection flow is qualified with local synthetic HTTP, unit and
-native-report tests, not a new live lab run. The original administrator and
-application-authenticated 13.2 reports remain historical evidence from the
-explicit-profile connector; they do not qualify automatic access detection.
+The automatic connection flow has local synthetic HTTP, unit and native-report
+coverage and the retained Windows 13.2 administrator qualification below.
+The original administrator and application-authenticated 13.2 reports remain
+unchanged historical evidence from the explicit-profile connector; they do not
+qualify automatic application-role discovery or the assumed-reader fallback.
 
 VBR REST 1.3-rev3 documents role assignments for administrator-visible users,
 groups and applications, but no current-effective-role introspection endpoint.
@@ -168,6 +169,39 @@ assessment attempts independently authorized administrator evidence GETs,
 including analyzer reads for Security Administrator identities. Explicit reader
 restriction remains available. No token-claim or inherited-group inference is
 made, and no role is granted.
+
+### Inventory-based Auto connection qualification — 2026-12-06
+
+Current code at **`2ac4e15`** ran all **34 controls** through native Maester
+**3.0.0** against retained Windows VBR **13.2.0.193**, with password authentication,
+the **Auto** connection mode and selected REST revision **1.3-rev3**. This is a
+current-code qualification, not a rerun of the 22-control `v0.6` tag.
+
+The report contains **13 Passed, 5 Failed, 8 Investigate and 8 Skipped**, with
+**zero Errors**. All seven Windows-host placeholders remained Skipped. Job
+retention check 2010 passed; migration check 2011 skipped because the complete
+assessed job set used day-based retention. The informational identity reviews
+remained Investigate rather than asserting compliance.
+
+Connection-time users inventory produced a unique direct **Backup Administrator**
+role assignment. The controller verified Auto inventory access before and after
+assessment, the unchanged installation ID, and the presented HTTPS certificate
+against the approved pin. Effective group-inherited roles remain unverified.
+Automatic reader fallback and application self-inventory still have synthetic
+coverage only; this run used neither a reader credential nor an application.
+
+The HTML/JSON exports were checksum- and equivalence-verified, scanned for the
+assessment credential, and browser-checked across all 34 controls. A first run
+completed the tests but was not qualified because an async completion value made
+the receipt's certificate-hash field an array. That evidence was preserved; the
+scalar-output fix and its regression test preceded the successful clean rerun.
+
+Only the retained VBR VM was started; the Agent stayed deallocated. Both VMs were
+independently verified deallocated afterward, with task-owned SSH/key/firewall/NSG
+cleanup verified and no pending installer activity. No new VMs/disks, role grants,
+application creation, credential resets, or assessment-issued backup, restore or
+analyzer-start commands were used. The API inventory is Veeam-reported, not direct
+hypervisor membership, Windows-security validation or production certification.
 
 ## Not the target
 

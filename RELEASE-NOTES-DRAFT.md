@@ -110,5 +110,15 @@ published release rather than this unpublished draft.
 Confirm the upcoming release version/tag, publication status and installation
 source behavior. Recheck the control inventory, authentication requirements,
 profile behavior, current compatibility statement and validation evidence
-against the final tagged release. Do not add live-qualification or pass-count
-claims without evidence from that release.
+against the final tagged release. Candidate validation must identify its tested
+commit and limits; do not present it as qualification of a later release.
+
+### Current candidate validation
+
+The current-code Windows VBR 13.2 lab run at **`2ac4e15`** completed all 34 controls:
+**13 Passed, 5 Failed, 8 Investigate, 8 Skipped and zero Errors**. Auto connection
+discovery reported a direct Backup Administrator assignment; HTTPS identity,
+report integrity and cleanup were verified. This does not qualify the `v0.6` tag,
+automatic reader/application fallback, direct hypervisor membership or Windows
+security. See [compatibility and qualification](pack/docs/compatibility.md).
+Rerun qualification if pack logic changes before the release is tagged.
