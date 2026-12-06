@@ -1,7 +1,5 @@
 # Veeam Backup & Replication Checks
 
-![Veeam Backup & Replication — Security checks for stronger resilience](pack/assets/banner.png)
-
 Read-only community Maester pack with **34 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
