@@ -378,6 +378,16 @@ the documented non-secret identity and configuration fields; they never report
 secret values. No check establishes whether the underlying operating-system
 account is enabled.
 
+## Command help
+
+Use PowerShell's command help for parameter descriptions and additional examples:
+
+```powershell
+Get-Help Install-MtPack -Examples
+Get-Help Connect-Maester -Full
+Get-Help Invoke-Maester -Full
+```
+
 ## Optional: inventory discovery and scoped policy
 
 You do not need this helper for the default all-object assessment. Use it when

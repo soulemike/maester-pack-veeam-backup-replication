@@ -61,6 +61,34 @@ enabled, infer JWT configuration, or establish compliance. Missing access or
 evidence is not a clean result. Never include credential or token values in
 reports or configuration.
 
+## Reading the report
+
+Open the generated HTML report and expand a control. Compare **Current state**
+(the collected Veeam-reported evidence) with **Required state** (the configured
+requirement). Required-state rows precede evidence; long tables repeat their
+column headers so each group of rows remains readable.
+
+- **Passed:** the assessed items meet that individual rule.
+- **Failed:** known evidence is below the configured requirement.
+- **Investigate:** advisory review is needed, policy or evidence is incomplete,
+  discovery limits were reached, or required administrator access is unavailable.
+- **Skipped:** the seven Windows-host placeholders collected no OS evidence.
+  Separately, 2011 skips only for a complete, nonempty, verified all-day-based job
+  set; this is not a pass or compliance evidence.
+- **Error:** collection or execution failed; follow the
+  [troubleshooting guidance](troubleshooting.md).
+
+Review the report's scope disclosure and excluded or unresolved objects. Assets
+never backed up may not be discoverable. Passing a rule is not proof of complete
+asset protection, usable recovery points, a successful restore or full framework
+compliance. Framework views cover mapped supporting evidence only.
+
+4011 is an Info-severity application-aware processing advisory and always
+Investigates; it is not a blanket pass/fail requirement for every job. 3002 checks
+each enabled job's latest backup result, not the absence of failures across all
+history. The identity advisories 4030–4032 also always Investigate; their metadata
+does not certify account-enabled state, JWT configuration or effective privileges.
+
 ## First-run scope selection
 
 The default `Invoke-Maester -Pack VBR -SkipBuiltIn` assessment discovers **all
