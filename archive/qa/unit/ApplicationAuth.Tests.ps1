@@ -154,7 +154,8 @@ It 'copies caller SecureString on connect and keeps only the session-private cop
             $script:VbrSession.RefreshToken | Should -BeNullOrEmpty
             $script:connectHandler.Requests.Count | Should -Be 3
             $script:connectHandler.Requests[0].Body | Should -Be 'grant_type=client_credentials'
-            $script:connectHandler.Requests[1].Path | Should -Be '/api/v1/serverInfo'
+            $script:connectHandler.Requests[1].Path | Should -Be '/api/v1/security/applications?limit=200&skip=0'
+            $script:connectHandler.Requests[2].Path | Should -Be '/api/v1/jobs?limit=200&skip=0'
             $script:connectHandler.Requests[2].ApiVersion | Should -Be '1.3-rev2'
             $script:connectHandler.Enqueue(200,'{}')
             $owned=$script:VbrSession.ApplicationCredential.Password
@@ -278,11 +279,13 @@ It 'validates server name strings and uses the origin host when serverInfo name 
         $credential=[pscredential]::new('synthetic-admin',(ConvertTo-SecureString 'SYNTHETIC_PASSWORD' -AsPlainText -Force))
         try {
             $script:connectHandler.Enqueue(200,'{"access_token":"SYNTHETIC_ADMIN_ACCESS","refresh_token":"SYNTHETIC_REFRESH","token_type":"bearer","expires_in":900}')
+            $script:connectHandler.Enqueue(200,'{"data":[],"pagination":{"total":0,"count":0}}')
             $script:connectHandler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.2.0.193","name":"<script>alert(1)</script>"}')
             Connect-VbrRest -Server 'https://vbr.example.net:9419' -Profile ComprehensiveAdministrator -AllowAdministrator -Credential $credential
             (Get-VbrConnectionDescription).ServerName | Should -Be 'vbr.example.net'
-            $script:connectHandler.Requests.Count | Should -Be 2
-            $script:connectHandler.Requests[1].Path | Should -Be '/api/v1/serverInfo'
+            $script:connectHandler.Requests.Count | Should -Be 3
+            $script:connectHandler.Requests[1].Path | Should -Be '/api/v1/security/users?limit=200&skip=0'
+            $script:connectHandler.Requests[2].Path | Should -Be '/api/v1/serverInfo'
             $script:connectHandler.Enqueue(200,'{}')
             Disconnect-VbrRest
         } finally {

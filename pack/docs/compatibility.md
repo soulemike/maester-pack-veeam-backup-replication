@@ -157,8 +157,13 @@ explicit-profile connector; they do not qualify automatic access detection.
 
 VBR REST 1.3-rev3 documents role assignments for administrator-visible users,
 groups and applications, but no current-effective-role introspection endpoint.
-The connector records endpoint read access and marks the actual role unverified.
-ServerInfo success or denial is not extrapolated to all endpoints: automatic
+The connector now uses the same users/application role inventories as 4030/4031
+at connection and renewal. A unique matching identity supplies directly assigned
+roles; a denied/unavailable inventory explicitly assumes reader credentials.
+Group inheritance and effective roles remain unverified. Application self-inventory
+normally requires permissions applications cannot receive; its successful matching
+path is synthetic-qualified, not live-qualified. ServerInfo provides identity/build,
+not role classification. Discovery success or denial is not extrapolated to all endpoints: automatic
 assessment attempts independently authorized administrator evidence GETs,
 including analyzer reads for Security Administrator identities. Explicit reader
 restriction remains available. No token-claim or inherited-group inference is

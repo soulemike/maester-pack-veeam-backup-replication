@@ -4,6 +4,61 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $credential=$null;$connected=$false;$rsa=$null
 $phase='Owner'
+function Test-ApiBaselineTlsLeaf {
+    param([uri]$Origin,[string]$ExpectedSha256)
+    $tcp=[Net.Sockets.TcpClient]::new();$tls=$null
+    $deadline=[Threading.CancellationTokenSource]::new([timespan]::FromSeconds(25))
+    try {
+        $connect=$tcp.ConnectAsync($Origin.Host,$Origin.Port,$deadline.Token)
+        $connect.GetAwaiter().GetResult()
+        $tls=[Net.Security.SslStream]::new($tcp.GetStream(),$false)
+        # No callback: .NET validates the chain and the requested hostname before the leaf pin is inspected.
+        $options=[Net.Security.SslClientAuthenticationOptions]::new();$options.TargetHost=$Origin.Host
+        $authentication=$tls.AuthenticateAsClientAsync($options,$deadline.Token)
+        $authentication.GetAwaiter().GetResult()
+        if(-not $tls.IsAuthenticated -or -not $tls.IsEncrypted -or -not $tls.RemoteCertificate){throw 'Lab.ApiBaselineTlsUnverified'}
+        $presented=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($tls.RemoteCertificate.GetRawCertData())).ToLowerInvariant()
+        if($presented -cne $ExpectedSha256){throw 'Lab.ApiBaselineTlsPinMismatch'}
+        return $presented
+    }finally{if($tls){$tls.Dispose()};$tcp.Dispose();$deadline.Dispose()}
+}
+function Get-ApiBaselineConnectionProof {
+    param([string]$ExpectedVbrId,[uri]$Origin)
+    $state=Get-MtConnectionState -Service VBR.RestApi
+    if(-not $state -or $state.Profile -cne 'Auto' -or $state.AuthenticationMethod -cne 'Password' -or
+        $state.ApiRevision -cne '1.3-rev3' -or $state.TransportSecurity -cne 'Verified' -or
+        $state.AccessMode -cne 'ComprehensiveAdministrator' -or
+        $state.AccessValidation -cne 'IdentityInventoryReadValidated' -or
+        $state.RoleSource -cne 'ViewAllUsers' -or
+        $state.AdminOperationAccess.ViewAllUsers -cne 'ReadValidated' -or
+        $state.Origin -cne $Origin.AbsoluteUri -or
+        -not ($state.VbrId -is [string]) -or $state.VbrId -ine $ExpectedVbrId){throw 'Lab.ApiBaselineConnectionProof'}
+    if($state.RoleValidation -cnotin @('DirectAssignmentMatched','Unavailable','InventoryIncomplete')){throw 'Lab.ApiBaselineRoleProof'}
+    $roles=@()
+    if($state.RoleValidation -ceq 'DirectAssignmentMatched'){
+        foreach($role in @($state.AssignedRoles)){
+            if($role.Name -isnot [string] -or $role.Name -cnotmatch "^[\p{L}\p{N} ._()/&,+:'-]{1,100}$" -or
+                -not ($role.Id -is [string]) -or $role.Id -notmatch '^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$'){
+                throw 'Lab.ApiBaselineRoleProof'
+            }
+            $roles+=@{name=$role.Name;id=([guid]$role.Id).ToString('D')}
+        }
+        if($roles.Count -gt 50){throw 'Lab.ApiBaselineRoleProof'}
+    }
+    $times=@{}
+    foreach($key in @('ConnectedAt','AccessValidatedAt')){
+        $value=$state.$key
+        if($null -eq $value -or $value -isnot [datetime] -and $value -isnot [datetimeoffset]){throw 'Lab.ApiBaselineConnectionTime'}
+        $times[$key]=$value.ToUniversalTime().ToString('o')
+    }
+    $operationTime=$state.AdminOperationValidatedAt.ViewAllUsers
+    if($null -eq $operationTime -or $operationTime -isnot [datetime] -and $operationTime -isnot [datetimeoffset]){throw 'Lab.ApiBaselineConnectionTime'}
+    return @{profile='Auto';authenticationMethod='Password';apiRevision='1.3-rev3';transportSecurity='Verified'
+        accessMode='ComprehensiveAdministrator';accessValidation='IdentityInventoryReadValidated';roleSource='ViewAllUsers'
+        adminOperationAccess='ReadValidated';vbrId=([guid]$state.VbrId).ToString('D');origin=$Origin.AbsoluteUri
+        roleValidation=$state.RoleValidation;assignedRoles=$roles;connectedAt=$times.ConnectedAt
+        accessValidatedAt=$times.AccessValidatedAt;adminOperationValidatedAt=$operationTime.ToUniversalTime().ToString('o')}
+}
 try {
     $taskText=[IO.File]::ReadAllText((Join-Path $TaskFolder 'task.json'))
     $task=$taskText|ConvertFrom-Json
@@ -15,6 +70,9 @@ try {
         [DateTimeOffset]::UtcNow -ge $deadline){
         throw 'Lab.ApiBaselineOwnerOrDeadline'
     }
+    if($task.operation -cne 'Assessment' -or $task.expectedVbrId -isnot [string] -or
+        $task.expectedVbrId -cnotmatch '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -or
+        $task.certificateSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Lab.ApiBaselineIdentityInput'}
     $phase='Bundle'
     $bundle=Join-Path $TaskFolder 'source.zip'
     if((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -ine $task.bundleSha256){throw 'Lab.ApiBaselineBundleIntegrity'}
@@ -66,6 +124,8 @@ try {
         $origin.Port -notin @(443,9419) -or $origin.AbsolutePath -cne '/' -or $origin.Query -or $origin.Fragment -or $origin.UserInfo){
         throw 'Lab.ApiBaselineOriginMismatch'
     }
+    $phase='TlsLeaf'
+    $presentedCertificateSha256=Test-ApiBaselineTlsLeaf -Origin $origin -ExpectedSha256 $task.certificateSha256
     # Only ciphertext crossed Azure. Decrypt inside this task-owned process.
     $phase='Credential'
     if($AssessmentCredential){
@@ -109,28 +169,35 @@ try {
         while([DateTimeOffset]::UtcNow -lt $readyEnd -and [DateTimeOffset]::UtcNow -lt $deadline.AddMinutes(-30)){
             $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get,[uri]($origin.AbsoluteUri.TrimEnd('/')+'/api/v1/serverTime'))
             $response=$null
-            try{$request.Headers.Add('x-api-version','1.3-rev2');$response=$readyClient.SendAsync($request).GetAwaiter().GetResult();$lastStatus=[int]$response.StatusCode;if($lastStatus -in @(200,401,403)){$ready=$true;break}}catch{$readyError=$_.Exception.GetType().Name;$readyMessage=$_.Exception.GetBaseException().Message}finally{if($response){$response.Dispose()};$request.Dispose()}
+            try{$request.Headers.Add('x-api-version','1.3-rev3');$response=$readyClient.SendAsync($request).GetAwaiter().GetResult();$lastStatus=[int]$response.StatusCode;if($lastStatus -in @(200,401,403)){$ready=$true;break}}catch{$readyError=$_.Exception.GetType().Name;$readyMessage=$_.Exception.GetBaseException().Message}finally{if($response){$response.Dispose()};$request.Dispose()}
             Start-Sleep -Seconds 2
         }
     }finally{$readyClient.Dispose()}
     if(-not $ready){[IO.File]::WriteAllText((Join-Path $TaskFolder 'readiness-diagnostic.json'),(@{status=$lastStatus;errorType=$readyError;message=$readyMessage}|ConvertTo-Json -Compress));throw 'Lab.ApiBaselineRestNotReady'}
     Connect-Maester -Service VBR.RestApi -ServiceSetting @{
         Server=$origin.AbsoluteUri;Credential=$credential
-        Profile='ComprehensiveAdministrator';AllowAdministrator=$true
+        Profile='Auto';ApiRevision='1.3-rev3'
     }|Out-Null
     $connected=$true;$credential=$null
+    $connectProof=Get-ApiBaselineConnectionProof -ExpectedVbrId $task.expectedVbrId -Origin $origin
     $output=Join-Path $TaskFolder 'reports'
     $phase='Assess'
     $result=Invoke-Maester -Pack VBR -SkipBuiltIn -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output
+    $postRunProof=Get-ApiBaselineConnectionProof -ExpectedVbrId $task.expectedVbrId -Origin $origin
     $expected=@((Get-Content (Join-Path $pack 'catalog/coverage.json') -Raw|ConvertFrom-Json).Controls.TestId)
     $actualIds=@($result.Tests.Id)
-    if($actualIds.Count -ne $expected.Count -or @($expected|Where-Object{$_ -cnotin $actualIds}).Count){throw 'Lab.ApiBaselineTestInventory'}
+    if($expected.Count -ne 34 -or @($expected|Select-Object -Unique).Count -ne 34 -or
+        $actualIds.Count -ne 34 -or @($actualIds|Select-Object -Unique).Count -ne 34 -or
+        @($expected|Where-Object{$_ -cnotin $actualIds}).Count){throw 'Lab.ApiBaselineTestInventory'}
     $placeholders=@((Get-Content (Join-Path $pack 'catalog/coverage.json') -Raw|ConvertFrom-Json).Controls|
         Where-Object Execution -CEQ 'AlwaysSkipped'|ForEach-Object TestId)
+    if($placeholders.Count -ne 7){throw 'Lab.ApiBaselineTestInventory'}
     foreach($id in $placeholders){
         $test=@($result.Tests|Where-Object Id -CEQ $id)
         if($test.Count -ne 1 -or $test[0].Result -cne 'Skipped' -or $test[0].Benchmark){throw 'Lab.ApiBaselinePlaceholderExecuted'}
     }
+    $errorCount=@($result.Tests|Where-Object Result -CEQ 'Error').Count
+    if($errorCount -ne 0){throw 'Lab.ApiBaselineNativeErrors'}
     $migration=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.2011')[0]
     if($migration.Result -ceq 'Passed' -or ($migration.Result -ceq 'Skipped' -and $migration.ResultDetail.TestResult -notmatch 'All assessed jobs use day-based retention')){throw 'Lab.ApiBaselineRetentionOutcome'}
     $phase='Report'
@@ -153,6 +220,8 @@ try {
     $receipt=[ordered]@{
         taskId=$task.taskId;runId=$task.runId;hostName=$env:COMPUTERNAME
         engine=[string](Get-Module Maester).Version;testCount=$actualIds.Count;skippedCount=$placeholders.Count
+        errorCount=$errorCount;expectedVbrId=$task.expectedVbrId;actualVbrId=$postRunProof.vbrId
+        presentedCertificateSha256=$presentedCertificateSha256;connectProof=$connectProof;postRunProof=$postRunProof
         outcomes=@($result.Tests|Select-Object Id,Result,Severity)
         htmlSha256=(Get-FileHash -LiteralPath $html[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         gzipSha256=(Get-FileHash -LiteralPath $gzipPath -Algorithm SHA256).Hash.ToLowerInvariant()

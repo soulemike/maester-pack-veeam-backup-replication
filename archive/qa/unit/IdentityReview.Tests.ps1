@@ -168,8 +168,8 @@ It 'whitelists current-run connector description without parsing JWTs or unknown
     $result.Measured.Profile | Should -Be 'ComprehensiveAdministrator'
     $result.Measured.Origin | Should -Be 'https://vbr.example.net:9419'
     $result.Measured.Provenance | Should -Be 'Connector-recorded current run'
-        $result.Reason | Should -Match 'administrator-only identity inventory'
-        $result.Reason | Should -Match 'Endpoint access is not verification of the effective Veeam role'
+    $result.Reason | Should -Match 'identity inventory read access'
+    $result.Reason | Should -Match 'do not verify effective Veeam role'
     $markdown=& $identityPack { param($v) ConvertTo-VbrIdentityReviewFinding $v '4032' } $result
     $markdown | Should -Match 'Password authentication can be legitimate'
     (ConvertTo-Json -InputObject $result -Depth 8) + $markdown | Should -Not -Match 'SYNTHETIC_JWT_SECRET|SYNTHETIC_JWT_ROLE|SYNTHETIC_UNKNOWN_FIELD'
@@ -181,6 +181,26 @@ It 'whitelists current-run connector description without parsing JWTs or unknown
     $untrusted.Measured.AuthenticationMethod | Should -BeNullOrEmpty
     $untrusted.Measured.SupportsApiRevision | Should -BeNullOrEmpty
     $untrusted.Measured.Principal | Should -BeNullOrEmpty
+}
+It 'copies direct assigned roles across description, public state and report boundaries' {
+    & $identityPack {
+        $role=[pscustomobject]@{Id='22222222-2222-2222-2222-222222222222';Name='Backup Viewer'}
+        $session=@{Origin=[uri]'https://vbr.example.net:9419';ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419'
+            ServerIdentity='Origin:https://vbr.example.net:9419/';Principal='user';Profile='Auto';AuthenticationMethod='Password'
+            AccessMode='ComprehensiveAdministrator';AccessValidation='IdentityInventoryReadValidated';RoleValidation='DirectAssignmentMatched'
+            AssignedRoles=@($role);MatchedIdentityId='11111111-1111-1111-1111-111111111111';RoleSource='ViewAllUsers'
+            ApiRevision='1.3-rev2';TransportSecurity='Verified';ConnectedAt=[DateTimeOffset]::UtcNow;ExpiresOn=[DateTimeOffset]::UtcNow }
+        $script:VbrSession=$session
+        try {
+            $description=Get-VbrConnectionDescription
+            $verdict=Test-VbrRunAuthenticationReview $description
+            $description.AssignedRoles[0].Name='Changed externally'
+            $verdict.Measured.AssignedRoles[0].Name='Changed report'
+            $session.AssignedRoles[0].Name | Should -Be 'Backup Viewer'
+            $description.AssignedRoles[0].Name | Should -Be 'Changed externally'
+            $verdict.Measured.EffectiveRoleVerified | Should -BeFalse
+        } finally { $script:VbrSession=$null }
+    }
 }
 }
 }

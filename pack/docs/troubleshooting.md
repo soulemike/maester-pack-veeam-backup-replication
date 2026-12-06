@@ -28,7 +28,7 @@ If both are supplied, they must agree. A missing or invisible job Investigates,
 not an automatic pass or a role-elevation request. Passing checks only that
 designated job's configured state, not whether every asset belongs to it.
 
-- Confirm the intended VBR server and identity visibility. The default Auto connection validates endpoint access, not the actual Veeam role; ask the VBR administrator to verify role assignments and inherited membership when necessary.
+- Confirm the intended VBR server and identity visibility. Auto discovers directly assigned roles from the users/application inventory when a unique identity matches. If inventory is denied or unavailable, details explicitly show assumed reader. Ask the VBR administrator to verify inherited group roles or ambiguous identity names.
 - An empty candidate list is not an “assess everything” result. Check the server, identity, and intended scope before proceeding.
 - Protected-object candidates are requested for selected jobs and can include historical objects. Review the names and IDs and select only the objects approved for assessment.
 - If `Get-VbrInventory -JobId ...` reports `Complete = $false`, inspect its warnings and resolve truncation, missing data, or per-backup errors before using the results as expected scope. Do not blindly continue with a partial list.
@@ -71,7 +71,7 @@ issue:
 3. If TCP fails, have the VBR/network administrator verify the REST service and a narrowly scoped firewall path from the assessment host. Do not disable a firewall.
 4. If TLS validation fails, verify that the approved certificate is trusted and matches the exact FQDN or IP used. Prefer an approved CA certificate. Do not blindly trust a certificate fetched from the server.
 5. Use the API probe in [setup](setup.md) to distinguish REST reachability from Maester configuration. An HTTP 401 indicates an API authentication challenge; 403 indicates insufficient authorization. Neither calls for automatic elevation.
-6. Confirm the right Server and credential. Auto probes serverInfo: 403 records denied access and checks jobs visibility; other probe failures fail closed. Explicit OperationalReader avoids the admin-only probe where prohibited. Connection details report validated access, not an inferred role. No setting grants permissions; see [VBR identity](setup.md#vbr-identity).
+6. Confirm the right Server and credential. Auto reads users or applications: 403/404 assumes reader and checks jobs visibility; other discovery failures fail closed. A missing or ambiguous identity match leaves assigned roles unknown, not reader by inference. Explicit OperationalReader avoids administrator discovery where prohibited. A previously recorded server GUID must still be verifiable on renewal. No setting grants permissions; see [VBR identity](setup.md#vbr-identity).
 
 Avoid `SkipCertificateCheck` for normal operation: it disables server identity verification. `AllowHttp` is a separate client opt-in, not VBR's default transport, and sends credentials and evidence without TLS protection. Do not store either opt-in in persistent configuration. If certificate bypass is used for a controlled diagnostic, treat the result as untrusted and restore strict validation immediately.
 

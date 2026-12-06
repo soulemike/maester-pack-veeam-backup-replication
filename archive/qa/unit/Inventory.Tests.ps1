@@ -9,6 +9,7 @@ function InvokeVbrInventoryTests {
                     . "$root/helpers/10.Transport.ps1"
                     . "$root/helpers/20.Capabilities.ps1"
                     . "$root/helpers/25.Inventory.ps1"
+                    . "$root/helpers/29.IdentityReview.ps1"
                     . "$root/helpers/30.Controls.ps1"
                     . "$root/connectors/Vbr.ps1"
                     . "$root/public/Get-VbrInventory.ps1"

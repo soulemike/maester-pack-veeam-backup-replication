@@ -63,7 +63,7 @@ function Invoke-VbrReaderPermissionNoticeTests {
             & $readerNoticeModule {
                 $original=$script:VbrSession
                 try {
-                    $script:VbrSession=@{Profile='Auto';AccessMode='OperationalReader';AccessValidation='ServerInfoReadDenied';TransportSecurity='Verified'}
+                    $script:VbrSession=@{Profile='Auto';AccessMode='OperationalReader';AccessValidation='IdentityInventoryDenied';TransportSecurity='Verified'}
                     $advisory=[pscustomobject]@{Status='Investigate';Control='4030'}
                     Get-VbrReaderAdministratorNotice $advisory | Should -BeNullOrEmpty
                     $advisory|Add-Member AdministratorEvidenceUnavailable $true

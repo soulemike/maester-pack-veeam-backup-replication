@@ -17,13 +17,19 @@ spec.loader.exec_module(ssh)
 
 
 class OfflineTests(unittest.TestCase):
-    def validate_retention_fixture(self, retention_result='Skipped', reason='All assessed jobs use day-based retention', other_skip=False):
+    def validate_retention_fixture(self, retention_result='Skipped', reason='All assessed jobs use day-based retention', other_skip=False, change=None, provenance=None):
         controls=json.loads((ssh.ROOT/'pack/catalog/coverage.json').read_text())['Controls']
         tests=[{'Id':c['TestId'],'Result':('Skipped' if c.get('Execution')=='AlwaysSkipped' else retention_result if c['TestId']=='MP.VBR.2011' else 'Passed'),'ResultDetail':{'TestResult':reason if c['TestId']=='MP.VBR.2011' else 'Synthetic evidence'}} for c in controls]
+        expected_id='12345678-1234-1234-1234-123456789abc'
+        proof=dict(profile='Auto',authenticationMethod='Password',apiRevision='1.3-rev3',transportSecurity='Verified',accessMode='ComprehensiveAdministrator',accessValidation='IdentityInventoryReadValidated',roleSource='ViewAllUsers',adminOperationAccess='ReadValidated',vbrId=expected_id,origin='https://'+ssh.shared.HOST+':9419/',roleValidation='Unavailable',assignedRoles=[],connectedAt='2026-01-01T00:00:00Z',accessValidatedAt='2026-01-01T00:00:01Z',adminOperationValidatedAt='2026-01-01T00:00:02Z')
+        visible=provenance if provenance is not None else '\n'.join('- '+k+': '+v for k,v in {'Authentication method':'Password','API revision':'1.3-rev3','Transport security':'Verified','Server identity':expected_id,'Requested restriction':'Auto','Detected access mode':'ComprehensiveAdministrator','Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers'}.items())+'\n- Administrator endpoint ViewAllUsers: ReadValidated; GET access checked at: 2026-01-01 UTC'
+        next(t for t in tests if t['Id']=='MP.VBR.4032')['ResultDetail']['TestResult']=visible
         if other_skip:next(t for t in tests if t['Id']=='MP.VBR.2010')['Result']='Skipped'
+        if change:change(tests,proof)
         data=json.dumps({'Tests':tests}).encode()
         html=b'Synthetic report fixture'
-        receipt=dict(taskId='a'*16,runId=ssh.shared.RUN,engine='3.0.0',testCount=len(controls),skippedCount=7,certificateBypass=False,analyzerStarted=False,backupOrRestoreCommandsIssued=False,htmlSha256=ssh.digest(html),outcomes=tests)
+        receipt=dict(taskId='a'*16,runId=ssh.shared.RUN,engine='3.0.0',testCount=len(controls),skippedCount=7,errorCount=0,expectedVbrId=expected_id,actualVbrId=expected_id,presentedCertificateSha256=ssh.shared.PIN,connectProof=proof,postRunProof=proof.copy(),certificateBypass=False,analyzerStarted=False,backupOrRestoreCommandsIssued=False,htmlSha256=ssh.digest(html),outcomes=tests)
+        if change and hasattr(change,'receipt'):change.receipt(receipt)
         receipt_bytes=json.dumps(receipt).encode()
         result=dict(taskId='a'*16,htmlName='TestResults-synthetic.html',jsonName='TestResults-synthetic.json',receiptSha256=ssh.digest(receipt_bytes),htmlSha256=ssh.digest(html),jsonSha256=ssh.digest(data))
         with tempfile.TemporaryDirectory() as directory:
@@ -32,7 +38,7 @@ class OfflineTests(unittest.TestCase):
             (folder/result['htmlName']).write_bytes(html)
             (folder/result['jsonName']).write_bytes(data)
             with patch.object(ssh.shared,'report_json_bytes',return_value=data),patch.object(ssh.shared,'read_approved_credential',return_value=('synthetic-user','SYNTHETIC_PASSWORD')):
-                return ssh.validate_reports(folder,result,Path('never-read'))
+                return ssh.validate_reports(folder,result,Path('never-read'),expected_id)
 
     def test_conditional_retention_skip_requires_visible_all_day_based_evidence(self):
         self.assertEqual(len(self.validate_retention_fixture()[2]),len(json.loads((ssh.ROOT/'pack/catalog/coverage.json').read_text())['Controls']))
@@ -40,8 +46,10 @@ class OfflineTests(unittest.TestCase):
             self.validate_retention_fixture(reason='Evidence missing')
 
     def test_retention_never_passes_or_authorizes_other_active_test_skips(self):
-        for result in ('Failed','Investigate','Error'):
+        for result in ('Failed','Investigate'):
             with self.subTest(result=result):self.validate_retention_fixture(retention_result=result)
+        with self.assertRaisesRegex(RuntimeError,'Outcomes'):
+            self.validate_retention_fixture(retention_result='Error')
         with self.assertRaisesRegex(RuntimeError,'Outcomes'):
             self.validate_retention_fixture(retention_result='Passed')
         with self.assertRaisesRegex(RuntimeError,'Outcomes'):
@@ -53,6 +61,50 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(ssh.canonical_native_export(a),ssh.canonical_native_export(b))
         error={'Tests':[{'Id':'test','Result':'Error','ErrorRecord':['real collection error'],'ResultDetail':{'TestResult':'Error'}}]}
         self.assertEqual(ssh.canonical_native_export(error)['Tests'][0]['ErrorRecord'],['real collection error'])
+
+    def test_receipt_and_rendered_provenance_both_required(self):
+        def mutate_receipt(tests,proof):pass
+        mutate_receipt.receipt=lambda r:r.update(presentedCertificateSha256='f'*64 if ssh.shared.PIN != 'f'*64 else 'e'*64)
+        with self.assertRaisesRegex(RuntimeError,'ReceiptIntegrity'):self.validate_retention_fixture(change=mutate_receipt)
+        mutate_receipt.receipt=lambda r:r['postRunProof'].update(profile='ComprehensiveAdministrator')
+        with self.assertRaisesRegex(RuntimeError,'ConnectionProof'):self.validate_retention_fixture(change=mutate_receipt)
+        mutate_receipt.receipt=lambda r:r.update(errorCount=1)
+        with self.assertRaisesRegex(RuntimeError,'ReceiptIntegrity'):self.validate_retention_fixture(change=mutate_receipt)
+        with self.assertRaisesRegex(RuntimeError,'ProvenanceMismatch'):
+            self.validate_retention_fixture(provenance='- Authentication method: Password\n- API revision: 1.3-rev2')
+        with self.assertRaisesRegex(RuntimeError,'Outcomes'):
+            self.validate_retention_fixture(change=lambda tests,proof:next(t for t in tests if t['Id']=='MP.VBR.2010').update(Result='Error'))
+
+    def test_assessment_rejects_missing_or_invalid_guid_before_factory(self):
+        for guid in (None,'not-a-guid','00000000-0000-0000-0000-00000000000g'):
+            args=argparse.Namespace(authorize_start_deallocate=True,supervised_waiver=True,authorize_ssh=True,credential=Path('never-read'),operation='Assessment',expected_vbr_id=guid)
+            with self.subTest(guid=guid),patch.object(ssh.shared,'read_approved_credential') as credential,patch.object(ssh,'Azure') as factory,self.assertRaisesRegex(RuntimeError,'InstallationIdentityRequired'):
+                ssh.launch(args,factory)
+            credential.assert_not_called();factory.assert_not_called()
+
+    def test_installer_guard_clean_pending_and_unverified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory);task='a'*16;nonce='b'*32
+            base=dict(taskId=task,runId=ssh.shared.RUN,nonce=nonce,hostName=ssh.shared.HOST,windowsInstallerInProgress=False,msiserverState='Running',veeamSetupPresent=False,taskWorkerPresent=False,taskMediaAttached=False)
+            with patch.object(ssh,'transfer'),patch.object(ssh,'process',return_value=json.dumps(base).encode()):
+                clean=ssh.check_installer_activity(folder,'8.8.8.8',task,nonce)
+            self.assertFalse(any(clean[k] for k in ('windowsInstallerInProgress','veeamSetupPresent','taskWorkerPresent','taskMediaAttached')))
+            for index,field in enumerate(('windowsInstallerInProgress','veeamSetupPresent','taskWorkerPresent','taskMediaAttached')):
+                target=folder/str(index);target.mkdir()
+                with patch.object(ssh,'transfer'),patch.object(ssh,'process',return_value=json.dumps(dict(base,**{field:True})).encode()):
+                    self.assertTrue(ssh.check_installer_activity(target,'8.8.8.8',task,nonce)[field])
+            target=folder/'unverified';target.mkdir()
+            with patch.object(ssh,'transfer',side_effect=RuntimeError('SSH unavailable')),self.assertRaises(RuntimeError):
+                ssh.check_installer_activity(target,'8.8.8.8',task,nonce)
+
+    def test_completion_guard_precedes_cleanup_and_deallocation(self):
+        source=SCRIPT.read_text()
+        block=source[source.index('    finally:\n        handlers={sig:signal.signal'):source.index('    if operation in (\'UpgradePrecheck\',\'UpgradeExecution\',\'IdentityValidation\'):\n        return folder')]
+        self.assertLess(block.index('check_installer_activity('),block.index('if az.bootstrap_attempted and cfg:'))
+        self.assertLess(block.index('check_installer_activity('),block.index('az.nsg_close()'))
+        self.assertLess(block.index('check_installer_activity('),block.index("az.power('deallocate')"))
+        self.assertIn('safe_to_deallocate=False\n                problems.append(\'InstallerActivityUnverified\')',block)
+        self.assertIn('vmRetainedManualInterventionRequired',block)
 
     def test_flags_default_off_and_no_factory_called(self):
         args = argparse.Namespace(authorize_start_deallocate=False, supervised_waiver=True,
@@ -178,7 +230,7 @@ class OfflineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RuntimeError, 'ReportName'):
                 ssh.validate_reports(Path(directory), {'htmlName': '../foreign.html', 'jsonName': 'TestResults-a.json'},
-                                     Path('never-read'))
+                                      Path('never-read'),'12345678-1234-1234-1234-123456789abc')
 
     def test_request_body_has_only_public_data(self):
         with tempfile.TemporaryDirectory() as directory:

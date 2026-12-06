@@ -20,8 +20,9 @@ The install commands are one-time setup; skip them if already installed.
 The connector automatically validates read access; no profile or administrator
 opt-in is required. Use an approved Veeam identity. A Backup Administrator account
 can modify VBR even though this assessment only reads evidence. Connection details
-show validated endpoint access, not a guessed Veeam role: the REST API does not
-expose the current effective role. See [VBR identity](pack/docs/setup.md#vbr-identity).
+show directly assigned roles from a unique users/application inventory match, or
+explicitly assumed reader when discovery is denied or unavailable. Effective
+group-inherited roles remain unverified. See [VBR identity](pack/docs/setup.md#vbr-identity).
 
 All 34 controls remain included: 27 active API/provenance checks and seven
 always-skipped Windows-host placeholders. Denied administrator evidence returns

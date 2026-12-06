@@ -25,6 +25,8 @@ try{
         $TaskFolder.Replace('\','/') -cne ('C:/mpvbrstage/api-baseline-'+$task.taskId) -or
         $task.bundleSha256 -cnotmatch '^[a-f0-9]{64}$' -or $task.childSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $task.bridgeSha256 -cnotmatch '^[a-f0-9]{64}$'){StopLab 'Metadata'}
+    if($operation -ceq 'Assessment' -and ($task.expectedVbrId -isnot [string] -or
+        $task.expectedVbrId -cnotmatch '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')){StopLab 'ExpectedVbrId'}
     CheckOwner
     # Completion-driven lifecycle is supervised; the controller bounds this SSH process.
     $bridge=Join-Path $TaskFolder 'bridge.ps1';$child=Join-Path $TaskFolder 'child.ps1';$source=Join-Path $TaskFolder 'source.zip'
@@ -42,7 +44,7 @@ try{
     try{$coverage=$coverageReader.ReadToEnd()|ConvertFrom-Json}finally{$coverageReader.Dispose();$coverageStream.Dispose()}
     $expectedIds=@($coverage.Controls.TestId)
     $placeholderIds=@($coverage.Controls|Where-Object Execution -CEQ 'AlwaysSkipped'|ForEach-Object TestId)
-    if(@($expectedIds|Select-Object -Unique).Count -ne $expectedIds.Count -or $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
+    if($expectedIds.Count -ne 34 -or @($expectedIds|Select-Object -Unique).Count -ne 34 -or $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
     if($pins.Count -lt 3 -or $pins.Count -gt 3000){StopLab 'PinInventory'}
     $matched=$false
     foreach($dir in @(Get-ChildItem -LiteralPath 'C:/mpvbrstage' -Directory -Filter 'retained-*')){

@@ -52,7 +52,9 @@ function Get-VbrConnectionDescription {
         ServerName = $script:VbrSession.ServerName; EndpointLabel = $script:VbrSession.EndpointLabel
         Principal = $script:VbrSession.Principal; Profile = $script:VbrSession.Profile
         AccessMode = $script:VbrSession.AccessMode; AccessValidation = $script:VbrSession.AccessValidation
-        RoleValidation = $script:VbrSession.RoleValidation; AccessValidatedAt = $script:VbrSession.AccessValidatedAt
+        RoleValidation = $script:VbrSession.RoleValidation; RoleSource = $script:VbrSession.RoleSource
+        MatchedIdentityId = $script:VbrSession.MatchedIdentityId; AssignedRoles = (Copy-VbrDirectAssignedRoles $script:VbrSession.AssignedRoles)
+        AccessValidatedAt = $script:VbrSession.AccessValidatedAt
         AdminOperationAccess = $(if ($script:VbrSession.AdminOperationAccess) { @{} + $script:VbrSession.AdminOperationAccess } else { @{} })
         AdminOperationValidatedAt = $(if ($script:VbrSession.AdminOperationValidatedAt) { @{} + $script:VbrSession.AdminOperationValidatedAt } else { @{} })
         AuthenticationMethod = $(if ($script:VbrSession.AuthenticationMethod) { $script:VbrSession.AuthenticationMethod } else { 'Unknown' })

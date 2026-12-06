@@ -64,7 +64,12 @@ function Invoke-VbrNativeValidation {
             $appDescription = & $module { Get-VbrConnectionDescription }
             if($appDescription.AuthenticationMethod -cne 'Application' -or $appDescription.ApiRevision -cne '1.3-rev3'){throw 'Native application-authentication parameters were not forwarded.'}
             & $module { Update-VbrConnection; Disconnect-VbrRest }
-            if(($appServer.AuthorizationSchemes[0..5] -join ',') -cne 'Basic,Bearer,Bearer,Basic,Bearer,Bearer' -or ($appServer.ApiRevisions[0..5] -join ',') -cne '1.3-rev3,1.3-rev2,1.3-rev2,1.3-rev3,1.3-rev2,1.3-rev2' -or @($appServer.TokenBodies|Where-Object {$_ -cne 'grant_type=client_credentials'}).Count){throw 'Native application token lifecycle used a wrong grant or revision.'}
+            $appPaths=@($appServer.Requests | ForEach-Object { ($_ -split ' ')[1] })
+            if($appServer.Requests.Count -ne 7 -or
+                ($appPaths -join ',') -cne '/api/oauth2/token,/api/v1/security/applications?limit=200&skip=0,/api/v1/jobs?limit=200&skip=0,/api/oauth2/token,/api/v1/security/applications?limit=200&skip=0,/api/v1/jobs?limit=200&skip=0,/api/oauth2/logout' -or
+                ($appServer.AuthorizationSchemes -join ',') -cne 'Basic,Bearer,Bearer,Basic,Bearer,Bearer,Bearer' -or
+                ($appServer.ApiRevisions -join ',') -cne '1.3-rev3,1.3-rev3,1.3-rev2,1.3-rev3,1.3-rev3,1.3-rev2,1.3-rev3' -or
+                $appServer.TokenBodies.Count -ne 2 -or @($appServer.TokenBodies|Where-Object {$_ -cne 'grant_type=client_credentials'}).Count){throw 'Native application token lifecycle used a wrong grant, path or revision.'}
         } finally { & $module { Disconnect-VbrRest }; $appServer.Dispose(); $appCredential.Password.Dispose() }
         & $module {
             Initialize-VbrCatalog
@@ -162,7 +167,8 @@ function Invoke-VbrNativeValidation {
                     $script:qaEvidenceOperations = $null
                     function script:Get-VbrAssessmentEvidence {
                         param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
-                        if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.AccessMode -ne 'ComprehensiveAdministrator' -and $script:VbrSession.AccessValidation -ne 'ServerInfoReadDenied'){throw 'VBR.AdminProfileRequired'}
+                        if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.AccessMode -ne 'ComprehensiveAdministrator' -and
+                            -not ($script:VbrSession.Profile -eq 'Auto' -and $script:VbrSession.AccessValidation -in @('IdentityInventoryDenied','IdentityInventoryUnavailable'))){throw 'VBR.AdminProfileRequired'}
                         if($null -ne $script:qaEvidenceOperations){$script:qaEvidenceOperations.Add($OperationId)}
                         if($script:qaScenario.PSObject.Properties['JobsById']){
                             $data = switch($OperationId){

@@ -356,6 +356,31 @@ def check_staged(folder, ip, task, metadata):
     process(ssh_args(folder, ip)+[remote], timeout=60, limit=1024)
 
 
+def check_installer_activity(folder, ip, task, nonce):
+    """Bounded task/owner-verified guest read. No paths or process command lines leave the VM."""
+    script = written(folder, 'installer-activity.ps1', (GUEST/'Test-ApiBaselineInstallerActivity.ps1').read_bytes())
+    remote = '/C:/mpvbrstage/api-baseline-'+task+'/installer-activity.ps1'
+    transfer(folder, ip, ['put '+str(script)+' '+remote], timeout=45)
+    command = ('C:\\mpvbrstage\\pwsh\\pwsh.exe -NoProfile -NonInteractive -File '
+               'C:/mpvbrstage/api-baseline-'+task+'/installer-activity.ps1 '
+               '-TaskFolder C:/mpvbrstage/api-baseline-'+task)
+    output = process(ssh_args(folder, ip)+[command], timeout=60, limit=2048)
+    try:
+        record = json.loads(output)
+    except ValueError:
+        fail('InstallerActivityUnverified')
+    fields = {'taskId','runId','nonce','hostName','windowsInstallerInProgress',
+              'msiserverState','veeamSetupPresent','taskWorkerPresent','taskMediaAttached'}
+    if (not isinstance(record, dict) or set(record) != fields or record['taskId'] != task or
+        record['runId'] != shared.RUN or record['nonce'] != nonce or
+        record['hostName'].lower() != shared.HOST or
+        record['msiserverState'] not in ('Running','Stopped') or
+        any(type(record[k]) is not bool for k in ('windowsInstallerInProgress','veeamSetupPresent',
+                                                  'taskWorkerPresent','taskMediaAttached'))):
+        fail('InstallerActivityUnverified')
+    return record
+
+
 def run_bridge(folder, ip, task, nonce, credential, source_ip, timeout_seconds=1500, allow_restore_warning=False):
     if type(timeout_seconds) is not int or not 30 <= timeout_seconds <= 10800:fail('BridgeDeadline')
     remote = 'C:/mpvbrstage/api-baseline-'+task
@@ -447,7 +472,40 @@ def canonical_native_export(value):
     return value
 
 
-def validate_reports(folder, result, credential):
+def validate_connection_proof(proof, expected_id):
+    required = dict(profile='Auto', authenticationMethod='Password', apiRevision='1.3-rev3',
+                    transportSecurity='Verified', accessMode='ComprehensiveAdministrator',
+                    accessValidation='IdentityInventoryReadValidated', roleSource='ViewAllUsers',
+                    adminOperationAccess='ReadValidated', vbrId=expected_id)
+    if not isinstance(proof, dict) or any(proof.get(k) != v for k, v in required.items()):
+        fail('ConnectionProof')
+    if (proof.get('roleValidation') not in ('DirectAssignmentMatched', 'Unavailable', 'InventoryIncomplete') or
+        not isinstance(proof.get('origin'), str) or not re.fullmatch(r'https://'+re.escape(shared.HOST)+r'(?::(?:443|9419))?/', proof['origin'], re.I)):
+        fail('ConnectionProof')
+    roles = proof.get('assignedRoles')
+    if (not isinstance(roles, list) or len(roles) > 50 or
+        (proof['roleValidation'] != 'DirectAssignmentMatched' and roles)):
+        fail('ConnectionProof')
+    for role in roles:
+        if (not isinstance(role, dict) or set(role) != {'name', 'id'} or
+            not isinstance(role['name'], str) or not re.fullmatch(r"[\w .()/&,+:'-]{1,100}", role['name']) or
+            not isinstance(role['id'], str) or not re.fullmatch(r'[a-f0-9-]{36}', role['id'])):
+            fail('ConnectionProof')
+        try:
+            if str(uuid.UUID(role['id'])) != role['id']:fail('ConnectionProof')
+        except ValueError:fail('ConnectionProof')
+    for key in ('connectedAt', 'accessValidatedAt', 'adminOperationValidatedAt'):
+        value = proof.get(key)
+        if not isinstance(value, str) or len(value) > 40:
+            fail('ConnectionProof')
+        try:
+            if dt.datetime.fromisoformat(value).tzinfo is None:fail('ConnectionProof')
+        except ValueError:fail('ConnectionProof')
+    if set(proof) != set(required) | {'roleValidation','origin','assignedRoles','connectedAt','accessValidatedAt','adminOperationValidatedAt'}:
+        fail('ConnectionProof')
+
+
+def validate_reports(folder, result, credential, expected_vbr_id):
     for value in (result['htmlName'], result['jsonName']):
         if not re.fullmatch(r'TestResults-[A-Za-z0-9_.-]+\.(html|json)', value) or '/' in value:
             fail('ReportName')
@@ -463,17 +521,24 @@ def validate_reports(folder, result, credential):
     catalog = json.loads((ROOT/'pack/catalog/coverage.json').read_text())['Controls']
     expected = {r['TestId']: r.get('Execution') for r in catalog}
     placeholder_count = sum(v == 'AlwaysSkipped' for v in expected.values())
-    if len(expected) != len(catalog) or placeholder_count != 7:
+    if len(expected) != 34 or len(expected) != len(catalog) or placeholder_count != 7:
         fail('Catalog')
     if (receipt.get('taskId') != result['taskId'] or receipt.get('runId') != shared.RUN or
         receipt.get('engine') != '3.0.0' or receipt.get('testCount') != len(expected) or receipt.get('skippedCount') != placeholder_count or
+        type(receipt.get('errorCount')) is not int or receipt['errorCount'] != 0 or
+        receipt.get('expectedVbrId') != expected_vbr_id or receipt.get('actualVbrId') != expected_vbr_id or
+        receipt.get('presentedCertificateSha256') != shared.PIN or
         receipt.get('certificateBypass') is not False or receipt.get('analyzerStarted') is not False or
         receipt.get('backupOrRestoreCommandsIssued') is not False or digest(native_html) != receipt.get('htmlSha256')):
         fail('ReceiptIntegrity')
+    for field in ('connectProof', 'postRunProof'):
+        validate_connection_proof(receipt.get(field), expected_vbr_id)
+    if receipt['connectProof']['origin'] != receipt['postRunProof']['origin']:
+        fail('ConnectionProof')
     outcomes = receipt.get('outcomes', [])
     if (len(outcomes) != len(expected) or {x['Id'] for x in outcomes} != set(expected) or
         any(x.get('Result') != 'Skipped' if expected[x['Id']] == 'AlwaysSkipped' else
-            x.get('Result') not in (('Failed', 'Investigate', 'Error', 'Skipped') if x['Id'] == 'MP.VBR.2011' else ('Passed', 'Failed', 'Investigate', 'Error')) for x in outcomes)):
+            x.get('Result') not in (('Failed', 'Investigate', 'Skipped') if x['Id'] == 'MP.VBR.2011' else ('Passed', 'Failed', 'Investigate')) for x in outcomes)):
         fail('Outcomes')
     dataset = shared.report_json_bytes(native_html)
     if canonical_native_export(json.loads(native_json)) != canonical_native_export(json.loads(dataset)):
@@ -483,8 +548,22 @@ def validate_reports(folder, result, credential):
             x['Id']: x['Result'] for x in outcomes}:
         fail('Dataset')
     migration = next(x for x in dataset_rows if x['Id'] == 'MP.VBR.2011')
+    if any(row.get('Result') == 'Error' for row in dataset_rows):fail('NativeErrors')
     if migration['Result'] == 'Skipped' and 'All assessed jobs use day-based retention' not in migration.get('ResultDetail', {}).get('TestResult', ''):
         fail('RetentionSkipEvidence')
+    provenance = next(x for x in dataset_rows if x['Id'] == 'MP.VBR.4032').get('ResultDetail', {}).get('TestResult', '')
+    if not isinstance(provenance, str):fail('ProvenanceMismatch')
+    provenance = re.sub(r'\\([`*_{}\[\]()+.!|~\-:/])', r'\1', provenance)
+    labels = {'Authentication method':'Password','API revision':'1.3-rev3',
+              'Transport security':'Verified','Server identity':expected_vbr_id,
+              'Requested restriction':'Auto','Detected access mode':'ComprehensiveAdministrator',
+              'Access validation':'IdentityInventoryReadValidated','Role source':'ViewAllUsers',
+              'Administrator endpoint ViewAllUsers':'ReadValidated'}
+    for label, value in labels.items():
+        pattern = (r'^- '+re.escape(label)+r':\s*'+re.escape(value)+
+                   (r'; GET access checked at:' if label.startswith('Administrator endpoint') else r'\s*$'))
+        if not re.search(pattern, provenance, re.M | re.I if label == 'Server identity' else re.M):
+            fail('ProvenanceMismatch')
     password = shared.read_approved_credential(credential)[1]
     utf16 = password.encode('utf-16-be')
     variants = {password.encode(), json.dumps(password, ensure_ascii=True)[1:-1].encode(),
@@ -587,7 +666,7 @@ def launch(args, azure_factory=Azure):
         fail('MaintenanceAuthorizationRequired')
     if operation=='UpgradeExecution' and not all((getattr(args,'authorize_upgrade',False),getattr(args,'accept_irreversible_upgrade',False),getattr(args,'authorize_analyzer_quiescence',False),getattr(args,'iso',None))):fail('UpgradeAuthorizationRequired')
     if operation=='IdentityValidation' and not getattr(args,'authorize_application_validation',False):fail('ApplicationValidationAuthorizationRequired')
-    if operation=='IdentityValidation' and not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',getattr(args,'expected_vbr_id','') or ''):fail('InstallationIdentityRequired')
+    if operation in ('Assessment','IdentityValidation') and not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',getattr(args,'expected_vbr_id','') or ''):fail('InstallationIdentityRequired')
     if getattr(args,'authorize_analyzer_quiescence',False) and operation not in ('UpgradePrecheck','UpgradeExecution'):
         fail('AnalyzerOperationScope')
     reused_task=getattr(args,'reuse_staged_iso_task',None)
@@ -601,6 +680,7 @@ def launch(args, azure_factory=Azure):
     problems = []
     cfg = None
     safe_to_deallocate=True
+    installer_activity=None
     upgrade_receipt=None
     identity_may_remain=False
     try:
@@ -664,9 +744,10 @@ def launch(args, azure_factory=Azure):
              authorizeUpgrade=operation=='UpgradeExecution',acceptIrreversibleUpgrade=bool(getattr(args,'accept_irreversible_upgrade',False)),
              authorizePrerequisiteContinuation=bool(resume_task),prerequisiteTaskId=resume_task,
              authorizeApplicationValidation=operation=='IdentityValidation',sourceSha256=digest(child))
+        if operation in ('IdentityValidation','Assessment'):
+            meta['expectedVbrId']=args.expected_vbr_id.lower()
         if operation=='IdentityValidation':
             meta['deadlineUtc']=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=75)).isoformat()
-            meta['expectedVbrId']=args.expected_vbr_id.lower()
         if operation=='UpgradeExecution':
             precheck=(GUEST/'Invoke-VbrUpgradePrecheck.ps1').read_bytes();worker=(GUEST/'Invoke-VbrUpgradeWorker.ps1').read_bytes()
             meta.update(precheckSha256=digest(precheck),workerSha256=digest(worker))
@@ -747,11 +828,21 @@ def launch(args, azure_factory=Azure):
                 'get '+remote+'reports/'+status['jsonName']+' '+str(folder/status['jsonName'])])
             if json.loads((folder/'ssh-receipt.json').read_text()) != status:
                 fail('ReceiptReplay')
-            native_html, native_json, outcomes = validate_reports(folder, status, args.credential)
+            native_html, native_json, outcomes = validate_reports(folder, status, args.credential, args.expected_vbr_id.lower())
             written(folder, 'result-summary.json', {'taskId': task, 'testCount': len(outcomes),
-                'skippedCount': sum(x['Result'] == 'Skipped' for x in outcomes)})
+                'skippedCount': sum(x['Result'] == 'Skipped' for x in outcomes),'errorCount':0})
     finally:
         handlers={sig:signal.signal(sig,signal.SIG_IGN) for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP)}
+        if az.started:
+            try:
+                installer_activity=check_installer_activity(folder,az.public_ip,task,nonce)
+                if any(installer_activity[k] for k in ('windowsInstallerInProgress','veeamSetupPresent',
+                                                        'taskWorkerPresent','taskMediaAttached')):
+                    safe_to_deallocate=False
+                    problems.append('InstallerActivityPending')
+            except BaseException:
+                safe_to_deallocate=False
+                problems.append('InstallerActivityUnverified')
         if identity_may_remain:
             with contextlib.suppress(Exception):
                 journal=json.loads((folder/'app-ownership.json').read_text())
@@ -799,7 +890,10 @@ def launch(args, azure_factory=Azure):
             key_removed=not (folder/'id_ed25519').exists()
         except BaseException:problems.append('LocalKeyCleanupUnverified')
         written(folder, 'completion.json', {'taskId': task, 'issues': problems, 'agentNeverStarted': True,
-            'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and safe_to_deallocate and 'VbrDeallocationUnverified' not in problems,'installerMayBeRunning':not safe_to_deallocate,'identityApplicationMayRemain':identity_may_remain})
+            'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and safe_to_deallocate and 'VbrDeallocationUnverified' not in problems,
+            'installerMayBeRunning':not safe_to_deallocate,'installerActivity':installer_activity,
+            'vmRetainedManualInterventionRequired':az.started and not safe_to_deallocate,
+            'identityApplicationMayRemain':identity_may_remain})
         for sig,handler in handlers.items():signal.signal(sig,handler)
         if problems:
             fail('.'.join(problems))
@@ -830,7 +924,7 @@ def main(argv=None):
     parser.add_argument('--reuse-staged-iso-task',help='Move only verified task-owned media from a prior non-started upgrade attempt; no installer retry is authorized')
     parser.add_argument('--resume-prerequisites-task',help='Explicitly approved one-time continuation after a documented event-012 prerequisite reboot; must match the reused-media task')
     parser.add_argument('--authorize-application-validation',action='store_true')
-    parser.add_argument('--expected-vbr-id',help='Approved installation GUID, compared before temporary identity creation')
+    parser.add_argument('--expected-vbr-id',help='Approved installation GUID; required before Assessment or IdentityValidation VM changes')
     args = parser.parse_args(argv)
     shared.configure_lab(args.lab_manifest)
     previous={}

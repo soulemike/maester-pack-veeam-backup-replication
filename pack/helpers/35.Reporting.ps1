@@ -87,7 +87,7 @@ function Get-VbrReaderAdministratorNotice {
     $explanation = if ($explicitReader) {
         'This run used the explicit **OperationalReader** collection restriction, so administrator-only evidence was not requested.'
     } else {
-        'The API denied the administrator-only evidence read for this test (HTTP 403). Access to other endpoints may differ; serverInfo access does not establish an administrator role.'
+        'The API denied the administrator-only evidence read for this test (HTTP 403). Access to other endpoints may differ; identity inventory access does not establish every endpoint permission.'
     }
     return '> **⚠ Administrator permissions required — evidence unavailable**' + "`n>`n" +
         '> **Investigate:** ' + $explanation + ' To collect the results, reconnect without the reader restriction using an approved identity authorized for the required endpoint, then rerun the test. No profile or administrator opt-in is needed for automatic detection. The effective Veeam role is unverified. User/application identity inventory requires an authorized **Backup Administrator** user connection; applications cannot receive that built-in role.'

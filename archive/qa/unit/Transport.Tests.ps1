@@ -10,6 +10,7 @@ BeforeAll {
             . "$root/helpers/10.Transport.ps1"
             . "$root/helpers/20.Capabilities.ps1"
             . "$root/helpers/27.SecurityAnalyzer.ps1"
+            . "$root/helpers/29.IdentityReview.ps1"
             . "$root/helpers/30.Controls.ps1"
             . "$root/helpers/35.Reporting.ps1"
             . "$root/connectors/Vbr.ps1"

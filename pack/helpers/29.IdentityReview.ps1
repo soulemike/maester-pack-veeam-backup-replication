@@ -32,6 +32,18 @@ function Get-VbrIdentityReviewRoles {
     return ,$roles.ToArray()
 }
 
+function Copy-VbrDirectAssignedRoles {
+    param($Roles)
+    $copy = [collections.generic.List[object]]::new()
+    foreach ($role in @($Roles)) {
+        $id = Get-VbrField $role @('Id')
+        $name = Get-VbrIdentityReviewText (Get-VbrField $role @('Name'))
+        if (-not (Test-VbrGuid $id) -or -not $name -or $copy.Count -ge 50) { return ,@() }
+        $copy.Add([pscustomobject]@{ Id=([guid]$id).ToString('D'); Name=$name })
+    }
+    return ,$copy.ToArray()
+}
+
 function Test-VbrIdentityInventory {
     param([object[]]$Items, [ValidateSet('Users','Applications')][string]$Kind, $AcquiredAt)
     if ($Items.Count -gt 1000) { throw 'VBR.CollectionLimit' }
@@ -109,7 +121,7 @@ function Test-VbrRunAuthenticationReview {
     if ($rawOperationAccess -is [collections.IDictionary]) {
         foreach ($id in @($rawOperationAccess.Keys | Select-Object -First 100)) {
             if ($id -is [string] -and $id -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$' -and
-                $rawOperationAccess[$id] -cin @('ReadValidated','ReadDenied')) {
+                $rawOperationAccess[$id] -cin @('ReadValidated','ReadDenied','ReadUnavailable')) {
                 $operationAccess[$id] = $rawOperationAccess[$id]
                 if ($rawOperationTimes -is [collections.IDictionary]) { $operationTimes[$id] = Get-VbrTimestamp $rawOperationTimes[$id] }
             }
@@ -122,8 +134,12 @@ function Test-VbrRunAuthenticationReview {
         Principal=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Principal')))
         Profile=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Profile')))
         AccessMode=$(if ((Get-VbrField $Description @('AccessMode')) -cin @('ComprehensiveAdministrator','OperationalReader','Unvalidated')) { Get-VbrField $Description @('AccessMode') } else { $null })
-        AccessValidation=$(if ((Get-VbrField $Description @('AccessValidation')) -cin @('ServerInfoReadValidated','ServerInfoReadDenied','ExplicitReaderRestriction','Unavailable')) { Get-VbrField $Description @('AccessValidation') } else { $null })
-        RoleValidation=$(if ((Get-VbrField $Description @('RoleValidation')) -ceq 'Unavailable') { 'Unavailable' } else { $null })
+        AccessValidation=$(if ((Get-VbrField $Description @('AccessValidation')) -cin @('IdentityInventoryReadValidated','IdentityInventoryDenied','IdentityInventoryUnavailable','ExplicitReaderRestriction','Unavailable')) { Get-VbrField $Description @('AccessValidation') } else { $null })
+        RoleValidation=$(if ((Get-VbrField $Description @('RoleValidation')) -cin @('Unavailable','AssumedReader','InventoryIncomplete','DirectAssignmentMatched')) { Get-VbrField $Description @('RoleValidation') } else { $null })
+        RoleSource=$(if ((Get-VbrField $Description @('RoleSource')) -cin @('ViewAllUsers','ViewAllApplications')) { Get-VbrField $Description @('RoleSource') } else { $null })
+        MatchedIdentityId=$(if (Test-VbrGuid (Get-VbrField $Description @('MatchedIdentityId'))) { ([guid](Get-VbrField $Description @('MatchedIdentityId'))).ToString('D') } else { $null })
+        AssignedRoles=$(if ((Get-VbrField $Description @('RoleValidation')) -ceq 'DirectAssignmentMatched') { Copy-VbrDirectAssignedRoles (Get-VbrField $Description @('AssignedRoles')) } else { @() })
+        EffectiveRoleVerified=$false
         AccessValidatedAt=(Get-VbrTimestamp (Get-VbrField $Description @('AccessValidatedAt')))
         AdminOperationAccess=$operationAccess
         AdminOperationValidatedAt=$operationTimes
@@ -134,7 +150,7 @@ function Test-VbrRunAuthenticationReview {
         TransportSecurity=$(if ((Get-VbrField $Description @('TransportSecurity')) -cin @('Verified','Plaintext','CertificateUnverified')) { Get-VbrField $Description @('TransportSecurity') } else { $null })
         Provenance='Connector-recorded current run'
     }
-    return (New-VbrVerdict Investigate 'Review current-run authentication, endpoint read validation and transport provenance. Endpoint access is not verification of the effective Veeam role or inherited group membership. Prefer approved application authentication where supported; administrator-only identity inventory may require a separate user connection. No token decoding or secret values are reported.' @() $measured)
+    return (New-VbrVerdict Investigate 'Review current-run authentication, identity inventory read access, direct role assignments if uniquely matched, and transport provenance. Endpoint access and direct assignments do not verify effective Veeam role or inherited group membership. An assumed reader is not a verified Backup Viewer. No token decoding or secret values are reported.' @() $measured)
 }
 
 function Format-VbrIdentityReviewText {
@@ -159,9 +175,14 @@ function ConvertTo-VbrIdentityReviewFinding {
     $m = Get-VbrField $Verdict @('Measured')
     if ($Control -eq '4032') {
         $lines.Add('- Provenance: **Connector-recorded current run**; no extra API request or token decoding.')
-        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('Profile','Requested restriction'),@('AccessMode','Detected access mode'),@('AccessValidation','Access validation'),@('RoleValidation','Veeam role validation'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
+        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('Profile','Requested restriction'),@('AccessMode','Detected access mode'),@('AccessValidation','Access validation'),@('RoleValidation','Veeam role validation'),@('RoleSource','Role source'),@('MatchedIdentityId','Matched identity ID'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
             $lines.Add('- ' + $entry[1] + ': ' + (Format-VbrIdentityReviewText (Get-VbrField $m @($entry[0]))))
         }
+        foreach ($role in @(Get-VbrField $m @('AssignedRoles'))) {
+            $id = if (Test-VbrGuid $role.Id) { ([guid]$role.Id).ToString('D') } else { 'unknown ID' }
+            $lines.Add('- Direct assigned role: ' + (Format-VbrIdentityReviewText $role.Name) + ' (`' + $id + '`)')
+        }
+        $lines.Add('- Effective role verified: **No** (group membership and inherited permissions not resolved).')
         $supported = Get-VbrField $m @('SupportsApiRevision')
         $lines.Add('- Supports API rev3: ' + $(if ($supported -is [bool]) { Format-VbrFindingBoolean $supported } else { '_Unknown_' }))
         $lines.Add('- Connected at: ' + (Format-VbrIdentityReviewTime (Get-VbrField $m @('ConnectedAt'))))
@@ -176,7 +197,7 @@ function ConvertTo-VbrIdentityReviewFinding {
         }
         $lines.Add('- Token expiry (connector-recorded): ' + (Format-VbrIdentityReviewTime (Get-VbrField $m @('ExpiresOn'))))
         $lines.Add(''); $lines.Add('**Required state**'); $lines.Add('')
-        $lines.Add('- Review endpoint, principal, detected access, method, token expiry and TLS against approved connector configuration; the Veeam account role is not verified by this probe.')
+        $lines.Add('- Review endpoint, principal, detected access, direct assignments, method, token expiry and TLS against approved connector configuration; the effective Veeam role is not verified by this probe.')
         $lines.Add('- Prefer application authentication for reader automation. Password authentication can be legitimate for administrator-only user/application inventory GETs; applications cannot receive Backup Administrator.')
     } elseif ($null -eq $m -or (Get-VbrIdentityReviewRawField $m 'Items') -isnot [array]) {
         $lines.Add('- Inventory: **Not collected** (administrator permission, API revision, or collection may be unavailable).')

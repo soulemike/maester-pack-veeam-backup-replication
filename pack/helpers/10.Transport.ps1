@@ -149,7 +149,8 @@ function Set-VbrToken {
 function Renew-VbrToken {
     param($Session, [System.Threading.CancellationToken] $CancellationToken)
     $Session.AccessMode = 'Unvalidated'; $Session.AccessValidation = 'Unavailable'
-    $Session.AccessValidatedAt = $null
+    $Session.AccessValidatedAt = $null; $Session.RoleValidation = 'Unavailable'
+    $Session.RoleSource = $null; $Session.AssignedRoles = @(); $Session.MatchedIdentityId = $null
     $Session.AccessGeneration = [guid]::NewGuid().ToString()
     $Session.AdminOperationAccess = @{}
     $Session.AdminOperationValidatedAt = @{}
@@ -162,56 +163,155 @@ function Renew-VbrToken {
     }
 }
 
+function Get-VbrConnectionInventory {
+    # Fixed private read: never use the public request gate, cache, or renewal path.
+    param($Session, [System.Threading.CancellationToken]$CancellationToken)
+    $operation = if ($Session.AuthenticationMethod -eq 'Application') { 'ViewAllApplications' } else { 'ViewAllUsers' }
+    $path = if ($operation -eq 'ViewAllApplications') { '/api/v1/security/applications' } else { '/api/v1/security/users' }
+    $revision = if ($operation -eq 'ViewAllApplications') { '1.3-rev3' } else { '1.3-rev2' }
+    $definition = $script:VbrOperations[$operation]; $adapters = $script:VbrAdapterCommands[$operation]
+    if (-not $definition -or -not $adapters -or $definition.Method -cne 'GET' -or $definition.Path -cne $path -or
+        $definition.Revision -cne $revision -or $definition.Adapter -cne 'SkipLimit' -or
+        $definition.RequestAdapter -cne 'SkipLimit' -or $definition.IdentityField -cne 'id' -or
+        $definition.MaximumRecords -ne 1000 -or -not $definition.Paged) { throw 'VBR.InvalidEndpointCatalog' }
+    $items = [collections.generic.List[object]]::new()
+    $ids = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $progress = [collections.generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $state = $null; $total = -1; $bytes = 0; $complete = $false
+    for ($page = 0; $page -lt 6; $page++) {
+        $CancellationToken.ThrowIfCancellationRequested()
+        $parameters = & $adapters.Request @{} $state
+        if ($parameters.limit -ne 200 -or $parameters.skip -ne $(if ($null -eq $state) { 0 } else { $state })) { throw 'VBR.InvalidPagination' }
+        $uri = Resolve-VbrOperationUri $Session $definition $parameters
+        $reply = Invoke-VbrHttp $Session $uri GET $null $CancellationToken 4194304 $revision
+        if ($reply.Status -in @(403,404)) {
+            if ($page -gt 0) { throw 'VBR.AccessValidationFailed' }
+            return [pscustomobject]@{ Status=$reply.Status; Operation=$operation }
+        }
+        if ($reply.Status -ne 200) { throw 'VBR.AccessValidationFailed' }
+        try {
+            $bytes += $reply.Bytes.Length
+            if ($bytes -gt 33554432) { throw 'VBR.CollectionLimit' }
+            $payload = ConvertFrom-VbrJson ([Text.Encoding]::UTF8.GetString($reply.Bytes))
+            $converted = & $adapters.Response $payload $definition $state
+            if (@($converted.Data).Count -gt 200) { throw 'VBR.InvalidPagination' }
+            if ($converted.Done -isnot [bool] -or $converted.Total -isnot [ValueType] -or
+                $converted.Total -is [bool] -or $converted.Total -lt 0 -or $converted.Total % 1 -ne 0 -or
+                ($total -ge 0 -and $total -ne $converted.Total)) { throw 'VBR.InvalidPagination' }
+            $total = $converted.Total
+            foreach ($item in $converted.Data) {
+                $id = if (Test-VbrGuid $item.id) { ([guid]$item.id).ToString('D') } else { [string]$item.id }
+                if (-not $id -or -not $ids.Add($id)) { throw 'VBR.DuplicateIdentity' }
+                if ($items.Count -lt 1000) { $items.Add($item) }
+            }
+            $complete = $converted.Done
+            if ($complete -or $total -gt 1000) { break }
+            $next = ConvertTo-Json -InputObject $converted.NextState -Depth 8 -Compress
+            if ($null -eq $converted.NextState -or $next.Length -gt 1024 -or -not $progress.Add($next)) { throw 'VBR.NonProgressingPagination' }
+            $state = $converted.NextState
+        } finally { if ($reply.Bytes) { [Array]::Clear($reply.Bytes, 0, $reply.Bytes.Length) } }
+    }
+    if (-not $complete -or $total -gt 1000) { return [pscustomobject]@{ Status=200; Operation=$operation; Complete=$false } }
+    $kind = if ($operation -eq 'ViewAllUsers') { 'Users' } else { 'Applications' }
+    $review = Test-VbrIdentityInventory -Items $items.ToArray() -Kind $kind -AcquiredAt ([DateTimeOffset]::UtcNow)
+    $matches = [collections.generic.List[object]]::new()
+    for ($index = 0; $index -lt $items.Count; $index++) {
+        $raw = $items[$index]
+        $candidate = if ($kind -eq 'Users') {
+            $raw.type -cnotin @('InternalGroup','ExternalGroup') -and $raw.name -is [string] -and
+                [StringComparer]::OrdinalIgnoreCase.Equals($raw.name, $Session.Principal)
+        } else {
+            $raw.clientId -is [string] -and [StringComparer]::Ordinal.Equals($raw.clientId, $Session.Principal)
+        }
+        if ($candidate) { $matches.Add($review.Measured.Items[$index]) }
+    }
+    $match = $null
+    if ($matches.Count -eq 1 -and -not $matches[0].Invalid -and -not $matches[0].Duplicate) { $match = $matches[0] }
+    return [pscustomobject]@{ Status=200; Operation=$operation; Complete=$true; Match=$match }
+}
+
 function Update-VbrAccessValidation {
-    # A capability probe is deliberately not an assertion about the account's Veeam role.
-    # Use the fixed catalog path/revision and the bounded transport; never inspect error bodies.
+    # Identity-inventory GET access is a capability category, not proof of effective administrator role.
     param($Session, [System.Threading.CancellationToken] $CancellationToken)
     $Session.AccessMode = 'Unvalidated'; $Session.AccessValidation = 'Unavailable'
-    $Session.AccessValidatedAt = $null
+    $Session.AccessValidatedAt = $null; $Session.RoleValidation = 'Unavailable'
+    $Session.RoleSource = $null; $Session.AssignedRoles = @(); $Session.MatchedIdentityId = $null
     $Session.AccessGeneration = [guid]::NewGuid().ToString()
     $Session.AdminOperationAccess = @{}
     $Session.AdminOperationValidatedAt = @{}
     $Session.SupportsApiRevision3 = ($Session.ApiRevision -eq '1.3-rev3')
     Clear-VbrCache
     if ($Session.Profile -eq 'OperationalReader') {
+        if (Test-VbrGuid $Session.ServerIdentity) { throw 'VBR.ServerIdentityUnconfirmed' }
         $Session.AccessMode = 'OperationalReader'; $Session.AccessValidation = 'ExplicitReaderRestriction'
         return
     }
-    $definition = $script:VbrOperations['GetServerInfo']
-    if (-not $definition -or $definition.Method -cne 'GET' -or $definition.Path -cne '/api/v1/serverInfo' -or
-        $definition.Revision -cne '1.3-rev2') { throw 'VBR.InvalidEndpointCatalog' }
-    $reply = Invoke-VbrHttp $Session (Resolve-VbrOperationUri $Session $definition @{}) GET $null $CancellationToken 4194304 $definition.Revision
-    if ($reply.Status -eq 403) {
-        if ($Session.Profile -eq 'ComprehensiveAdministrator') { throw 'VBR.PermissionDenied' }
-        $Session.AccessMode = 'OperationalReader'; $Session.AccessValidation = 'ServerInfoReadDenied'
-        $Session.AccessValidatedAt = [DateTimeOffset]::UtcNow
-        $Session.AdminOperationAccess.GetServerInfo = 'ReadDenied'
-        $Session.AdminOperationValidatedAt.GetServerInfo = $Session.AccessValidatedAt
-        return
-    }
-    if ($reply.Status -ne 200) { throw 'VBR.AccessValidationFailed' }
     try {
-        $info = ConvertFrom-VbrJson ([Text.Encoding]::UTF8.GetString($reply.Bytes))
-        $null = ConvertFrom-VbrSingleton $info $definition 0
-        if (-not (Test-VbrGuid $info.vbrId)) { throw 'VBR.MissingServerIdentity' }
-        $identity = ([guid]$info.vbrId).ToString('D')
-        if ((Test-VbrGuid $Session.ServerIdentity) -and $Session.ServerIdentity -ine $identity) { throw 'VBR.ServerIdentityChanged' }
-        $build = $null
-        if ($info.buildVersion -isnot [string] -or -not [version]::TryParse($info.buildVersion, [ref]$build)) { throw 'VBR.InvalidServerBuild' }
-        $Session.ServerIdentity = $identity
-        if (Test-VbrSafeServerName $info.name) { $Session.ServerName = $info.name }
-        if ($build -ge [version]'13.2.0.193') { $Session.SupportsApiRevision3 = $true }
-        $Session.AccessMode = 'ComprehensiveAdministrator'; $Session.AccessValidation = 'ServerInfoReadValidated'
+        $inventory = Get-VbrConnectionInventory $Session $CancellationToken
+        $Session.RoleSource = $inventory.Operation
+        if ($inventory.Status -in @(403,404)) {
+            if ($Session.Profile -eq 'ComprehensiveAdministrator') { throw 'VBR.PermissionDenied' }
+            $Session.AccessMode = 'OperationalReader'
+            $Session.AccessValidation = if ($inventory.Status -eq 403) { 'IdentityInventoryDenied' } else { 'IdentityInventoryUnavailable' }
+            $Session.RoleValidation = 'AssumedReader'
+            $Session.AdminOperationAccess[$inventory.Operation] = if ($inventory.Status -eq 403) { 'ReadDenied' } else { 'ReadUnavailable' }
+            $Session.AdminOperationValidatedAt[$inventory.Operation] = [DateTimeOffset]::UtcNow
+        } else {
+            $Session.AccessMode = 'ComprehensiveAdministrator'; $Session.AccessValidation = 'IdentityInventoryReadValidated'
+            $Session.AdminOperationAccess[$inventory.Operation] = 'ReadValidated'
+            $Session.AdminOperationValidatedAt[$inventory.Operation] = [DateTimeOffset]::UtcNow
+            $Session.RoleValidation = if ($inventory.Complete) { 'Unavailable' } else { 'InventoryIncomplete' }
+            if ($inventory.Match) {
+                $Session.MatchedIdentityId = $inventory.Match.Id
+                $Session.AssignedRoles = @($inventory.Match.Roles | ForEach-Object { [pscustomobject]@{ Id=$_.Id; Name=$_.Name } })
+                $Session.RoleValidation = 'DirectAssignmentMatched'
+            }
+        }
         $Session.AccessValidatedAt = [DateTimeOffset]::UtcNow
-        $Session.AdminOperationAccess.GetServerInfo = 'ReadValidated'
-        $Session.AdminOperationValidatedAt.GetServerInfo = $Session.AccessValidatedAt
-    } finally { if ($reply.Bytes) { [Array]::Clear($reply.Bytes, 0, $reply.Bytes.Length) } }
+        # A first-time assumed reader does not need another administrator-only probe.
+        # A previously recorded installation ID must still be confirmed on renewal.
+        if ($inventory.Status -in @(403,404) -and -not (Test-VbrGuid $Session.ServerIdentity)) { return }
+        $definition = $script:VbrOperations['GetServerInfo']
+        if (-not $definition -or $definition.Method -cne 'GET' -or $definition.Path -cne '/api/v1/serverInfo' -or
+            $definition.Revision -cne '1.3-rev2') { throw 'VBR.InvalidEndpointCatalog' }
+        $reply = Invoke-VbrHttp $Session (Resolve-VbrOperationUri $Session $definition @{}) GET $null $CancellationToken 4194304 $definition.Revision
+        if ($reply.Status -in @(403,404)) {
+            $Session.AdminOperationAccess.GetServerInfo = if ($reply.Status -eq 403) { 'ReadDenied' } else { 'ReadUnavailable' }
+            $Session.AdminOperationValidatedAt.GetServerInfo = [DateTimeOffset]::UtcNow
+            if (Test-VbrGuid $Session.ServerIdentity) { throw 'VBR.ServerIdentityUnconfirmed' }
+            return
+        }
+        if ($reply.Status -ne 200) { throw 'VBR.AccessValidationFailed' }
+        try {
+            $info = ConvertFrom-VbrJson ([Text.Encoding]::UTF8.GetString($reply.Bytes))
+            $null = ConvertFrom-VbrSingleton $info $definition 0
+            if (-not (Test-VbrGuid $info.vbrId)) { throw 'VBR.MissingServerIdentity' }
+            $identity = ([guid]$info.vbrId).ToString('D')
+            if ((Test-VbrGuid $Session.ServerIdentity) -and $Session.ServerIdentity -ine $identity) { throw 'VBR.ServerIdentityChanged' }
+            $build = $null
+            if ($info.buildVersion -isnot [string] -or -not [version]::TryParse($info.buildVersion, [ref]$build)) { throw 'VBR.InvalidServerBuild' }
+            $Session.ServerIdentity = $identity
+            if (Test-VbrSafeServerName $info.name) { $Session.ServerName = $info.name }
+            if ($build -ge [version]'13.2.0.193') { $Session.SupportsApiRevision3 = $true }
+            $Session.AdminOperationAccess.GetServerInfo = 'ReadValidated'
+            $Session.AdminOperationValidatedAt.GetServerInfo = [DateTimeOffset]::UtcNow
+        } finally { if ($reply.Bytes) { [Array]::Clear($reply.Bytes, 0, $reply.Bytes.Length) } }
+    } catch {
+        $Session.AccessMode = 'Unvalidated'; $Session.AccessValidation = 'Unavailable'
+        $Session.AccessValidatedAt = $null; $Session.RoleValidation = 'Unavailable'
+        $Session.RoleSource = $null; $Session.AssignedRoles = @(); $Session.MatchedIdentityId = $null
+        $Session.AdminOperationAccess = @{}; $Session.AdminOperationValidatedAt = @{}
+        Clear-VbrCache
+        if ($script:VbrSession -and $script:VbrSession.Generation -eq $Session.Generation) { Set-VbrMaesterState }
+        throw
+    }
 }
 
 function Update-VbrConnection {
     [CmdletBinding()]
     param()
     if (-not $script:VbrSession) { throw 'VBR.NotConnected' }
+    if ($script:VbrSession.Busy) { throw 'VBR.ConcurrentRequestUnsupported' }
     $deadline = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(30))
     try {
         $session = $script:VbrSession
@@ -224,7 +324,8 @@ function Update-VbrConnection {
     }
     catch {
         $script:VbrSession.AccessMode = 'Unvalidated'; $script:VbrSession.AccessValidation = 'Unavailable'
-        $script:VbrSession.AccessValidatedAt = $null
+        $script:VbrSession.AccessValidatedAt = $null; $script:VbrSession.RoleValidation = 'Unavailable'
+        $script:VbrSession.RoleSource = $null; $script:VbrSession.AssignedRoles = @(); $script:VbrSession.MatchedIdentityId = $null
         $script:VbrSession.AdminOperationAccess = @{}; $script:VbrSession.AdminOperationValidatedAt = @{}
         Clear-VbrCache; Set-VbrMaesterState; throw 'VBR.RenewalFailed'
     }
@@ -281,7 +382,7 @@ function Invoke-VbrRestRequest {
     if (-not $adapters) { throw 'VBR.UnregisteredAdapter' }
     if ($session.AccessMode -ceq 'Unvalidated') { throw 'VBR.AccessValidationFailed' }
     if ($definition.AdminOnly -and -not ($session.AccessMode -ceq 'ComprehensiveAdministrator' -or
-        ($session.AccessMode -ceq 'OperationalReader' -and $session.AccessValidation -ceq 'ServerInfoReadDenied' -and $session.Profile -ceq 'Auto'))) { throw 'VBR.AdminProfileRequired' }
+        ($session.AccessMode -ceq 'OperationalReader' -and $session.AccessValidation -cin @('IdentityInventoryDenied','IdentityInventoryUnavailable') -and $session.Profile -ceq 'Auto'))) { throw 'VBR.AdminProfileRequired' }
     if ($definition.Revision -ceq '1.3-rev3' -and ($session.SupportsApiRevision3 -isnot [bool] -or $session.SupportsApiRevision3 -ne $true)) { throw 'VBR.ApiRevisionUnsupported' }
     if ($session.Busy) { throw 'VBR.ConcurrentRequestUnsupported' }
     $session.Busy = $true

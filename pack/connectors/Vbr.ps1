@@ -33,6 +33,7 @@ function Connect-VbrRest {
     $label = if ($hostName.Contains(':')) { "[$hostName]:$($Server.Port)" } else { "${hostName}:$($Server.Port)" }
     $session = @{ Origin = $Server; Client = $client; Principal = $Credential.UserName; Profile = $Profile
         AccessMode = 'Unvalidated'; AccessValidation = 'Unavailable'; RoleValidation = 'Unavailable'; AccessValidatedAt = $null
+        RoleSource = $null; MatchedIdentityId = $null; AssignedRoles = @()
         AccessGeneration = [guid]::NewGuid().ToString(); AdminOperationAccess = @{}; AdminOperationValidatedAt = @{}
         AuthenticationMethod = $AuthenticationMethod; ApiRevision = $ApiRevision; SupportsApiRevision3 = ($ApiRevision -eq '1.3-rev3')
         ApplicationCredential = $null; ConnectedAt = [DateTimeOffset]::UtcNow
@@ -65,8 +66,8 @@ function Connect-VbrRest {
         if ($session.AccessMode -eq 'OperationalReader') {
             $null = Invoke-VbrRestRequest -OperationId GetAllJobs -TimeoutSeconds 30 -CancellationToken $deadline.Token
         }
-        if ($session.AccessValidation -ceq 'ServerInfoReadValidated') {
-            Write-Warning 'Server information read access validated; this identity may have writable Veeam permissions. The pack only reads evidence and cannot verify its effective Veeam role.'
+        if ($session.AccessValidation -ceq 'IdentityInventoryReadValidated') {
+            Write-Warning 'Identity inventory read access validated; this identity may have writable Veeam permissions. Direct assignments, if matched, do not verify effective roles or inherited group membership. The pack only reads evidence.'
         }
         Set-VbrMaesterState
     } catch {
@@ -96,7 +97,15 @@ function Set-VbrMaesterState {
     $session = $script:VbrSession
     $shortLabel = $session.EndpointLabel
     if ($shortLabel.Length -gt 100) { $shortLabel = $shortLabel.Substring(0, 100) }
-    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.AccessMode)/$($session.ApiRevision)/$($session.TransportSecurity) | $($session.AccessValidation); role unverified"
+    $roleSummary = 'role unknown; effective role unverified'
+    if ($session.RoleValidation -ceq 'AssumedReader') { $roleSummary = 'assumed reader (not verified Backup Viewer); effective role unverified' }
+    elseif ($session.RoleValidation -ceq 'DirectAssignmentMatched') {
+        $names = @(Copy-VbrDirectAssignedRoles $session.AssignedRoles | ForEach-Object { $_.Name })
+        $summary = $names -join ', '
+        if ($summary.Length -gt 120) { $summary = $summary.Substring(0, 120) + '…' }
+        $roleSummary = "direct assigned roles: $summary; effective role unverified"
+    }
+    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.AccessMode)/$($session.ApiRevision)/$($session.TransportSecurity) | $($session.AccessValidation); $roleSummary"
     Set-MtConnectionState -Service VBR.RestApi -Value @{
         Handle = $script:VbrSession.Generation; ExpiresOn = $script:VbrSession.ExpiresOn.UtcDateTime; Assess = $entryPoint
         TransportSecurity = $script:VbrSession.TransportSecurity
@@ -104,7 +113,9 @@ function Set-VbrMaesterState {
         VbrId = $(if (Test-VbrGuid $session.ServerIdentity) { $session.ServerIdentity } else { $null })
         AuthenticationMethod = $session.AuthenticationMethod; Profile = $session.Profile; ApiRevision = $session.ApiRevision
         AccessMode = $session.AccessMode; AccessValidation = $session.AccessValidation
-        RoleValidation = $session.RoleValidation; AccessValidatedAt = $session.AccessValidatedAt
+        RoleValidation = $session.RoleValidation; RoleSource = $session.RoleSource
+        MatchedIdentityId = $session.MatchedIdentityId; AssignedRoles = (Copy-VbrDirectAssignedRoles $session.AssignedRoles)
+        AccessValidatedAt = $session.AccessValidatedAt
         AdminOperationAccess = $(if ($session.AdminOperationAccess -is [collections.IDictionary]) { @{} + $session.AdminOperationAccess } else { @{} })
         AdminOperationValidatedAt = $(if ($session.AdminOperationValidatedAt -is [collections.IDictionary]) { @{} + $session.AdminOperationValidatedAt } else { @{} })
         ConnectedAt = $session.ConnectedAt

@@ -135,26 +135,52 @@ variable for the first run.
 ## VBR identity
 
 Use an approved, dedicated identity. The default `Profile = 'Auto'` validates
-`GET /api/v1/serverInfo` after authentication. Success proves access to that
-endpoint only; 403 records denied access and checks jobs visibility instead.
-Other probe failures fail the connection rather than assume permissions.
+the same identity inventories used by 4030/4031 after authentication: password
+connections read `/api/v1/security/users`; application connections read
+`/api/v1/security/applications`. A denied or unavailable endpoint (403/404)
+records **assumed reader** and checks jobs visibility instead. Authentication,
+transport and malformed-response failures fail the connection rather than being
+mislabelled reader access.
 Each administrator-only assessment GET validates its own access, so a Security
-Administrator is not excluded from analyzer evidence merely because serverInfo
+Administrator is not excluded from analyzer evidence merely because identity inventory
 was denied. Denied administrator evidence Investigates; unexpected collection
 failures remain errors. No roles or credentials are changed.
 
 VBR's documented REST API has no current-effective-role endpoint. Connection
-details therefore record validated read capabilities and their time, with the
-actual role explicitly **unverified**. User/group inventories do not resolve
-inherited membership, and JWT claims are not decoded to guess roles. See the
+details record **directly assigned roles** when a complete inventory contains one
+unambiguous matching user or application, plus the discovery source and time.
+User names are matched case-insensitively without converting a UPN into a
+DOMAIN\user name; application client IDs are matched exactly. Group records are
+not treated as users. Missing, ambiguous or malformed matches leave roles unknown.
+Inventories larger than 1,000 records or requiring more than six pages establish
+read access but leave role discovery incomplete. Whole inventories are not retained
+in connection details. The effective role remains **unverified**: inherited group
+membership is not resolved, and JWT claims are not decoded. See the
 [Veeam REST authorization reference](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/SectionOverview/index.html).
+The inventory contracts are documented under
+[Users and Roles](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/Users-and-Roles/index.html)
+and [Applications](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/Applications/index.html).
+
+The connection summary displays discovered direct-role names or **assumed reader**.
+Control 4032 records the discovery source and limits alongside authentication,
+endpoint and transport details; it remains an informational Investigate review.
 
 For compatibility, `Profile = 'OperationalReader'` explicitly restricts
 collection: it sends no administrator-only probe or assessment requests.
-`Profile = 'ComprehensiveAdministrator'` requires a successful serverInfo probe.
+`Profile = 'ComprehensiveAdministrator'` requires identity-inventory read access.
 `AllowAdministrator` is deprecated and no longer required. Auto mode sends an
 administrator-only probe even for readers, which may appear as a 403 in audit
-logs; use explicit OperationalReader if those requests are prohibited.
+logs; successful discovery reads user/application inventory during connection
+and renewal. Use explicit OperationalReader if those requests are prohibited.
+ServerInfo is used separately for server ID/build, not role classification.
+Once a server GUID is recorded, renewal must confirm that same GUID; losing
+access to this verification fails closed rather than retaining stale identity.
+
+Application-role discovery will normally be unavailable to the application
+itself: Veeam documents the applications inventory as Backup Administrator-only,
+and applications cannot receive that role. Such connections are explicitly
+**assumed reader**, not verified Backup Viewer. A separate authorized administrator
+connection can still collect application roles in 4031.
 
 Backup Administrator remains a writable Veeam role, not a Windows or Azure
 administrator role. Obtain approval for the identity, restrict network sources,
