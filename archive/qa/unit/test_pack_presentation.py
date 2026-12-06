@@ -16,6 +16,15 @@ def active_example_lines(example):
                      if not line.lstrip().startswith('#'))
 
 
+def normalize_readme_presentation(text):
+    """Ignore only the known banner/demo blocks and repository-relative paths."""
+    text = text.replace('(pack/docs/', '(docs/')
+    text = text.replace('(pack/assets/', '(assets/')
+    text = re.sub(r'(?m)^!\[[^\]\n]*\]\(assets/banner\.png\)\n\n', '', text)
+    text = re.sub(r'(?m)^(?:## Demo Recording\n\n)?!\[Demo\]\(\./mp\.vbr\.gif\)\n\n', '', text)
+    return text
+
+
 class PackPresentationTests(unittest.TestCase):
     def test_manifest_registers_a_supported_banner(self):
         manifest = json.loads((PACK / 'maester-pack.json').read_text())
@@ -27,10 +36,21 @@ class PackPresentationTests(unittest.TestCase):
 
     def test_readmes_match_except_demo_and_relative_links(self):
         root = (ROOT / 'README.md').read_text()
-        normalized = root.replace('![Demo](./mp.vbr.gif)\n\n', '')
-        normalized = normalized.replace('(pack/docs/', '(docs/')
-        normalized = normalized.replace('(pack/assets/', '(assets/')
-        self.assertEqual(normalized, (PACK / 'README.md').read_text())
+        pack = (PACK / 'README.md').read_text()
+        self.assertEqual(normalize_readme_presentation(root), normalize_readme_presentation(pack))
+
+    def test_readme_comparison_allows_optional_banner_and_separate_demo_section(self):
+        content = '# Checks\n\n## Quickstart\n\nInstall and run.\n\n'
+        root = content + '## Demo Recording\n\n![Demo](./mp.vbr.gif)\n\n[Setup](pack/docs/setup.md)\n'
+        pack = content.replace('# Checks\n\n', '# Checks\n\n![Banner](assets/banner.png)\n\n') + '[Setup](docs/setup.md)\n'
+        self.assertEqual(normalize_readme_presentation(root), normalize_readme_presentation(pack))
+
+    def test_readme_comparison_still_detects_content_and_unrelated_image_drift(self):
+        content = '# Checks\n\n## Quickstart\n\nInstall and run.\n'
+        self.assertNotEqual(normalize_readme_presentation(content),
+                            normalize_readme_presentation(content.replace('Install and run.', 'Different instructions.')))
+        self.assertNotEqual(normalize_readme_presentation(content),
+                            normalize_readme_presentation(content + '\n![Screenshot](assets/other.png)\n'))
 
     def test_primary_connection_examples_explain_target_server(self):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
