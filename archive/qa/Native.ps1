@@ -41,7 +41,7 @@ function Invoke-VbrNativeValidation {
             $server = [VbrConnectionTestServer]::new($tls)
             $credential = [pscredential]::new('synthetic-reader',(ConvertTo-SecureString 'SYNTHETIC_PASSWORD' -AsPlainText -Force))
             $scheme = if ($tls) { 'https' } else { 'http' }
-            $settings = @{ Server = $scheme+'://127.0.0.1:'+$server.Port; Credential = $credential }
+            $settings = @{ Server = $scheme+'://127.0.0.1:'+$server.Port; Credential = $credential; Profile = 'OperationalReader' }
             if ($tls) { $settings.SkipCertificateCheck = $true } else { $settings.AllowHttp = $true }
             try {
                 Connect-Maester -Service VBR.RestApi -ServiceSetting $settings -WarningAction SilentlyContinue | Out-Null
@@ -49,7 +49,7 @@ function Invoke-VbrNativeValidation {
                 $expectedSecurity = if ($tls) { 'CertificateUnverified' } else { 'Plaintext' }
                 if (-not $description -or $description.TransportSecurity -cne $expectedSecurity) { throw 'Native transport switch forwarding failed.' }
                 & $module { Update-VbrConnection; Disconnect-VbrRest }
-                if ($server.Requests.Count -ne 4) { throw 'Native connector lifecycle did not complete.' }
+                if ($server.Requests.Count -ne 5) { throw 'Native connector lifecycle did not complete.' }
             } finally { & $module { Disconnect-VbrRest }; $server.Dispose() }
         }
         $server = [VbrConnectionTestServer]::new($false)
@@ -64,13 +64,13 @@ function Invoke-VbrNativeValidation {
             $appDescription = & $module { Get-VbrConnectionDescription }
             if($appDescription.AuthenticationMethod -cne 'Application' -or $appDescription.ApiRevision -cne '1.3-rev3'){throw 'Native application-authentication parameters were not forwarded.'}
             & $module { Update-VbrConnection; Disconnect-VbrRest }
-            if(($appServer.AuthorizationSchemes -join ',') -cne 'Basic,Bearer,Basic,Bearer' -or ($appServer.ApiRevisions -join ',') -cne '1.3-rev3,1.3-rev2,1.3-rev3,1.3-rev3' -or @($appServer.TokenBodies|Where-Object {$_ -cne 'grant_type=client_credentials'}).Count){throw 'Native application token lifecycle used a wrong grant or revision.'}
+            if(($appServer.AuthorizationSchemes[0..5] -join ',') -cne 'Basic,Bearer,Bearer,Basic,Bearer,Bearer' -or ($appServer.ApiRevisions[0..5] -join ',') -cne '1.3-rev3,1.3-rev2,1.3-rev2,1.3-rev3,1.3-rev2,1.3-rev2' -or @($appServer.TokenBodies|Where-Object {$_ -cne 'grant_type=client_credentials'}).Count){throw 'Native application token lifecycle used a wrong grant or revision.'}
         } finally { & $module { Disconnect-VbrRest }; $appServer.Dispose(); $appCredential.Password.Dispose() }
         & $module {
             Initialize-VbrCatalog
             $script:handler = [VbrMockHttpHandler]::new()
             $script:VbrSession = @{ Origin = [uri]'https://vbr.example.net:9419'; Client = [Net.Http.HttpClient]::new($script:handler)
-                Principal = 'synthetic-account'; Profile = 'ComprehensiveAdministrator'; Generation = [guid]::NewGuid().ToString()
+                Principal = 'synthetic-account'; Profile = 'ComprehensiveAdministrator'; AccessMode = 'ComprehensiveAdministrator'; Generation = [guid]::NewGuid().ToString()
                 ServerIdentity = 'synthetic-server'; AccessToken = 'SENTINEL_ACCESS'; RefreshToken = 'SENTINEL_REFRESH'
                 ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1); Busy = $false
                 AuthenticationMethod='Password';ApiRevision='1.3-rev2';SupportsApiRevision3=$true;ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419';ConnectedAt=[DateTimeOffset]::UtcNow;TransportSecurity='Verified' }
@@ -93,9 +93,9 @@ function Invoke-VbrNativeValidation {
         if (($defaultFail.Tests | Where-Object Id -EQ 'MP.VBR.1001').Result -ne 'Failed') { throw 'Native 1001 default did not reject the preceding build.' }
         & $module { $script:handler.Enqueue(200,'{"isEnabled":false}') }
         $fail = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
-        & $module { $script:VbrSession.Profile = 'OperationalReader' }
+        & $module { $script:VbrSession.Profile = 'OperationalReader'; $script:VbrSession.AccessMode = 'OperationalReader' }
         $investigate = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
-        & $module { $script:VbrSession.Profile = 'ComprehensiveAdministrator'; $script:handler.Enqueue(403,'SENTINEL_PASSWORD') }
+        & $module { $script:VbrSession.Profile = 'ComprehensiveAdministrator'; $script:VbrSession.AccessMode = 'ComprehensiveAdministrator'; $script:handler.Enqueue(403,'SENTINEL_PASSWORD') }
         $errorResult = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{}
         $notRun = Invoke-Maester @invoke -TestId MP.VBR.2001 -Config @{} -DryRun
         Clear-MtConnectionState -Service VBR.RestApi
@@ -162,7 +162,7 @@ function Invoke-VbrNativeValidation {
                     $script:qaEvidenceOperations = $null
                     function script:Get-VbrAssessmentEvidence {
                         param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
-                        if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.Profile -ne 'ComprehensiveAdministrator'){throw 'VBR.AdminProfileRequired'}
+                        if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.AccessMode -ne 'ComprehensiveAdministrator' -and $script:VbrSession.AccessValidation -ne 'ServerInfoReadDenied'){throw 'VBR.AdminProfileRequired'}
                         if($null -ne $script:qaEvidenceOperations){$script:qaEvidenceOperations.Add($OperationId)}
                         if($script:qaScenario.PSObject.Properties['JobsById']){
                             $data = switch($OperationId){
@@ -435,7 +435,7 @@ function Invoke-VbrNativeValidation {
         $minimumCase.Operations.GetJob.storage.advancedSettings.storageData.encryption.isEnabled=$false
         $minimumCase.Operations.GetBackupObjects=@([pscustomobject]@{id=$minimumCase.ObjectId;name='Synthetic object'})
         & $module {param($case)$script:qaScenario=$case;Set-VbrMaesterState} $minimumCase
-        & $module {$script:VbrSession.Profile='OperationalReader';Set-VbrMaesterState}
+        & $module {$script:VbrSession.Profile='OperationalReader';$script:VbrSession.AccessMode='OperationalReader';$script:VbrSession.AccessValidation='ExplicitReaderRestriction';Set-VbrMaesterState}
         $minimumFolder=Join-Path $run 'minimum-reader-preview'
         $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
         $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
@@ -443,10 +443,15 @@ function Invoke-VbrNativeValidation {
         foreach($id in @('4030','4031','4032')){$expectedMinimum[$id]='Investigate'}
         foreach($id in $alwaysSkipped){$expectedMinimum[$id]='Skipped'}
         if($minimumRows.Count -ne $allControlIds.Count){throw 'Native no-config run omitted controls'}
+        $noticePermissions=Get-Content -LiteralPath (Join-Path $Bundle 'catalog/permissions.json') -Raw|ConvertFrom-Json
         foreach($row in $minimumRows){
             $key=$row.Id.Substring('MP.VBR.'.Length)
             $expected=if($expectedMinimum.ContainsKey($key)){$expectedMinimum[$key]}else{'Investigate'}
             if($row.Result -cne $expected){throw "Native default All assessment mismatch: $($row.Id) $($row.Result) expected $expected"}
+            $permission=@($noticePermissions.Tests|Where-Object TestId -CEQ $row.Id)
+            $requiresAdministrator=$permission.Count -eq 1 -and $permission[0].Profile -ceq 'ComprehensiveAdministrator' -and $permission[0].Operations.Count -gt 0
+            $hasNotice=[string]$row.ResultDetail.TestResult -match '^\s*> \*\*⚠ Administrator permissions required'
+            if($hasNotice -ne $requiresAdministrator){throw "Native reader permission notice mismatch: $($row.Id)"}
         }
         $explicit=Invoke-MtTest -Id MP.VBR.2010 -Config @{GlobalSettings=@{'VBR.ScopeMode'='Explicit'}}
         if($explicit.Result -cne 'Investigate'){throw 'Native Explicit mode without job IDs did not remain Investigate'}

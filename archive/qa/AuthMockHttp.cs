@@ -27,6 +27,9 @@ public sealed class VbrAuthMockHttpHandler : HttpMessageHandler {
         replies.Enqueue((status, body));
     }
 
+    // Exercise the transport's response-size preflight without allocating a multi-MB fixture.
+    public void EnqueueOversizeResponse() => Enqueue(200, "SYNTHETIC_OVERSIZE_RESPONSE");
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
         token.ThrowIfCancellationRequested();
         if (replies.Count == 0) throw new InvalidOperationException("Synthetic response queue exhausted");
@@ -41,9 +44,11 @@ public sealed class VbrAuthMockHttpHandler : HttpMessageHandler {
             Body = body
         });
         var reply = replies.Dequeue();
-        return Task.FromResult(new HttpResponseMessage((HttpStatusCode)reply.Status) {
+        var response = new HttpResponseMessage((HttpStatusCode)reply.Status) {
             Content = new StringContent(reply.Body, Encoding.UTF8, "application/json")
-        });
+        };
+        if (reply.Body == "SYNTHETIC_OVERSIZE_RESPONSE") response.Content.Headers.ContentLength = 4194305;
+        return Task.FromResult(response);
     }
 
     protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }

@@ -1,6 +1,6 @@
 ## What this checks
 
-- Scope: The latest Veeam Security & Compliance Analyzer run metadata reported by VBR. Assessment requires the administrator profile and explicit opt-in.
+- Scope: The latest Veeam Security & Compliance Analyzer run metadata reported by VBR. Assessment requires authorized read access to analyzer metadata, validated independently of serverInfo access.
 - Observed evidence: Source is **Veeam-reported — not OS-instance validated.** `LastRun` must provide a source ID, source type `SecurityComplianceAnalyzer`, creation and stopped timestamps, result, and typed cancellation state. Timestamps must include an explicit offset; the stopped time must not precede creation or be in the future.
 - Requirement/default: The reported run is healthy and no older than `VBR.MaximumSecurityAnalyzerAgeHours` (default **48 hours**). This age limit is site policy, not a Veeam standard.
 - Result:

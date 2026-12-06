@@ -59,7 +59,7 @@ try {
     const multipleCards = (test.ResultDetail.TestResult.match(/^### (?:✅ Passed|❌ Failed|🔎 Investigate)/gm) || []).length > 1;
     if (multipleCards && !hasComparison) throw new Error(`${test.Id}: multi-item finding did not use a comparison table`);
     if (test.Id === 'MP.VBR.2003' || (test.Id === 'MP.VBR.2012' && !hasComparison)) {
-      const administratorBlocked = test.Result === 'Investigate' && /Administrator profile is required; no request was sent\./.test(test.ResultDetail.TestResult);
+      const administratorBlocked = test.Result === 'Investigate' && /Administrator permissions required/.test(test.ResultDetail.TestResult);
       if (await tables.count() < (administratorBlocked ? 1 : 2)) throw new Error(`${test.Id}: missing current/required weekday grids`);
       for (const table of await tables.all()) {
         if ((await table.locator('thead th').allTextContents()).join(',') !== 'Mo,Tu,We,Th,Fr,Sa,Su') throw new Error(`${test.Id}: ambiguous weekday headings`);
@@ -103,6 +103,12 @@ try {
     if (!await links.count() || !await links.first().isVisible()) throw new Error(`${test.Id}: Veeam reference not visible in Finding tab`);
     const finding = markdown.first();
     const text = await finding.innerText();
+    if (test.ResultDetail.TestResult.trimStart().startsWith('> **⚠ Administrator permissions required')) {
+      const notice = finding.locator('blockquote').filter({ hasText: 'Administrator permissions required' });
+      if (test.Result !== 'Investigate' || await notice.count() !== 1 || !await notice.isVisible()) throw new Error(`${test.Id}: reader administrator notice is not visible`);
+      const noticeText = await notice.innerText();
+      if (!(noticeText.includes('OperationalReader') || noticeText.includes('HTTP 403')) || !noticeText.includes('approved identity authorized for the required endpoint') || !noticeText.includes('administrator opt-in') || !noticeText.includes('Backup Administrator')) throw new Error(`${test.Id}: access notice does not explain unavailable evidence and how to collect it`);
+    }
     if (/<br>|Assessment:/.test(text) || !text.includes('Current state') || !text.includes('Required state')) throw new Error(`${test.Id}: invalid rendered finding`);
     if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
       const legacy = hasComparison ? tables.locator('tbody tr').filter({ hasText: 'Upgrade to day-based retention' }) : null;

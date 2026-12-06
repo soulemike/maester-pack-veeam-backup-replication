@@ -168,7 +168,8 @@ It 'whitelists current-run connector description without parsing JWTs or unknown
     $result.Measured.Profile | Should -Be 'ComprehensiveAdministrator'
     $result.Measured.Origin | Should -Be 'https://vbr.example.net:9419'
     $result.Measured.Provenance | Should -Be 'Connector-recorded current run'
-    $result.Reason | Should -Match 'administrator-only inventory'
+        $result.Reason | Should -Match 'administrator-only identity inventory'
+        $result.Reason | Should -Match 'Endpoint access is not verification of the effective Veeam role'
     $markdown=& $identityPack { param($v) ConvertTo-VbrIdentityReviewFinding $v '4032' } $result
     $markdown | Should -Match 'Password authentication can be legitimate'
     (ConvertTo-Json -InputObject $result -Depth 8) + $markdown | Should -Not -Match 'SYNTHETIC_JWT_SECRET|SYNTHETIC_JWT_ROLE|SYNTHETIC_UNKNOWN_FIELD'

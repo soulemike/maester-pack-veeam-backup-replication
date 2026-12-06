@@ -102,12 +102,31 @@ function Test-VbrRunAuthenticationReview {
     $supports = Get-VbrField $Description @('SupportsApiRevision3')
     $connected = Get-VbrTimestamp (Get-VbrField $Description @('ConnectedAt'))
     $expiry = Get-VbrTimestamp (Get-VbrField $Description @('ExpiresOn'))
+    $operationAccess = @{}
+    $operationTimes = @{}
+    $rawOperationAccess = Get-VbrField $Description @('AdminOperationAccess')
+    $rawOperationTimes = Get-VbrField $Description @('AdminOperationValidatedAt')
+    if ($rawOperationAccess -is [collections.IDictionary]) {
+        foreach ($id in @($rawOperationAccess.Keys | Select-Object -First 100)) {
+            if ($id -is [string] -and $id -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$' -and
+                $rawOperationAccess[$id] -cin @('ReadValidated','ReadDenied')) {
+                $operationAccess[$id] = $rawOperationAccess[$id]
+                if ($rawOperationTimes -is [collections.IDictionary]) { $operationTimes[$id] = Get-VbrTimestamp $rawOperationTimes[$id] }
+            }
+        }
+    }
     $measured = [pscustomobject]@{
         Origin=$origin; ServerName=(Get-VbrIdentityReviewText (Get-VbrField $Description @('ServerName')))
         EndpointLabel=(Get-VbrIdentityReviewText (Get-VbrField $Description @('EndpointLabel')))
         ServerIdentity=$(if (Test-VbrGuid $serverId) { ([guid]$serverId).ToString('D') } else { $null })
         Principal=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Principal')))
         Profile=(Get-VbrIdentityReviewText (Get-VbrField $Description @('Profile')))
+        AccessMode=$(if ((Get-VbrField $Description @('AccessMode')) -cin @('ComprehensiveAdministrator','OperationalReader','Unvalidated')) { Get-VbrField $Description @('AccessMode') } else { $null })
+        AccessValidation=$(if ((Get-VbrField $Description @('AccessValidation')) -cin @('ServerInfoReadValidated','ServerInfoReadDenied','ExplicitReaderRestriction','Unavailable')) { Get-VbrField $Description @('AccessValidation') } else { $null })
+        RoleValidation=$(if ((Get-VbrField $Description @('RoleValidation')) -ceq 'Unavailable') { 'Unavailable' } else { $null })
+        AccessValidatedAt=(Get-VbrTimestamp (Get-VbrField $Description @('AccessValidatedAt')))
+        AdminOperationAccess=$operationAccess
+        AdminOperationValidatedAt=$operationTimes
         AuthenticationMethod=$(if ($Description -and (Get-VbrField $Description @('AuthenticationMethod')) -cin @('Application','Password')) { Get-VbrField $Description @('AuthenticationMethod') } else { $null })
         ApiRevision=$(if ($revision -cin @('1.3-rev2','1.3-rev3')) { $revision } else { $null })
         SupportsApiRevision=$(if ($supports -is [bool]) { $supports } else { $null })
@@ -115,7 +134,7 @@ function Test-VbrRunAuthenticationReview {
         TransportSecurity=$(if ((Get-VbrField $Description @('TransportSecurity')) -cin @('Verified','Plaintext','CertificateUnverified')) { Get-VbrField $Description @('TransportSecurity') } else { $null })
         Provenance='Connector-recorded current run'
     }
-    return (New-VbrVerdict Investigate 'Review connector-recorded current-run authentication and transport provenance. Prefer application authentication for reader automation; administrator-only inventory reads may legitimately require password authentication. No token, secret, identity entitlement, or network state is independently assessed.' @() $measured)
+    return (New-VbrVerdict Investigate 'Review current-run authentication, endpoint read validation and transport provenance. Endpoint access is not verification of the effective Veeam role or inherited group membership. Prefer approved application authentication where supported; administrator-only identity inventory may require a separate user connection. No token decoding or secret values are reported.' @() $measured)
 }
 
 function Format-VbrIdentityReviewText {
@@ -140,15 +159,24 @@ function ConvertTo-VbrIdentityReviewFinding {
     $m = Get-VbrField $Verdict @('Measured')
     if ($Control -eq '4032') {
         $lines.Add('- Provenance: **Connector-recorded current run**; no extra API request or token decoding.')
-        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('Profile','Profile'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
+        foreach ($entry in @(@('Origin','Endpoint'),@('ServerName','Server name'),@('EndpointLabel','Endpoint label'),@('ServerIdentity','Server identity'),@('Principal','Principal'),@('Profile','Requested restriction'),@('AccessMode','Detected access mode'),@('AccessValidation','Access validation'),@('RoleValidation','Veeam role validation'),@('AuthenticationMethod','Authentication method'),@('ApiRevision','API revision'),@('TransportSecurity','Transport security'))) {
             $lines.Add('- ' + $entry[1] + ': ' + (Format-VbrIdentityReviewText (Get-VbrField $m @($entry[0]))))
         }
         $supported = Get-VbrField $m @('SupportsApiRevision')
         $lines.Add('- Supports API rev3: ' + $(if ($supported -is [bool]) { Format-VbrFindingBoolean $supported } else { '_Unknown_' }))
         $lines.Add('- Connected at: ' + (Format-VbrIdentityReviewTime (Get-VbrField $m @('ConnectedAt'))))
+        $lines.Add('- Access validated at: ' + (Format-VbrIdentityReviewTime (Get-VbrField $m @('AccessValidatedAt'))))
+        $adminReads = Get-VbrField $m @('AdminOperationAccess')
+        if ($adminReads -is [collections.IDictionary]) {
+            foreach ($id in @($adminReads.Keys | Sort-Object)) {
+                $times = Get-VbrField $m @('AdminOperationValidatedAt')
+                $time = if ($times -is [collections.IDictionary]) { $times[$id] } else { $null }
+                $lines.Add('- Administrator endpoint ' + (Format-VbrIdentityReviewText $id) + ': ' + (Format-VbrIdentityReviewText $adminReads[$id]) + '; GET access checked at: ' + (Format-VbrIdentityReviewTime $time))
+            }
+        }
         $lines.Add('- Token expiry (connector-recorded): ' + (Format-VbrIdentityReviewTime (Get-VbrField $m @('ExpiresOn'))))
         $lines.Add(''); $lines.Add('**Required state**'); $lines.Add('')
-        $lines.Add('- Review endpoint, principal, profile, method, token expiry and TLS against approved connector configuration; unknown values need verification.')
+        $lines.Add('- Review endpoint, principal, detected access, method, token expiry and TLS against approved connector configuration; the Veeam account role is not verified by this probe.')
         $lines.Add('- Prefer application authentication for reader automation. Password authentication can be legitimate for administrator-only user/application inventory GETs; applications cannot receive Backup Administrator.')
     } elseif ($null -eq $m -or (Get-VbrIdentityReviewRawField $m 'Items') -isnot [array]) {
         $lines.Add('- Inventory: **Not collected** (administrator permission, API revision, or collection may be unavailable).')

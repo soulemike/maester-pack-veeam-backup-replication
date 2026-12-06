@@ -19,7 +19,7 @@ function InvokeVbrControlMatrixTests {
             . "$PSScriptRoot/../ControlScenarios.ps1"
             function Add-MtTestResultDetail { param([switch]$Investigate, [string]$Result, [string]$SkippedBecause, [string]$SkippedCustomReason) }
             $script:scenario = $null
-            $script:VbrSession=@{SupportsApiRevision3=$true;AuthenticationMethod='Password';Profile='ComprehensiveAdministrator';Origin=[uri]'https://vbr.example.net:9419';ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419';ApiRevision='1.3-rev2';ConnectedAt=[DateTimeOffset]::UtcNow;ExpiresOn=[DateTimeOffset]::UtcNow.AddHours(1);TransportSecurity='Verified'}
+            $script:VbrSession=@{SupportsApiRevision3=$true;AuthenticationMethod='Password';Profile='ComprehensiveAdministrator';AccessMode='ComprehensiveAdministrator';Origin=[uri]'https://vbr.example.net:9419';ServerName='vbr.example.net';EndpointLabel='vbr.example.net:9419';ApiRevision='1.3-rev2';ConnectedAt=[DateTimeOffset]::UtcNow;ExpiresOn=[DateTimeOffset]::UtcNow.AddHours(1);TransportSecurity='Verified'}
             $script:details = @()
             Mock Get-VbrAssessmentEvidence {
                 if ($script:scenario.PSObject.Properties['JobsById'] -and $OperationId -eq 'GetJob') {

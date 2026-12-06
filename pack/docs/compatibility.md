@@ -148,6 +148,22 @@ browser-checked. Task-added SSH access and keys were cleaned up, VBR was returne
 to deallocated, and the Agent stayed deallocated. This is controlled lab evidence,
 not production certification or additional role/edition qualification.
 
+## Automatic connection access validation
+
+The automatic connection flow is qualified with local synthetic HTTP, unit and
+native-report tests, not a new live lab run. The original administrator and
+application-authenticated 13.2 reports remain historical evidence from the
+explicit-profile connector; they do not qualify automatic access detection.
+
+VBR REST 1.3-rev3 documents role assignments for administrator-visible users,
+groups and applications, but no current-effective-role introspection endpoint.
+The connector records endpoint read access and marks the actual role unverified.
+ServerInfo success or denial is not extrapolated to all endpoints: automatic
+assessment attempts independently authorized administrator evidence GETs,
+including analyzer reads for Security Administrator identities. Explicit reader
+restriction remains available. No token-claim or inherited-group inference is
+made, and no role is granted.
+
 ## Not the target
 
 This pack targets the VBR REST API. It does not target Veeam Backup Enterprise Manager (API port 9398), Veeam ONE (API port 1239), Veeam Backup for Microsoft 365, or standalone Veeam products for Azure, AWS, or Google Cloud. A standalone Veeam Agent cannot be assessed as a VBR-managed workload; Veeam Agents managed through VBR use the pack's VBR scope and available common checks.

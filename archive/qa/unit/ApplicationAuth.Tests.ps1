@@ -26,7 +26,7 @@ BeforeAll {
             $script:handler = [VbrAuthMockHttpHandler]::new()
             $script:ownedPassword = ConvertTo-SecureString $secret -AsPlainText -Force
             $script:VbrSession = @{ Origin=[uri]'https://vbr.example.net:9419'; Client=[Net.Http.HttpClient]::new($script:handler)
-                Principal=$id; Profile='OperationalReader'; AuthenticationMethod='Application'; ApiRevision='1.3-rev3'
+                Principal=$id; Profile='OperationalReader'; AccessMode='OperationalReader'; AuthenticationMethod='Application'; ApiRevision='1.3-rev3'
                 SupportsApiRevision3=$true; ApplicationCredential=[pscredential]::new($id,$script:ownedPassword)
                 Generation=[guid]::NewGuid().ToString(); ServerIdentity='Origin:https://vbr.example.net:9419/'
                 ServerName='vbr.example.net'; EndpointLabel='vbr.example.net:9419'; ConnectedAt=[DateTimeOffset]::UtcNow
@@ -66,6 +66,8 @@ It 'uses encoded Basic client credentials and only client_credentials on rev3 to
         $request.Body | Should -Be 'grant_type=client_credentials'
         $request.Body | Should -Not -Match 'refresh|password|username|secret'
         $script:VbrSession.RefreshToken | Should -BeNullOrEmpty
+        Update-VbrAccessValidation $script:VbrSession ([Threading.CancellationToken]::None)
+        $script:VbrSession.AccessValidation | Should -Be 'ExplicitReaderRestriction'
         $result=Invoke-VbrRestRequest GetAllJobs
         $result.ApiRevision | Should -Be '1.3-rev2'
         $get=$script:handler.Requests[1]
@@ -79,14 +81,14 @@ It 'uses encoded Basic client credentials and only client_credentials on rev3 to
 }
 
 It 'renews explicitly through the central token lifecycle without refresh grant or stale Bearer' {
-    & $appPack { param($token)
-        $script:handler.Enqueue(200,$token)
+    & $appPack { param($token,$jobs)
+        $script:handler.Enqueue(200,$token); $script:handler.Enqueue(200,$jobs)
         Update-VbrConnection
-        $script:handler.Requests.Count | Should -Be 1
+        $script:handler.Requests.Count | Should -Be 2
         $script:handler.Requests[0].Body | Should -Be 'grant_type=client_credentials'
         $script:handler.Requests[0].AuthorizationScheme | Should -Be 'Basic'
         $script:VbrSession.RefreshToken | Should -BeNullOrEmpty
-    } $authToken
+    } $authToken $emptyJobs
 }
 
 It 'preflights an expired application token before GET and avoids a second token POST' {
@@ -143,16 +145,17 @@ It 'copies caller SecureString on connect and keeps only the session-private cop
         $script:VbrSession=$null
         $script:connectHandler=[VbrAuthMockHttpHandler]::new()
         function New-VbrHttpClientHandler { param([switch]$SkipCertificateCheck) $script:connectHandler }
-        $script:connectHandler.Enqueue(200,$token); $script:connectHandler.Enqueue(200,$jobs)
+        $script:connectHandler.Enqueue(200,$token); $script:connectHandler.Enqueue(403,'SYNTHETIC_PRIVATE_ERROR'); $script:connectHandler.Enqueue(200,$jobs)
         try {
             Connect-VbrRest -Server 'https://vbr.example.net:9419' -AuthenticationMethod Application -Credential $credential
             $script:VbrSession.AuthenticationMethod | Should -Be 'Application'
             [object]::ReferenceEquals($script:VbrSession.ApplicationCredential.Password,$callerPassword) | Should -BeFalse
             $script:VbrSession.ApplicationCredential.Password | Should -BeOfType [Security.SecureString]
             $script:VbrSession.RefreshToken | Should -BeNullOrEmpty
-            $script:connectHandler.Requests.Count | Should -Be 2
+            $script:connectHandler.Requests.Count | Should -Be 3
             $script:connectHandler.Requests[0].Body | Should -Be 'grant_type=client_credentials'
-            $script:connectHandler.Requests[1].ApiVersion | Should -Be '1.3-rev2'
+            $script:connectHandler.Requests[1].Path | Should -Be '/api/v1/serverInfo'
+            $script:connectHandler.Requests[2].ApiVersion | Should -Be '1.3-rev2'
             $script:connectHandler.Enqueue(200,'{}')
             $owned=$script:VbrSession.ApplicationCredential.Password
             Disconnect-VbrRest
@@ -229,12 +232,15 @@ It 'gates rev3 applications on a typed true flag and denies reader admin GETs be
             $script:VbrSession.SupportsApiRevision3=$flag
             { Invoke-VbrRestRequest ViewAllApplications } | Should -Throw 'VBR.AdminProfileRequired'
             $script:VbrSession.Profile='ComprehensiveAdministrator'
+            $script:VbrSession.AccessMode='ComprehensiveAdministrator'
             { Invoke-VbrRestRequest ViewAllApplications } | Should -Throw 'VBR.ApiRevisionUnsupported'
             $script:VbrSession.Profile='OperationalReader'
+            $script:VbrSession.AccessMode='OperationalReader'
         }
         { Invoke-VbrRestRequest ViewAllUsers } | Should -Throw 'VBR.AdminProfileRequired'
         $script:handler.Requests.Count | Should -Be 0
         $script:VbrSession.Profile='ComprehensiveAdministrator'; $script:VbrSession.SupportsApiRevision3=$true
+        $script:VbrSession.AccessMode='ComprehensiveAdministrator'
         $script:handler.Enqueue(200,'{"data":[],"pagination":{"total":0,"count":0},"apiRevision":"1.3-rev2"}')
         $apps=Invoke-VbrRestRequest ViewAllApplications
         $apps.ApiRevision | Should -Be '1.3-rev3'
@@ -249,6 +255,7 @@ It 'gates rev3 applications on a typed true flag and denies reader admin GETs be
 It 'fails identity collection total overflow after one page and rejects a mismatched evidence envelope revision' {
     & $appPack {
         $script:VbrSession.Profile='ComprehensiveAdministrator'
+        $script:VbrSession.AccessMode='ComprehensiveAdministrator'
         foreach ($operation in @('ViewAllUsers','ViewAllApplications')) {
             $script:handler.Enqueue(200,'{"data":[{"id":"11111111-1111-1111-1111-111111111111"}],"pagination":{"total":1001,"count":1}}')
             { Invoke-VbrRestRequest $operation } | Should -Throw 'VBR.CollectionLimit'

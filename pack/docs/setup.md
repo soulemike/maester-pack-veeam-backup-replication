@@ -10,25 +10,21 @@ status.
 
 In a fresh PowerShell session, install Maester and the repository's `pack`
 subfolder, connect to the approved endpoint, and run the assessment. This
-quickstart opts in to `ComprehensiveAdministrator` for the broadest available
-evidence. Use only an approved **Veeam account** that **already has the Backup
-Administrator role assigned in Veeam Backup &
-Replication**—not merely a Windows or Azure administrator role. The assessment
-uses read requests, but this account can modify VBR. The opt-in requests
-administrator evidence; it does not grant a role. See [VBR identity](#vbr-identity)
-for the reader alternative and safeguards.
+quickstart automatically validates API read access using the supplied identity.
+No profile or administrator opt-in is required. Use only an approved Veeam
+identity: a Backup Administrator account can modify VBR even though this pack
+only reads evidence. The connector does not grant roles. See
+[VBR identity](#vbr-identity) for access detection and optional restrictions.
 
 ```powershell
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
-# Use an account already assigned Backup Administrator in Veeam Backup & Replication.
+# Use an approved Veeam identity with the intended evidence access.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     # Uncomment only for an approved temporary first run without certificate trust.
     # SkipCertificateCheck = $true
-    Profile = 'ComprehensiveAdministrator'
-    AllowAdministrator = $true
 }
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
@@ -54,12 +50,11 @@ credential variable for this interactive run. No `$config` variable, wrapper or
 helper loading is required. Maester uses its defaults and any saved
 configuration. `VBR.ScopeMode` defaults to **All**:
 job, repository-state and protected-object checks discover their API-visible
-supported scope automatically. The example above opts into administrator evidence;
-the connector itself defaults to `OperationalReader` when `Profile` is omitted.
-Both profiles assess without changing VBR and include all **34 controls**: 27
+supported scope automatically. The connector defaults to automatic access
+validation when `Profile` is omitted. Assessments include all **34 controls**: 27
 active VBR API checks and seven Windows-host placeholders that always return
-**Skipped**. Reader mode returns **Investigate** for administrator-only checks
-without requesting their evidence; no account or role is elevated automatically.
+**Skipped**. Permission-denied administrator evidence returns **Investigate**;
+no account or role is elevated automatically.
 Site-specific tagging, service-class and catch-all policies remain unconfigured
 until you supply them. The analyzer controls read Veeam-reported metadata and
 findings; they do not directly validate Windows settings or establish that the
@@ -139,25 +134,32 @@ variable for the first run.
 
 ## VBR identity
 
-Use an approved, dedicated identity. When `Profile` is omitted, the connector
-defaults to **OperationalReader** (Backup Viewer); verify that the account can
-see the inventory in scope. This reader profile still runs the read-only
-assessment, but checks requiring administrator access investigate without
-requesting that access. An actual required read returning 403 is an error, not a
-reason for the pack to elevate. To select it explicitly, set
-`Profile = 'OperationalReader'` and omit `AllowAdministrator`.
+Use an approved, dedicated identity. The default `Profile = 'Auto'` validates
+`GET /api/v1/serverInfo` after authentication. Success proves access to that
+endpoint only; 403 records denied access and checks jobs visibility instead.
+Other probe failures fail the connection rather than assume permissions.
+Each administrator-only assessment GET validates its own access, so a Security
+Administrator is not excluded from analyzer evidence merely because serverInfo
+was denied. Denied administrator evidence Investigates; unexpected collection
+failures remain errors. No roles or credentials are changed.
 
-Checks requiring administrator evidence use the `ComprehensiveAdministrator`
-profile and a **Veeam account** already assigned the **Backup Administrator** role,
-with explicit `AllowAdministrator = $true`. The role must be assigned in Veeam
-Backup & Replication; a Windows or Azure administrator role is not a substitute.
-These settings do not grant roles. The profile requests the broadest available
-evidence, but does not guarantee every result will be conclusive: inventory,
-evidence, and site-specific policies can still be incomplete. Backup
-Administrator can modify VBR even though the assessment uses read requests.
-Obtain approval, restrict use and network sources, audit access, and limit the
-account's lifetime where practical. Do not enable this option just to make every
-check pass.
+VBR's documented REST API has no current-effective-role endpoint. Connection
+details therefore record validated read capabilities and their time, with the
+actual role explicitly **unverified**. User/group inventories do not resolve
+inherited membership, and JWT claims are not decoded to guess roles. See the
+[Veeam REST authorization reference](https://helpcenter.veeam.com/references/vbr/13/rest/1.3-rev3/tag/SectionOverview/index.html).
+
+For compatibility, `Profile = 'OperationalReader'` explicitly restricts
+collection: it sends no administrator-only probe or assessment requests.
+`Profile = 'ComprehensiveAdministrator'` requires a successful serverInfo probe.
+`AllowAdministrator` is deprecated and no longer required. Auto mode sends an
+administrator-only probe even for readers, which may appear as a 403 in audit
+logs; use explicit OperationalReader if those requests are prohibited.
+
+Backup Administrator remains a writable Veeam role, not a Windows or Azure
+administrator role. Obtain approval for the identity, restrict network sources,
+audit access and limit its lifetime. Read access does not guarantee conclusive
+results: evidence, inventory and site policies can still be incomplete.
 
 For a separately approved full assessment, use a fresh VBR-only PowerShell
 session, import Maester and connect with an
@@ -167,8 +169,6 @@ identity that **already** has Backup Administrator:
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     Server = 'https://vbr.example.net'
     Credential = (Get-Credential)
-    Profile = 'ComprehensiveAdministrator'
-    AllowAdministrator = $true
 }
 Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder './reports-admin'
 ```
@@ -280,7 +280,7 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
 }
 ```
 
-Only for a separately approved administrator assessment, set `Profile = 'ComprehensiveAdministrator'` and `AllowAdministrator = $true`. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
+Omit `Profile` for automatic evidence access validation. Avoid persistent credentials or insecure transport settings. For connection failures, see [troubleshooting](troubleshooting.md).
 
 ## Application authentication
 
@@ -292,7 +292,7 @@ the VBR application's client ID (including a `urn:` prefix if present), and
 
 ```powershell
 $applicationCredential = Get-Credential -Message 'VBR application client ID and client secret'
-NativeConnect-MaesterServiceSetting @{
+Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     Server = 'https://vbr.example.net'
     AuthenticationMethod = 'Application'
     Credential = $applicationCredential
@@ -301,15 +301,17 @@ NativeConnect-MaesterServiceSetting @{
 
 `AuthenticationMethod` defaults to `Password` for compatibility. `ApiRevision`
 is optional and defaults to `1.3-rev2` for password authentication and
-`1.3-rev3` for application authentication. The default profile remains
-`OperationalReader`. The application must have an approved VBR role; application
+`1.3-rev3` for application authentication. Automatic access validation applies
+to applications too. The application must have an approved VBR role; application
 roles include Backup Viewer, Security Administrator and Incident Operator, but
 not Backup Administrator. Do not grant roles as part of assessment setup.
 
-Application authentication cannot be combined with
-`ComprehensiveAdministrator`, API revision `1.3-rev2`, or `AllowHttp`; the
-connector rejects those combinations locally and does not fall back to password
-authentication.
+Application authentication cannot use API revision `1.3-rev2` or `AllowHttp`;
+the connector rejects those combinations locally and never falls back to password
+authentication. Endpoint capabilities, not a claimed application role, determine
+which evidence can be collected.
+The legacy explicit `ComprehensiveAdministrator` selection remains unsupported
+with application authentication; use Auto to validate application endpoint access.
 Keep the existing, separately approved Backup Administrator account for broad
 inventory and administrator-only server evidence. Do not replace it with an
 application credential or silently grant that role. Application registration

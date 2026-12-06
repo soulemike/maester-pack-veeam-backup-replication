@@ -5,7 +5,7 @@
   "Inventory":{"Profile":"OperationalReader","Operations":["GetAllJobs","GetAllRepositories","GetAllBackups","GetBackupObjects"],"Scope":"Candidate IDs only. Protected objects require explicit selected jobs, with 32 backup lookups and 100 objects maximum. No settings, backup or role changes."},
   "Profiles":{
     "OperationalReader":{"RecommendedDocumentedRole":"Backup Viewer","LiveVerified":false,"AdministratorOptIn":false},
-    "ComprehensiveAdministrator":{"RecommendedDocumentedRole":"Backup Administrator","LiveVerified":false,"AdministratorOptIn":true}
+    "ComprehensiveAdministrator":{"RecommendedDocumentedRole":"Backup Administrator","LiveVerified":false,"AdministratorOptIn":false}
   },
   "Tests":[
     {"TestId":"MP.VBR.1001","Category":"Implementation","Workloads":["Server"],"Operations":["GetServerInfo"],"Scope":"Configured VBR origin; installation ID/build","Profile":"ComprehensiveAdministrator"},

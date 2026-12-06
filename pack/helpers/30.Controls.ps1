@@ -974,8 +974,10 @@ function Invoke-VbrNativeControl {
             }
             return (Complete-VbrNativeResult $v)
         }
-        if ($_.Exception.Message -eq 'VBR.AdminProfileRequired') {
-            $v = New-VbrVerdict Investigate 'Administrator profile is required; no request was sent.'
+        if ($_.Exception.Message -in @('VBR.AdminProfileRequired','VBR.AdminOperationDenied')) {
+            $reason = if ($_.Exception.Message -eq 'VBR.AdminOperationDenied') { 'This administrator-only read was denied by the API (403); other endpoint permissions may differ.' } else { 'Administrator access is explicitly restricted or unvalidated; no administrator evidence request was sent.' }
+            $v = New-VbrVerdict Investigate $reason
+            $v | Add-Member -NotePropertyName AdministratorEvidenceUnavailable -NotePropertyValue $true
             $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control
             $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy)
             Add-MtTestResultDetail -Investigate -Result (ConvertTo-VbrVerdictMarkdown $v)

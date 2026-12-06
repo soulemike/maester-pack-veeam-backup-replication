@@ -1,6 +1,6 @@
 ## What this checks
 
-- Scope: All findings returned by the VBR Security & Compliance Analyzer findings API. Source is **Veeam-reported — not OS-instance validated.** Assessment requires the administrator profile and explicit opt-in.
+- Scope: All findings returned by the VBR Security & Compliance Analyzer findings API. Source is **Veeam-reported — not OS-instance validated.** Assessment requires authorized read access to analyzer evidence, validated independently of serverInfo access.
 - Collection: Three uncached reads bracket the findings request: `LastRun` before, `Findings`, then `LastRun` after. This detects some changes during collection, but findings contain no timestamp or run ID and cannot be associated with a particular run.
 - Normalization and display: Preserve every returned check and its Veeam-reported status and name. Collapse only exact duplicates with the same canonical GUID, normalized name, status, and note. A conflicting duplicate ID is **Investigate**; do not choose one record. Same-name checks with different IDs remain separate. Invalid IDs, names, or statuses are **Investigate**, not assigned fabricated identifiers. Names are HTML-escaped and bounded to 512 characters; report tables show full IDs in 20-row tables. More than 1,000 raw findings is **Error**, not a truncated assessment.
 - Sensitive data: Finding notes can contain sensitive content and are never displayed, hashed, measured, or partially exposed. Suppressed findings are identified by status only; review their details in the Veeam console.

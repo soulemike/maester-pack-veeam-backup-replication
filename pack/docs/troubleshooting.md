@@ -28,11 +28,23 @@ If both are supplied, they must agree. A missing or invisible job Investigates,
 not an automatic pass or a role-elevation request. Passing checks only that
 designated job's configured state, not whether every asset belongs to it.
 
-- Confirm you are connected to the intended VBR server and that the identity can see the expected jobs and repositories. The quickstart requires a Veeam account already assigned Backup Administrator in Veeam Backup & Replication. When `Profile` is omitted, the connector instead defaults to OperationalReader, intended for Backup Viewer; ask the VBR administrator to verify the account's role and visibility.
+- Confirm the intended VBR server and identity visibility. The default Auto connection validates endpoint access, not the actual Veeam role; ask the VBR administrator to verify role assignments and inherited membership when necessary.
 - An empty candidate list is not an “assess everything” result. Check the server, identity, and intended scope before proceeding.
 - Protected-object candidates are requested for selected jobs and can include historical objects. Review the names and IDs and select only the objects approved for assessment.
 - If `Get-VbrInventory -JobId ...` reports `Complete = $false`, inspect its warnings and resolve truncation, missing data, or per-backup errors before using the results as expected scope. Do not blindly continue with a partial list.
 - A job may not yet have enough history for the configured point-count or daily-window requirement. 3006 checks the listed-point count; 3007 checks the configured complete UTC-date window. Missing required evidence is not fixed by adding unrelated jobs to scope.
+
+## Administrator-only evidence in a reader run
+
+Administrator-only API tests show a permissions notice when evidence is denied
+or an explicit OperationalReader restriction prevents collection. Configuration
+being unavailable does not mean it is disabled or missing. Reconnect without
+the reader restriction using an approved identity authorized for the required
+endpoint. No profile or administrator opt-in is needed for Auto detection.
+For administrator-only identity inventory, use an authorized Backup Administrator
+user account; applications cannot receive that built-in role. Other collection
+or API-version limitations remain in the finding.
+The notice does not elevate permissions, change results or affect skipped host checks.
 
 ## Connection fails
 
@@ -59,14 +71,14 @@ issue:
 3. If TCP fails, have the VBR/network administrator verify the REST service and a narrowly scoped firewall path from the assessment host. Do not disable a firewall.
 4. If TLS validation fails, verify that the approved certificate is trusted and matches the exact FQDN or IP used. Prefer an approved CA certificate. Do not blindly trust a certificate fetched from the server.
 5. Use the API probe in [setup](setup.md) to distinguish REST reachability from Maester configuration. An HTTP 401 indicates an API authentication challenge; 403 indicates insufficient authorization. Neither calls for automatic elevation.
-6. Confirm `Connect-Maester` uses the right `Server` and credential. If `Profile` is omitted, the connector defaults to `OperationalReader` (Backup Viewer); administrator-only checks then Investigate. Use `ComprehensiveAdministrator` with `AllowAdministrator = $true` only for a separately approved assessment and an account already assigned Backup Administrator in Veeam Backup & Replication. The setting does not grant the role; see [VBR identity](setup.md#vbr-identity).
+6. Confirm the right Server and credential. Auto probes serverInfo: 403 records denied access and checks jobs visibility; other probe failures fail closed. Explicit OperationalReader avoids the admin-only probe where prohibited. Connection details report validated access, not an inferred role. No setting grants permissions; see [VBR identity](setup.md#vbr-identity).
 
 Avoid `SkipCertificateCheck` for normal operation: it disables server identity verification. `AllowHttp` is a separate client opt-in, not VBR's default transport, and sends credentials and evidence without TLS protection. Do not store either opt-in in persistent configuration. If certificate bypass is used for a controlled diagnostic, treat the result as untrusted and restore strict validation immediately.
 
 For application authentication, confirm the application credential's client ID
 and secret, VBR role, VBR minimum build, and REST revision. `AuthenticationMethod`
 defaults to `Password`; application mode defaults to `1.3-rev3`. It cannot use
-`ComprehensiveAdministrator` or `1.3-rev2`; those combinations are rejected
+`1.3-rev2` or plaintext HTTP; those combinations are rejected
 locally, with no password fallback. An application identity does not have the
 Backup Administrator role, and Microsoft Graph credentials or managed identity
 are not substitutes for VBR application credentials. Never include the client

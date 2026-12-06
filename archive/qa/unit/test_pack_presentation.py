@@ -36,8 +36,9 @@ class PackPresentationTests(unittest.TestCase):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
         command = guide['Connect']['Steps'][0]['Command']
         self.assertIn('Replace this with your target Veeam Backup & Replication', command)
-        self.assertIn("Profile = 'ComprehensiveAdministrator'", command)
-        self.assertIn('AllowAdministrator = $true', command)
+        self.assertNotIn('Profile =', active_example_lines(command))
+        self.assertNotIn('AllowAdministrator', command)
+        self.assertIn('automatically validates read access', guide['Connect']['Steps'][0]['Text'])
         for path in (ROOT / 'README.md', PACK / 'README.md', PACK / 'docs/setup.md'):
             with self.subTest(path=path.relative_to(ROOT)):
                 block = re.findall(r'```powershell\n(.*?)```', path.read_text(), re.S)[0]

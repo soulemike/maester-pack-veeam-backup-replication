@@ -1,7 +1,7 @@
 function Connect-VbrRest {
     [CmdletBinding()]
     param($Server, [pscredential] $Credential,
-          [ValidateSet('OperationalReader','ComprehensiveAdministrator')][string] $Profile = 'OperationalReader',
+          [ValidateSet('Auto','OperationalReader','ComprehensiveAdministrator')][string] $Profile = 'Auto',
           [switch] $AllowAdministrator, [switch] $SkipCertificateCheck, [switch] $AllowHttp,
           [ValidateSet('Password','Application')][string] $AuthenticationMethod = 'Password',
           [ValidateSet('1.3-rev2','1.3-rev3')][string] $ApiRevision)
@@ -11,8 +11,8 @@ function Connect-VbrRest {
         $ApiRevision = if ($AuthenticationMethod -eq 'Application') { '1.3-rev3' } else { '1.3-rev2' }
     }
     if ($AuthenticationMethod -eq 'Application' -and $ApiRevision -ne '1.3-rev3') { throw 'VBR.ApplicationRevisionUnsupported' }
+    if ($AllowAdministrator) { Write-Warning 'AllowAdministrator is deprecated and ignored; read access is detected automatically.' }
     if ($null -eq $Server) { $Server = Get-MtSetting -Name 'VBR.Server' }
-    if ($Profile -eq 'ComprehensiveAdministrator' -and -not $AllowAdministrator) { throw 'VBR.AdministratorOptInRequired' }
     $Server = Resolve-VbrServerOrigin $Server -AllowHttp:$AllowHttp
     if ($AuthenticationMethod -eq 'Application' -and $Server.Scheme -ne 'https') { throw 'VBR.ApplicationRequiresHttps' }
     if ($SkipCertificateCheck -and $Server.Scheme -ne 'https') { throw 'VBR.CertificateBypassRequiresHttps' }
@@ -20,7 +20,7 @@ function Connect-VbrRest {
     $warning = Get-VbrTransportSecurityWarning $security
     if ($warning) { Write-Warning $warning }
     if (-not $Credential) {
-        $message = if ($AuthenticationMethod -eq 'Application') { 'VBR application client ID and client secret (Backup Viewer; HTTPS required)' }
+        $message = if ($AuthenticationMethod -eq 'Application') { 'VBR application client ID and client secret (HTTPS required)' }
                    else { 'Dedicated VBR REST account (never disable human MFA globally)' }
         $Credential = Get-Credential -Message $message
     }
@@ -32,6 +32,8 @@ function Connect-VbrRest {
     if (-not (Test-VbrSafeServerName $hostName)) { $client.Dispose(); throw 'VBR.InvalidServerOrigin' }
     $label = if ($hostName.Contains(':')) { "[$hostName]:$($Server.Port)" } else { "${hostName}:$($Server.Port)" }
     $session = @{ Origin = $Server; Client = $client; Principal = $Credential.UserName; Profile = $Profile
+        AccessMode = 'Unvalidated'; AccessValidation = 'Unavailable'; RoleValidation = 'Unavailable'; AccessValidatedAt = $null
+        AccessGeneration = [guid]::NewGuid().ToString(); AdminOperationAccess = @{}; AdminOperationValidatedAt = @{}
         AuthenticationMethod = $AuthenticationMethod; ApiRevision = $ApiRevision; SupportsApiRevision3 = ($ApiRevision -eq '1.3-rev3')
         ApplicationCredential = $null; ConnectedAt = [DateTimeOffset]::UtcNow
         ServerName = $hostName; EndpointLabel = $label
@@ -53,17 +55,18 @@ function Connect-VbrRest {
             Set-VbrToken $session @{ grant_type = 'password'; username = $Credential.UserName; password = $password } $deadline.Token
         }
         $script:VbrSession = $session
-        if ($Profile -eq 'ComprehensiveAdministrator') {
-            $info = Invoke-VbrRestRequest -OperationId GetServerInfo -TimeoutSeconds 30
-            $session.ServerIdentity = [string]$info.Data.vbrId
-            if (-not (Test-VbrGuid $session.ServerIdentity)) { throw 'VBR.MissingServerIdentity' }
-            if (Test-VbrSafeServerName $info.Data.name) { $session.ServerName = $info.Data.name }
-            $build = $null
-            if ([version]::TryParse([string]$info.Data.buildVersion, [ref]$build) -and
-                $build -ge [version]'13.2.0.193') { $session.SupportsApiRevision3 = $true }
+        if ($Profile -ne 'OperationalReader') {
+            Update-VbrAccessValidation $session $deadline.Token
         } else {
-            # /serverInfo is documented administrator-only. Never elevate for a smoke test.
-            $null = Invoke-VbrRestRequest -OperationId GetAllJobs -TimeoutSeconds 30
+            # Explicit legacy reader restriction: do not send an admin-only probe.
+            $session.AccessMode = 'OperationalReader'; $session.AccessValidation = 'ExplicitReaderRestriction'
+            $session.AccessValidatedAt = $null
+        }
+        if ($session.AccessMode -eq 'OperationalReader') {
+            $null = Invoke-VbrRestRequest -OperationId GetAllJobs -TimeoutSeconds 30 -CancellationToken $deadline.Token
+        }
+        if ($session.AccessValidation -ceq 'ServerInfoReadValidated') {
+            Write-Warning 'Server information read access validated; this identity may have writable Veeam permissions. The pack only reads evidence and cannot verify its effective Veeam role.'
         }
         Set-VbrMaesterState
     } catch {
@@ -93,13 +96,17 @@ function Set-VbrMaesterState {
     $session = $script:VbrSession
     $shortLabel = $session.EndpointLabel
     if ($shortLabel.Length -gt 100) { $shortLabel = $shortLabel.Substring(0, 100) }
-    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.Profile)/$($session.ApiRevision)/$($session.TransportSecurity)"
+    $display = "$shortLabel | $($session.AuthenticationMethod)/$($session.AccessMode)/$($session.ApiRevision)/$($session.TransportSecurity) | $($session.AccessValidation); role unverified"
     Set-MtConnectionState -Service VBR.RestApi -Value @{
         Handle = $script:VbrSession.Generation; ExpiresOn = $script:VbrSession.ExpiresOn.UtcDateTime; Assess = $entryPoint
         TransportSecurity = $script:VbrSession.TransportSecurity
         Origin = $session.Origin.AbsoluteUri; ServerName = $session.ServerName; EndpointLabel = $session.EndpointLabel
         VbrId = $(if (Test-VbrGuid $session.ServerIdentity) { $session.ServerIdentity } else { $null })
         AuthenticationMethod = $session.AuthenticationMethod; Profile = $session.Profile; ApiRevision = $session.ApiRevision
+        AccessMode = $session.AccessMode; AccessValidation = $session.AccessValidation
+        RoleValidation = $session.RoleValidation; AccessValidatedAt = $session.AccessValidatedAt
+        AdminOperationAccess = $(if ($session.AdminOperationAccess -is [collections.IDictionary]) { @{} + $session.AdminOperationAccess } else { @{} })
+        AdminOperationValidatedAt = $(if ($session.AdminOperationValidatedAt -is [collections.IDictionary]) { @{} + $session.AdminOperationValidatedAt } else { @{} })
         ConnectedAt = $session.ConnectedAt
         Inventory = $inventory
     } -Account $script:VbrSession.Principal -Tenant $display
@@ -108,7 +115,7 @@ function Set-VbrMaesterState {
 function Test-VbrRest {
     [CmdletBinding()]
     param()
-    if (-not $script:VbrSession) { return $false }
+    if (-not $script:VbrSession -or $script:VbrSession.AccessMode -ceq 'Unvalidated') { return $false }
     $state = Get-MtConnectionState -Service VBR.RestApi
     if (-not $state -or $state.Handle -ne $script:VbrSession.Generation) { return $false }
     $true

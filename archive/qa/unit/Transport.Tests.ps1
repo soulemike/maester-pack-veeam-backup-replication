@@ -21,7 +21,9 @@ BeforeAll {
             Initialize-VbrCatalog
             $script:handler = [VbrMockHttpHandler]::new()
             $script:VbrSession = @{ Origin = [uri]'https://vbr.example.net:9419'; Client = [Net.Http.HttpClient]::new($script:handler)
-                Principal = 'synthetic-reader'; Profile = 'OperationalReader'; Generation = [guid]::NewGuid().ToString()
+                Principal = 'synthetic-reader'; Profile = 'OperationalReader'; AccessMode = 'OperationalReader'; ApiRevision = '1.3-rev2'
+                AuthenticationMethod = 'Password'; ServerName = 'vbr.example.net'; EndpointLabel = 'vbr.example.net:9419'
+                ConnectedAt = [DateTimeOffset]::UtcNow; TransportSecurity = 'Verified'; Generation = [guid]::NewGuid().ToString()
                 ServerIdentity = 'synthetic-server'; AccessToken = 'SENTINEL_ACCESS'; RefreshToken = 'SENTINEL_REFRESH'
                 ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1); Busy = $false }
             # New-Module otherwise imports its exports into the caller and can
@@ -47,6 +49,7 @@ Describe 'Declarative transport safety' {
     It 'preserves the best-practices payload envelope through real transport and GetEvidence for 0, 1 and 2 items' {
         & $pack {
             $script:VbrSession.Profile='ComprehensiveAdministrator'
+            $script:VbrSession.AccessMode='ComprehensiveAdministrator'
             for($n=0;$n -le 2;$n++){
                 $items=@(for($i=0;$i -lt $n;$i++){@{id=([guid]::NewGuid().ToString());bestPractice="Synthetic $i";note='PRIVATE_TRANSPORT_NOTE';status='OK'}})
                 $body=ConvertTo-Json -InputObject @{items=$items} -Depth 6 -Compress
@@ -71,6 +74,7 @@ Describe 'Declarative transport safety' {
     It 'rejects omitted best-practice and status keys, without inventing a no-run 404 response' {
         & $pack {
             $script:VbrSession.Profile='ComprehensiveAdministrator'
+            $script:VbrSession.AccessMode='ComprehensiveAdministrator'
             foreach($body in @('{"items":[{"id":"11111111-1111-1111-1111-111111111111","status":"OK"}]}','{"items":[{"id":"11111111-1111-1111-1111-111111111111","bestPractice":"Synthetic"}]}')){
                 $script:handler.Enqueue(200,$body)
                 {Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache} | Should -Throw 'VBR.IncompleteSchema'
@@ -239,7 +243,7 @@ Describe 'Declarative transport safety' {
                 $server=[VbrConnectionTestServer]::new($tls)
                 $credential=[pscredential]::new('synthetic-reader',(ConvertTo-SecureString 'SYNTHETIC_PASSWORD' -AsPlainText -Force))
                 $scheme=if($tls){'https'}else{'http'}
-                $arguments=@{Server=$scheme+'://127.0.0.1:'+$server.Port;Credential=$credential;WarningAction='SilentlyContinue'}
+                $arguments=@{Server=$scheme+'://127.0.0.1:'+$server.Port;Credential=$credential;Profile='OperationalReader';WarningAction='SilentlyContinue'}
                 if($tls){$arguments.SkipCertificateCheck=$true}else{$arguments.AllowHttp=$true}
                 try {
                     Connect-VbrRest @arguments
@@ -249,11 +253,12 @@ Describe 'Declarative transport safety' {
                     $script:VbrSession.AllowHttp | Should -Be (-not $tls)
                     Update-VbrConnection
                     Disconnect-VbrRest
-                    $server.Requests.Count | Should -Be 4
+                    $server.Requests.Count | Should -Be 5
                     $server.Requests[0] | Should -Be 'POST /api/oauth2/token HTTP/1.1'
                     $server.Requests[1] | Should -Be 'GET /api/v1/jobs?limit=200&skip=0 HTTP/1.1'
                     $server.Requests[2] | Should -Be 'POST /api/oauth2/token HTTP/1.1'
-                    $server.Requests[3] | Should -Be 'POST /api/oauth2/logout HTTP/1.1'
+                    $server.Requests[3] | Should -Be 'GET /api/v1/jobs?limit=200&skip=0 HTTP/1.1'
+                    $server.Requests[4] | Should -Be 'POST /api/oauth2/logout HTTP/1.1'
                 } finally { if($script:VbrSession){Disconnect-VbrRest};$server.Dispose() }
             }
         }

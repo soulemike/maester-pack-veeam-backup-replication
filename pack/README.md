@@ -8,42 +8,36 @@ endorsed by Veeam Software.
 ## 1. Prepare
 
 Use a fresh **PowerShell 7.4+** session, an approved VBR REST account, and a
-trusted HTTPS endpoint on **VBR 13.1**. Before running `Connect-Maester`, replace
+trusted HTTPS endpoint on **VBR 13.1 or 13.2**. Before running `Connect-Maester`, replace
 `https://vbr.example.net` in `Server` with the HTTPS address of the **Veeam Backup
 & Replication server you want to assess** (for example, `https://vbr01.contoso.com`).
 Include the configured port if needed, such as `https://vbr01.contoso.com:9419`.
 Do not leave the example address unchanged or append `/api` to the URL.
 The install commands are one-time setup; skip them if already installed.
 
-This quickstart opts in to `ComprehensiveAdministrator` for the broadest available
-evidence. Use only an approved **Veeam account** that **already has the Backup
-Administrator role assigned in Veeam Backup & Replication**—not merely a Windows
-or Azure administrator role. The assessment uses read requests, but this account
-can modify VBR. The opt-in
-requests administrator evidence; it does not grant a role. See [VBR identity](docs/setup.md#vbr-identity)
-for the reader alternative and safeguards.
+The connector automatically validates read access; no profile or administrator
+opt-in is required. Use an approved Veeam identity. A Backup Administrator account
+can modify VBR even though this assessment only reads evidence. Connection details
+show validated endpoint access, not a guessed Veeam role: the REST API does not
+expose the current effective role. See [VBR identity](docs/setup.md#vbr-identity).
 
-If `Profile` is omitted, the connector defaults to **OperationalReader**, intended
-for a Veeam account with **Backup Viewer**. Both profiles assess without changing
-VBR and include all 34 controls: 27 active VBR API checks and seven Windows-host
-placeholders that always return **Skipped**. Reader mode returns **Investigate**
-for administrator-only evidence. Administrator mode does not guarantee
-conclusive results: site-specific policy and sufficient evidence are still
-required.
+All 34 controls remain included: 27 active API/provenance checks and seven
+always-skipped Windows-host placeholders. Denied administrator evidence returns
+**Investigate**. Explicit `Profile = 'OperationalReader'` remains available to
+prohibit administrator-only requests. Access alone does not guarantee conclusive
+results; site-specific policy and sufficient evidence are still required.
 
 ```powershell
 # Install the latest stable Maester and the VBR checks.
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 # Connect to your VBR server; enter VBR credentials when prompted.
-# Use an account already assigned Backup Administrator in Veeam Backup & Replication.
+# Use an approved Veeam identity with the intended evidence access.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
     # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     # Uncomment only for an approved temporary first run without certificate trust.
     # SkipCertificateCheck = $true
-    Profile = 'ComprehensiveAdministrator'
-    AllowAdministrator = $true
 }
 ```
 

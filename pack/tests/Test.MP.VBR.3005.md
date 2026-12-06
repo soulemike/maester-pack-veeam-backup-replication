@@ -2,15 +2,15 @@
 
 - Scope:
   - Timestamp of the last successful configuration backup.
-  - Assessment requires administrator-profile opt-in.
+  - Assessment requires authorized read access to configuration-backup settings.
 - Observed setting:
   - Successful-backup timestamp and its age.
-  - Missing opt-in or unusable, future-dated, or invalid-offset timestamp evidence is **Investigate**.
+  - Denied access or unusable, future-dated, or invalid-offset timestamp evidence is **Investigate**.
 - Requirement/default: A successful configuration backup is within the configured age limit. The pack default is **48 hours**, not a Veeam requirement.
 - Result:
   - **Pass:** The timestamp is within the limit.
   - **Fail:** The last successful backup is older than the limit.
-  - **Investigate:** Opt-in or usable timestamp evidence is unavailable or invalid.
+  - **Investigate:** Access is denied or usable timestamp evidence is unavailable or invalid.
 - Not assessed: Backup recoverability.
 
 ## Why this matters

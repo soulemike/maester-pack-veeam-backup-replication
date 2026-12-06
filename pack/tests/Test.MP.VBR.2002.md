@@ -2,15 +2,15 @@
 
 - Scope:
   - Configured configuration-backup restore-point count.
-  - Assessment requires administrator-profile opt-in.
+  - Assessment requires authorized read access to configuration-backup settings.
 - Observed setting:
   - Configured point count.
-  - Absent opt-in, missing evidence, or a non-integer/unknown value is **Investigate**.
+  - Denied access, missing evidence, or a non-integer/unknown value is **Investigate**.
 - Requirement/default: At least **14 points** (pack default, not a Veeam requirement).
 - Result:
   - **Pass:** The count meets or exceeds the selected baseline (default **14**).
   - **Fail:** The count is below the selected baseline.
-  - **Investigate:** Opt-in is absent, or the count is missing, unknown, or non-integer.
+  - **Investigate:** Access is denied, or the count is missing, unknown, or non-integer.
 - Not assessed: Actual retained historical points, backup execution, or recoverability.
 
 ## Why this matters

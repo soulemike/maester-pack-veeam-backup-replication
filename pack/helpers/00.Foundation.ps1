@@ -51,6 +51,10 @@ function Get-VbrConnectionDescription {
         Service = 'VBR.RestApi'; Origin = $script:VbrSession.Origin.AbsoluteUri
         ServerName = $script:VbrSession.ServerName; EndpointLabel = $script:VbrSession.EndpointLabel
         Principal = $script:VbrSession.Principal; Profile = $script:VbrSession.Profile
+        AccessMode = $script:VbrSession.AccessMode; AccessValidation = $script:VbrSession.AccessValidation
+        RoleValidation = $script:VbrSession.RoleValidation; AccessValidatedAt = $script:VbrSession.AccessValidatedAt
+        AdminOperationAccess = $(if ($script:VbrSession.AdminOperationAccess) { @{} + $script:VbrSession.AdminOperationAccess } else { @{} })
+        AdminOperationValidatedAt = $(if ($script:VbrSession.AdminOperationValidatedAt) { @{} + $script:VbrSession.AdminOperationValidatedAt } else { @{} })
         AuthenticationMethod = $(if ($script:VbrSession.AuthenticationMethod) { $script:VbrSession.AuthenticationMethod } else { 'Unknown' })
         Generation = $script:VbrSession.Generation; ApiRevision = $(if ($script:VbrSession.ApiRevision) { $script:VbrSession.ApiRevision } else { '1.3-rev2' })
         ServerIdentity = $script:VbrSession.ServerIdentity

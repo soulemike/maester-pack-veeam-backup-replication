@@ -2,13 +2,13 @@
 
 - Scope:
   - Current configuration-backup encryption enablement.
-  - Assessment requires administrator-profile opt-in.
+  - Assessment requires authorized read access to configuration-backup settings.
 - Observed setting: Encryption enabled, disabled, or unavailable/ambiguous.
 - Requirement: Configuration-backup encryption is enabled.
 - Result:
   - **Pass:** Configuration-backup encryption is enabled.
   - **Fail:** Configuration-backup encryption is disabled.
-  - **Investigate:** Opt-in or setting evidence is unavailable or ambiguous.
+  - **Investigate:** Access is denied or setting evidence is unavailable or ambiguous.
 - Not assessed: Encryption of historical backup files or backup recoverability.
 
 ## Why this matters

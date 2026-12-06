@@ -2,15 +2,15 @@
 
 - Scope:
   - Current configuration-backup enablement setting.
-  - Assessment requires explicit administrator-profile opt-in.
+  - Assessment requires authorized read access to configuration-backup settings.
 - Observed setting:
   - Enabled, disabled, or unavailable/ambiguous.
-  - Absent administrator-profile opt-in is **Investigate**.
+  - Denied access or an explicit reader restriction is **Investigate**.
 - Requirement: Configuration backup is enabled.
 - Result:
   - **Pass:** Configuration backup is enabled.
   - **Fail:** Configuration backup is disabled.
-  - **Investigate:** Opt-in or setting evidence is missing or ambiguous.
+  - **Investigate:** Access is denied or setting evidence is missing or ambiguous.
 - Not assessed: Whether a backup ran or its data is recoverable.
 
 ## Why this matters

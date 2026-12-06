@@ -67,9 +67,37 @@ function Format-VbrObjectIdentifier {
     return '**' + $escaped + '** (Object ID: `' + $Id + '`)'
 }
 
+function Get-VbrReaderAdministratorNotice {
+    param([Parameter(Mandatory)]$Verdict)
+    if ($Verdict.Status -cne 'Investigate' -or -not $script:VbrSession) { return $null }
+    $unavailable = (Get-VbrField $Verdict @('AdministratorEvidenceUnavailable')) -eq $true
+    $explicitReader = $script:VbrSession.Profile -ceq 'OperationalReader'
+    if (-not $unavailable -and -not $explicitReader) { return $null }
+    $control = Get-VbrField $Verdict @('Control')
+    if ($control -isnot [string] -or $control -cnotmatch '^\d{4}$') { return $null }
+    if ($null -eq $script:VbrAdministratorTestIds) {
+        if (-not $script:VbrPackRoot) { Initialize-VbrCatalog }
+        $permissions = ConvertFrom-VbrJson ([IO.File]::ReadAllText((Join-Path $script:VbrPackRoot 'catalog/permissions.json')))
+        # Host placeholders have no resource operations and remain unconditional Skipped.
+        $script:VbrAdministratorTestIds = @($permissions.Tests | Where-Object {
+            $_.Profile -ceq 'ComprehensiveAdministrator' -and $_.Operations.Count -gt 0
+        } | ForEach-Object { $_.TestId })
+    }
+    if ('MP.VBR.' + $control -cnotin $script:VbrAdministratorTestIds) { return $null }
+    $explanation = if ($explicitReader) {
+        'This run used the explicit **OperationalReader** collection restriction, so administrator-only evidence was not requested.'
+    } else {
+        'The API denied the administrator-only evidence read for this test (HTTP 403). Access to other endpoints may differ; serverInfo access does not establish an administrator role.'
+    }
+    return '> **⚠ Administrator permissions required — evidence unavailable**' + "`n>`n" +
+        '> **Investigate:** ' + $explanation + ' To collect the results, reconnect without the reader restriction using an approved identity authorized for the required endpoint, then rerun the test. No profile or administrator opt-in is needed for automatic detection. The effective Veeam role is unverified. User/application identity inventory requires an authorized **Backup Administrator** user connection; applications cannot receive that built-in role.'
+}
+
 function ConvertTo-VbrVerdictMarkdown {
     param([Parameter(Mandatory)]$Verdict)
     $finding = ConvertTo-VbrReadableFinding -Verdict $Verdict
+    $administratorNotice = Get-VbrReaderAdministratorNotice -Verdict $Verdict
+    if ($administratorNotice) { $finding = $administratorNotice + "`n`n" + $finding }
     if ($script:VbrSession -and $script:VbrSession.TransportSecurity -in @('Plaintext','CertificateUnverified')) {
         $warning = Get-VbrTransportSecurityWarning $script:VbrSession.TransportSecurity
         if ($warning) { return '**Transport security warning:** ' + $warning + "`n`n" + $finding }

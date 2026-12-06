@@ -76,7 +76,7 @@ public sealed class VbrConnectionTestServer : IDisposable {
         listener.Start(); Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         task = Task.Run(async () => {
             try {
-                for (int count = 0; count < 4; count++) {
+                for (int count = 0; count < 8; count++) {
                     using var client = await listener.AcceptTcpClientAsync(cancellation.Token);
                     using var network = client.GetStream();
                     using var ssl = tls ? new System.Net.Security.SslStream(network, true) : null;
@@ -112,7 +112,7 @@ public sealed class VbrConnectionTestServer : IDisposable {
                         ? (application ? "{\"access_token\":\"SYNTHETIC_ACCESS\",\"token_type\":\"bearer\",\"expires_in\":900}" : "{\"access_token\":\"SYNTHETIC_ACCESS\",\"refresh_token\":\"SYNTHETIC_REFRESH\",\"token_type\":\"bearer\",\"expires_in\":900}")
                         : first.Contains("/api/v1/jobs") ? "{\"data\":[],\"pagination\":{\"total\":0,\"count\":0}}" : "{}";
                     byte[] bytes = Encoding.UTF8.GetBytes(response);
-                    string headers = (redirect ? "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\n" : "HTTP/1.1 200 OK\r\n")
+                    string headers = (redirect ? "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\n" : application && first.Contains("/api/v1/serverInfo") ? "HTTP/1.1 403 Forbidden\r\n" : "HTTP/1.1 200 OK\r\n")
                         + "Connection: close\r\nContent-Type: application/json\r\nContent-Length: " + bytes.Length + "\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), cancellation.Token);
                     await stream.WriteAsync(bytes, cancellation.Token);

@@ -2,7 +2,7 @@
 
 - Scope:
   - Configuration-backup schedule coverage.
-  - Assessment requires administrator-profile opt-in.
+  - Assessment requires authorized read access to configuration-backup settings.
 - Observed setting:
   - Schedule enablement, kind, and days.
   - Known disabled is **Fail** even if days are unavailable.
@@ -10,7 +10,7 @@
 - Result:
   - **Pass:** Scheduling is enabled and covers all required weekdays.
   - **Fail:** Scheduling is disabled, or known schedule days omit a required day.
-  - **Investigate:** Opt-in is absent, evidence is missing or malformed, or policy is invalid. Monthly or unsupported cadence is not weekday coverage.
+  - **Investigate:** Access is denied, evidence is missing or malformed, or policy is invalid. Monthly or unsupported cadence is not weekday coverage.
 - Not assessed: Whether a run completed or data is recoverable.
 
 ## Why this matters
