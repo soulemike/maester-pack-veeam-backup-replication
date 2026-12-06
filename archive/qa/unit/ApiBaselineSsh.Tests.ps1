@@ -163,6 +163,14 @@ function InvokeVbrApiBaselineSshTests {
             $text|Should -Not -Match 'RemoteCertificateValidationCallback|ServerCertificateValidationCallback'
             {Test-ApiBaselineTlsLeaf ([uri]'https://127.0.0.1:1/') ('0'*64)}|Should -Throw
         }
+        It 'suppresses async completion values so the TLS helper returns only its certificate hash' {
+            $text=[IO.File]::ReadAllText($assessment)
+            $awaits=[regex]::Matches($text,'(?m)^\s*\$null=\$(?:connect|authentication)\.GetAwaiter\(\)\.GetResult\(\)\s*$')
+            $awaits.Count|Should -Be 2
+            $body="param(`$connect,`$authentication)`n"+(@($awaits|ForEach-Object Value)-join "`n")
+            $completion=[Threading.Tasks.Task]::Delay(1)
+            @(& ([scriptblock]::Create($body)) $completion $completion).Count|Should -Be 0
+        }
         It 'parses the read-only installer guard without leaking process command lines in its output' {
             $guard=Join-Path $PSScriptRoot '../../lab/guest/Test-ApiBaselineInstallerActivity.ps1'
             $tokens=$null;$errors=$null

@@ -10,12 +10,12 @@ function Test-ApiBaselineTlsLeaf {
     $deadline=[Threading.CancellationTokenSource]::new([timespan]::FromSeconds(25))
     try {
         $connect=$tcp.ConnectAsync($Origin.Host,$Origin.Port,$deadline.Token)
-        $connect.GetAwaiter().GetResult()
+        $null=$connect.GetAwaiter().GetResult()
         $tls=[Net.Security.SslStream]::new($tcp.GetStream(),$false)
         # No callback: .NET validates the chain and the requested hostname before the leaf pin is inspected.
         $options=[Net.Security.SslClientAuthenticationOptions]::new();$options.TargetHost=$Origin.Host
         $authentication=$tls.AuthenticateAsClientAsync($options,$deadline.Token)
-        $authentication.GetAwaiter().GetResult()
+        $null=$authentication.GetAwaiter().GetResult()
         if(-not $tls.IsAuthenticated -or -not $tls.IsEncrypted -or -not $tls.RemoteCertificate){throw 'Lab.ApiBaselineTlsUnverified'}
         $presented=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($tls.RemoteCertificate.GetRawCertData())).ToLowerInvariant()
         if($presented -cne $ExpectedSha256){throw 'Lab.ApiBaselineTlsPinMismatch'}
