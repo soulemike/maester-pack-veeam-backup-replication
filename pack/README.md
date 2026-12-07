@@ -30,7 +30,7 @@ Invoke-Maester -Pack VBR -SkipBuiltIn
 
 For an explicitly approved temporary first run, the commented certificate-check
 bypass is available above. It disables server-identity verification; see
-[certificate setup and risks](docs/setup.md#rest-endpoint-and-tls) before using it.
+[certificate setup and risks](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#rest-endpoint-and-tls) before using it.
 
 The run checks all API-visible supported jobs, repository state records, and
 protected objects by default. Saved scope or policy settings may change that.
@@ -44,7 +44,7 @@ is protected or that a restore will succeed.
 
 ## More information
 
-- [Detailed setup](docs/setup.md): identity, certificate trust, credentials, and installation.
-- [Baseline and scope](docs/baseline.md): policy, result interpretation, and scope options.
-- [Troubleshooting](docs/troubleshooting.md).
-- [Compatibility and validated versions](docs/compatibility.md).
+- [Detailed setup](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md): identity, certificate trust, credentials, and installation.
+- [Baseline and scope](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/baseline.md): policy, result interpretation, and scope options.
+- [Troubleshooting](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/troubleshooting.md).
+- [Compatibility and validated versions](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/compatibility.md).

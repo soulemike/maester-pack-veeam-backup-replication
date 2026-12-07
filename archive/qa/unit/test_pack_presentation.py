@@ -17,7 +17,8 @@ def active_example_lines(example):
 
 
 def normalize_readme_presentation(text):
-    """Ignore only the known banner/demo blocks and repository-relative paths."""
+    """Ignore known banner/demo blocks and this repository's documentation URL forms."""
+    text = text.replace('(https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/', '(docs/')
     text = text.replace('(pack/docs/', '(docs/')
     text = text.replace('(pack/assets/', '(assets/')
     text = re.sub(r'(?m)^!\[[^\]\n]*\]\(assets/banner\.png\)\n\n', '', text)
@@ -51,6 +52,21 @@ class PackPresentationTests(unittest.TestCase):
                             normalize_readme_presentation(content.replace('Install and run.', 'Different instructions.')))
         self.assertNotEqual(normalize_readme_presentation(content),
                             normalize_readme_presentation(content + '\n![Screenshot](assets/other.png)\n'))
+
+    def test_pack_readme_documentation_links_work_outside_github(self):
+        text = (PACK / 'README.md').read_text()
+        links = re.findall(r'\]\(([^)]+)\)', text)
+        doc_links = [link for link in links if '/docs/' in link or link.startswith('docs/')]
+        self.assertEqual(len(doc_links), 5)
+        prefix = 'https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/'
+        for link in doc_links:
+            with self.subTest(link=link):
+                self.assertTrue(link.startswith(prefix))
+                relative = link.removeprefix(prefix).split('#', 1)[0]
+                self.assertTrue((PACK / 'docs' / relative).is_file())
+        root_link = '[Setup](pack/docs/setup.md)\n'
+        published_link = '[Setup](' + prefix + 'setup.md)\n'
+        self.assertEqual(normalize_readme_presentation(root_link), normalize_readme_presentation(published_link))
 
     def test_primary_connection_examples_explain_target_server(self):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
