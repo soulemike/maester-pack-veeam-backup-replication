@@ -9,7 +9,7 @@ function Update-VbrPermissionMatrix {
     $lines.Add('')
     $lines.Add('Generated from `catalog/permissions.json` and `catalog/endpoints.json`. Public schema verification is not a live RBAC probe. Custom permission IDs and edition/visibility behavior remain unverified.')
     $lines.Add('')
-    $lines.Add('All assessment operations below are GET reads. Backup Administrator is nevertheless a privileged, writable account role; a GET-only pack does not make that account read-only. Connections automatically validate access with the supplied approved identity; no profile or administrator opt-in is required.')
+    $lines.Add('Registered REST assessment operations below are GET reads. 4033 makes a separate fresh TLS handshake to the configured HTTPS listener without sending HTTP requests or credentials. Backup Administrator is nevertheless a privileged, writable account role; a GET-only REST pack does not make that account read-only. Connections automatically validate access with the supplied approved identity; no profile or administrator opt-in is required.')
     $lines.Add('')
     $lines.Add('| Test | Evidence access | GET operations | Required visibility |')
     $lines.Add('| --- | --- | --- | --- |')
@@ -20,7 +20,7 @@ function Update-VbrPermissionMatrix {
             "$id (``$($operation.Path)``)"
         }
         $access = if ($test.Operations.Count -eq 0) {
-            if ($test.TestId -ceq 'MP.VBR.4032') { 'Connection metadata' } else { 'Not collected (placeholder)' }
+            if ($test.TestId -ceq 'MP.VBR.4032') { 'Connection metadata' } elseif ($test.TestId -ceq 'MP.VBR.4033') { 'TLS evidence' } else { 'Not collected (placeholder)' }
         } elseif ($test.Profile -ceq 'ComprehensiveAdministrator') { 'Privileged read' }
         else { 'Standard read' }
         $lines.Add("| $($test.TestId) | $access | $($operations -join '<br>') | $($test.Scope) |")

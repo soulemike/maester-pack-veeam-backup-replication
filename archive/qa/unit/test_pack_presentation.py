@@ -57,7 +57,8 @@ class PackPresentationTests(unittest.TestCase):
         text = (PACK / 'README.md').read_text()
         links = re.findall(r'\]\(([^)]+)\)', text)
         doc_links = [link for link in links if '/docs/' in link or link.startswith('docs/')]
-        self.assertEqual(len(doc_links), 5)
+        self.assertEqual(len(doc_links), 6)
+        self.assertEqual(sum(link.endswith('/pqc-readiness.md') for link in doc_links), 1)
         prefix = 'https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/'
         for link in doc_links:
             with self.subTest(link=link):

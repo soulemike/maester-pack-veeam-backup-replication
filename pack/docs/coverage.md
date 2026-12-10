@@ -13,6 +13,8 @@ This crosswalk documents evidence contributions, not compliance or certification
 
 Seven Windows-host placeholders (5010–5016) always skip: no OS instance is inspected and none can pass. Their planned relationships are NotAssessed design metadata, not native Control mappings, scored evidence or executed checks. Analyzer 1003 and 4020 use only Veeam-reported API results at collection time; neither independently validates host or benchmark state.
 
+4033 evaluates only the configured HTTPS listener using a fresh TLS handshake. Observed ML-KEM key exchange and PQ certificate-path algorithms do not establish all client capabilities or classical fallback; revocation follows environment TLS validation policy and is not independently verified. Unavailable observations fail rather than passing or certifying SC-13.
+
 2011 is conditionally Skipped when the complete, nonempty assessed job set has verified day-based retention modes; unknown modes or scope never justify a skip. Restore-point-based jobs Fail with migration guidance, regardless of quantity. This is pack policy, not a framework mandate. 2010 separately assesses the day-based minimum, and a 2011 skip is not evidence that the retention duration passed.
 
 Framework references follow Maester core: `Control` uses `<framework-key>:<requirement-id>`. NIST SP 800-53 references use Maester's built-in `nist-800-53-r5` catalog, without a pack override. CSF 2.0 (`nist-csf-2.0`), SP 800-209 (`nist-800-209`) and SP 1339 (`nist-sp-1339`) use pack-supplied definitions because Maester 3.0.0 does not provide them. Their section/topic entries and mapped-subset limits remain explicit; these keys do not imply additional control coverage.
@@ -61,6 +63,7 @@ NIST SP 1339 is the final **2026 OT Backup Quick Start Guide**, not an 800-serie
 | MP.VBR.4030 | Active | PointInTimeState | NoDirectAlignment | VBR-reported users/groups, role assignments, service-account flags and MFA; advisory review only. |
 | MP.VBR.4031 | Active | PointInTimeState | NoDirectAlignment | VBR-reported application ownership, roles and client-secret expiry metadata on REST 1.3-rev3; advisory review only. |
 | MP.VBR.4032 | Active | PointInTimeState | NoDirectAlignment | Connector-recorded authentication and transport provenance for the current run; application authentication preferred for supported reader automation. |
+| MP.VBR.4033 | Active | PointInTimeState | NoDirectAlignment | Fresh configured HTTPS listener TLS observation: authenticated peer, TLS 1.3 AEAD record protection, verified client offer and approved ML-KEM or ML-KEM hybrid group; validated certificate path ML-DSA/SLH-DSA key and signature algorithm structure. Revocation uses environment policy, not independent verification. |
 | MP.VBR.5010 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned WDigest registry and effective OS instance validation; no Windows host inspected. |
 | MP.VBR.5011 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned LSA protected-process runtime validation; no Windows host inspected. |
 | MP.VBR.5012 | AlwaysSkipped | NotCollected | NoDirectAlignment | Planned Credential Guard runtime validation; no Windows host inspected. |
@@ -319,6 +322,11 @@ Restore-point count is not independent-copy count. Repository availability/free 
 
 - Workloads: Common. Operations: .
 - **NoDirectAlignment:** A connector authentication method is operational provenance, not independent identity verification or full security compliance; administrator-only inventory requires a separate authorized user connection.
+
+### MP.VBR.4033
+
+- Workloads: Server. Operations: .
+- **NoDirectAlignment:** Observed endpoint algorithm readiness does not prove all clients, fallback routes or complete cryptographic policy and SC-13 certification; revocation is not independently verified.
 
 ### MP.VBR.5010
 

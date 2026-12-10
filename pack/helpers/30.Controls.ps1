@@ -685,7 +685,7 @@ function Invoke-VbrNativeControl {
               PreferredVmwareAssignment = 'Unconfigured'; PreferredHypervisorAssignment = ''; ServiceClassPolicyJson = ''
               CatchAllJobId = ''; CatchAllJobName = '' }
         foreach ($name in $defaults.Keys) { if (-not $Policy.ContainsKey($name)) { $Policy[$name] = $defaults[$name] } }
-        if (-not $mode) { $v = New-VbrVerdict Investigate 'Scope mode must be All or Explicit.' }
+        if (-not $mode) { $v = if ($Control -eq '4033') { New-VbrVerdict Fail 'Endpoint PQ readiness cannot be established with invalid assessment settings.' } else { New-VbrVerdict Investigate 'Scope mode must be All or Explicit.' } }
         else {
         switch ($Control) {
             '4030' {
@@ -700,6 +700,7 @@ function Invoke-VbrNativeControl {
                 $v = Test-VbrIdentityInventory -Items @($data.Data) -Kind Applications -AcquiredAt (Get-VbrTimestamp $data.AcquiredAt)
             }
             '4032' { $v = Test-VbrRunAuthenticationReview -Description (Get-VbrConnectionDescription) }
+            '4033' { $v = Test-VbrPqcEndpointReadiness -Evidence (Get-VbrPqcEndpointEvidence) }
             '1003' {
                 if ($Policy.MaximumSecurityAnalyzerAgeHours -isnot [int] -or $Policy.MaximumSecurityAnalyzerAgeHours -le 0) {
                     $v = New-VbrVerdict Investigate 'Security Analyzer age policy must be a positive whole number; no request was sent.'; break
@@ -964,6 +965,12 @@ function Invoke-VbrNativeControl {
         $v | Add-Member -NotePropertyName JobNames -NotePropertyValue $displayNames -Force
         return (Complete-VbrNativeResult $v)
     } catch {
+        if ($Control -eq '4033') {
+            $v = New-VbrVerdict Fail 'Endpoint PQC observation or evaluation was unavailable; readiness cannot be established.'
+            $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control
+            $v | Add-Member -NotePropertyName PolicyDescription -NotePropertyValue (Get-VbrControlPolicyText -Control $Control -Policy $Policy)
+            return (Complete-VbrNativeResult $v)
+        }
         if ($_.Exception.Message -eq 'VBR.ScopeAmbiguous') {
             $v = New-VbrVerdict Investigate 'API-visible scope contains an invalid, duplicate, or unknown identity or type.'
             $v | Add-Member -NotePropertyName Control -NotePropertyValue $Control

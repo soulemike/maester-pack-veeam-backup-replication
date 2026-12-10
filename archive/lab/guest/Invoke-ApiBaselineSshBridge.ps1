@@ -44,7 +44,12 @@ try{
     try{$coverage=$coverageReader.ReadToEnd()|ConvertFrom-Json}finally{$coverageReader.Dispose();$coverageStream.Dispose()}
     $expectedIds=@($coverage.Controls.TestId)
     $placeholderIds=@($coverage.Controls|Where-Object Execution -CEQ 'AlwaysSkipped'|ForEach-Object TestId)
-    if($expectedIds.Count -ne 34 -or @($expectedIds|Select-Object -Unique).Count -ne 34 -or $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
+    $sourceIds=@($zip.Entries|Where-Object{$_.FullName -cmatch '^pack/tests/Test\.MP\.VBR\.[0-9]{4}\.ps1$'}|ForEach-Object{$_.Name.Substring('Test.'.Length,$_.Name.Length-'Test.'.Length-'.ps1'.Length)})
+    if($expectedIds.Count -lt 35 -or $expectedIds.Count -ne $sourceIds.Count -or
+        @($expectedIds|Select-Object -Unique).Count -ne $expectedIds.Count -or
+        @($sourceIds|Select-Object -Unique).Count -ne $sourceIds.Count -or
+        @($sourceIds|Where-Object{$_ -cnotin $expectedIds}).Count -or
+        $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
     if($pins.Count -lt 3 -or $pins.Count -gt 3000){StopLab 'PinInventory'}
     $matched=$false
     foreach($dir in @(Get-ChildItem -LiteralPath 'C:/mpvbrstage' -Directory -Filter 'retained-*')){

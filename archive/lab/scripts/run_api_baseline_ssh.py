@@ -522,7 +522,10 @@ def validate_reports(folder, result, credential, expected_vbr_id):
     catalog = json.loads((ROOT/'pack/catalog/coverage.json').read_text())['Controls']
     expected = {r['TestId']: r.get('Execution') for r in catalog}
     placeholder_count = sum(v == 'AlwaysSkipped' for v in expected.values())
-    if len(expected) != 34 or len(expected) != len(catalog) or placeholder_count != 7:
+    source_ids = {p.name.removeprefix('Test.').removesuffix('.ps1')
+                  for p in (ROOT/'pack/tests').glob('Test.MP.VBR.*.ps1')}
+    if (len(expected) < 35 or len(expected) != len(catalog) or
+            set(expected) != source_ids or placeholder_count != 7):
         fail('Catalog')
     if (receipt.get('taskId') != result['taskId'] or receipt.get('runId') != shared.RUN or
         receipt.get('engine') != '3.0.0' or receipt.get('testCount') != len(expected) or receipt.get('skippedCount') != placeholder_count or
@@ -539,7 +542,8 @@ def validate_reports(folder, result, credential, expected_vbr_id):
     outcomes = receipt.get('outcomes', [])
     if (len(outcomes) != len(expected) or {x['Id'] for x in outcomes} != set(expected) or
         any(x.get('Result') != 'Skipped' if expected[x['Id']] == 'AlwaysSkipped' else
-            x.get('Result') not in (('Failed', 'Investigate', 'Skipped') if x['Id'] == 'MP.VBR.2011' else ('Passed', 'Failed', 'Investigate')) for x in outcomes)):
+            x.get('Result') not in (('Failed', 'Investigate', 'Skipped') if x['Id'] == 'MP.VBR.2011' else
+                ('Passed', 'Failed') if x['Id'] == 'MP.VBR.4033' else ('Passed', 'Failed', 'Investigate')) for x in outcomes)):
         fail('Outcomes')
     dataset = shared.report_json_bytes(native_html)
     if canonical_native_export(json.loads(native_json)) != canonical_native_export(json.loads(dataset)):

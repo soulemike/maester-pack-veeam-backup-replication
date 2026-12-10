@@ -347,11 +347,15 @@ function Report([string]$Label,[string]$Method,[pscredential]$Credential,[string
         $connected=$true
         $result=Invoke-Maester -Pack VBR -SkipBuiltIn -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output -ErrorAction Stop
         $ids=@($result.Tests.Id)
-        if($ids.Count -ne 34 -or @($ids|Select-Object -Unique).Count -ne 34 -or @($Expected|Where-Object{$_ -cnotin $ids}).Count){Stop-Identity 'TestInventory'}
+        if($Expected.Count -lt 35 -or $ids.Count -ne $Expected.Count -or
+            @($ids|Select-Object -Unique).Count -ne $Expected.Count -or
+            @($Expected|Where-Object{$_ -cnotin $ids}).Count){Stop-Identity 'TestInventory'}
         foreach($id in 5010..5016){
             $test=@($result.Tests|Where-Object Id -CEQ ('MP.VBR.'+$id))
             if($test.Count -ne 1 -or $test[0].Result -cne 'Skipped' -or $test[0].Benchmark){Stop-Identity 'HostTestExecuted'}
         }
+        $pqc=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.4033')
+        if($pqc.Count -ne 1 -or $pqc[0].Result -cnotin @('Passed','Failed')){Stop-Identity 'PqcOutcome'}
         $migration=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.2011')[0]
         if($migration.Result -cnotin @('Skipped','Failed')){Stop-Identity 'RetentionOutcome'}
         if($migration.Result -ceq 'Skipped' -and [string]$migration.ResultDetail.TestResult -notmatch 'All assessed jobs use day-based retention'){
@@ -460,7 +464,11 @@ public sealed class VbrIdentityPinnedTlsHandler : HttpClientHandler {
     $pack=Join-Path $expanded 'pack';$catalog=Join-Path $pack 'catalog/coverage.json'
     if(-not [IO.File]::Exists($catalog) -or -not [IO.File]::Exists((Join-Path $pack 'maester-pack.json'))){Stop-Identity 'PackMissing'}
     $expected=@((Small $catalog 2097152|ConvertFrom-Json).Controls.TestId)
-    if($expected.Count -ne 34 -or @($expected|Select-Object -Unique).Count -ne 34){Stop-Identity 'CatalogMismatch'}
+    $sourceIds=@(Get-ChildItem -LiteralPath (Join-Path $pack 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.'.Length)})
+    if($expected.Count -lt 35 -or $expected.Count -ne $sourceIds.Count -or
+        @($expected|Select-Object -Unique).Count -ne $expected.Count -or
+        @($sourceIds|Select-Object -Unique).Count -ne $sourceIds.Count -or
+        @($sourceIds|Where-Object{$_ -cnotin $expected}).Count){Stop-Identity 'CatalogMismatch'}
     $hashes=(Small (Join-Path $expanded 'module-hashes.json') 2097152)|ConvertFrom-Json -AsHashtable
     if($hashes.Count -lt 3 -or $hashes.Count -gt 3000){Stop-Identity 'ModuleManifest'}
     $moduleRoot=$null

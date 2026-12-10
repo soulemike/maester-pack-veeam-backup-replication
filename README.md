@@ -1,6 +1,6 @@
 # Veeam Backup & Replication Checks
 
-Read-only community Maester pack with **34 controls**. Not affiliated with or
+Read-only community Maester pack with **35 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
 ## Quickstart
@@ -50,3 +50,4 @@ is protected or that a restore will succeed.
 - [Baseline and scope](pack/docs/baseline.md): policy, result interpretation, and scope options.
 - [Troubleshooting](pack/docs/troubleshooting.md).
 - [Compatibility and validated versions](pack/docs/compatibility.md).
+- [PQC readiness](pack/docs/pqc-readiness.md): observed certificate and TLS requirements.

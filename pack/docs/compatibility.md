@@ -11,7 +11,7 @@ This community pack is not affiliated with or endorsed by Veeam Software. Compat
 | VBR | 13.1 minimum build `13.1.2.57`; 13.2 minimum build `13.2.0.193` | `VBR.MinimumServerBuild` applies as well. Recheck current Veeam patch guidance, edition features, and licensing before use; these dated pack floors are not vendor support statements. |
 | REST API | Password: `1.3-rev2` default; Application: `1.3-rev3` default | Application authentication requires VBR 13.2.0.193 or newer. VBR 13.1 prefers HTTPS 443; 9419 remains backward compatible. Confirm the listener configured at the site. |
 
-The pack documents **34 controls**: 27 active VBR API/provenance checks and seven Windows-host validation placeholders that always return **Skipped**. The placeholders collect no OS or API evidence on any platform and are not Windows-host qualification. Active checks include Veeam-reported Security & Compliance Analyzer metadata and findings; these are not direct validation of Windows settings. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
+The pack documents **35 controls**: 28 active VBR API/TLS/provenance checks and seven Windows-host validation placeholders that always return **Skipped**. The placeholders collect no OS or API evidence on any platform and are not Windows-host qualification. Active checks include Veeam-reported Security & Compliance Analyzer metadata and findings; these are not direct validation of Windows settings. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
 
 Native framework references are limited evidence metadata: the 15 mapped controls describe supporting evidence for selected facets, not full-framework coverage or compliance. The seven host placeholders have planned relationships only; they are not `NativeControl` mappings. Planned framework references include NIST SP 800-53 CM-6, SC-7, SI-3, and AC-6, and an unassessed CSF PR.PS-01 gap; these are not compliance claims. The two analyzer controls have no direct native-control mapping. Existing restore, copy, and isolation gaps remain unassessed.
 
@@ -74,7 +74,7 @@ existed when that evidence was collected; it is not a retained application.
 
 | Configuration | Evidence |
 | --- | --- |
-| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | An earlier expanded-pack 22-control qualification is local; default-all scope is separate from the retained explicitly scoped 21-control live run. It does not qualify the added analyzer and identity controls or the Windows-host placeholders in the current 34-control pack. |
+| Maester **3.0.0 GA**, PowerShell **7.6.4** locally | An earlier expanded-pack 22-control qualification is local; default-all scope is separate from the retained explicitly scoped 21-control live run. It does not qualify subsequently added controls or the Windows-host placeholders. |
 | Maester **3.0.0 GA**, PowerShell **7.7.0**, Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419** | Read-only retained-lab E2E completed **2026-12-01**. Both native reports executed all 21 controls and passed browser checks; eight diagnostic GETs returned 200. |
 | Windows VBR **13.1.2.57**, REST **1.3-rev2**, HTTPS **9419**, VBR-managed Windows Agent backups | Live connection and scoped assessment verified. This is a controlled lab, not production certification. |
 | Historical Maester **3.0.0-rc83** (module version 3.0.0), PowerShell **7.6.4** on the assessment host | Previous local installation, native execution, regression and report checks; not evidence for GA by itself. |
@@ -94,7 +94,7 @@ semantics remain schema/synthetic-qualified; the retained Windows Agent lab cann
 validate effective VMware tag membership or catch-all asset coverage.
 
 The retained live results below are from the older, explicitly scoped 21-control
-run. They do not qualify the current 34-control scope, the analyzer and identity checks, or any
+run. They do not qualify the current expanded scope, the analyzer and identity checks, or any
 Windows-host state. The seven Windows-host placeholders remain **Skipped** and
 must not be counted as passed or compliant.
 
@@ -206,6 +206,22 @@ cleanup verified and no pending installer activity. No new VMs/disks, role grant
 application creation, credential resets, or assessment-issued backup, restore or
 analyzer-start commands were used. The API inventory is Veeam-reported, not direct
 hypervisor membership, Windows-security validation or production certification.
+
+## PQC endpoint readiness qualification
+
+4033 is a new, strict observed-connection check with local unit, parser and native
+report coverage only. The earlier 34-control live reports remain unchanged and
+do not qualify this new control. No new live PQC handshake has been performed.
+
+The collector needs the operating system's TLS provider to negotiate an accepted
+ML-KEM group and authenticate PQC certificate keys/signatures. An older or
+restricted provider can prevent collection even when a server is capable. Such
+missing evidence Fails this control with an assessor-capability explanation; it
+must not be labelled proof that the server is classical. A Pass covers one
+observed connection and the platform-validated certificate path, not every DNS
+backend, classical fallback refusal, stored-backup encryption or FIPS certification.
+Revocation follows the environment's TLS policy and is not independently verified.
+See [PQC readiness](pqc-readiness.md) for accepted algorithms and evidence limits.
 
 ## Not the target
 

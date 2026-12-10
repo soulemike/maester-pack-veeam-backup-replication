@@ -148,7 +148,7 @@ function Invoke-VbrNativeValidation {
         $allControlIds = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.MP.VBR.'.Length)}|Sort-Object)
         $alwaysSkipped = @($classificationCatalog.Controls | Where-Object { $_.Execution -ceq 'AlwaysSkipped' } | ForEach-Object { $_.TestId.Substring('MP.VBR.'.Length) })
         $evaluatedCount=$allControlIds.Count-$alwaysSkipped.Count
-        if($allControlIds.Count -ne $classificationCatalog.Controls.Count -or $allControlIds.Count -ne 34 -or $alwaysSkipped.Count -ne 7 -or $evaluatedCount -ne 27){throw 'Native catalog must declare 27 API/provenance checks and 7 always-skipped host controls'}
+        if($allControlIds.Count -ne $classificationCatalog.Controls.Count -or $allControlIds.Count -ne 35 -or $alwaysSkipped.Count -ne 7 -or $evaluatedCount -ne 28){throw 'Native catalog must declare 28 active checks and 7 always-skipped host controls'}
         $matrix = @()
         foreach ($control in $allControlIds) {
             if ($control -in $alwaysSkipped) {
@@ -165,6 +165,11 @@ function Invoke-VbrNativeValidation {
                     param($case)
                     $script:qaScenario = $case
                     $script:qaEvidenceOperations = $null
+                    if (-not $script:qaOriginalPqcProbe) { $script:qaOriginalPqcProbe = (Get-Command Get-VbrPqcEndpointEvidence).ScriptBlock }
+                    function script:Get-VbrPqcEndpointEvidence {
+                        if ($script:qaScenario.PSObject.Properties['PqcEvidence']) { return $script:qaScenario.PqcEvidence }
+                        return [pscustomobject]@{ ObservationSucceeded=$false; FailureCode='ObservationUnavailable' }
+                    }
                     function script:Get-VbrAssessmentEvidence {
                         param([Parameter(Mandatory)][string]$OperationId, [hashtable]$Parameters = @{}, [switch]$BypassCache)
                         if($script:VbrOperations[$OperationId].AdminOnly -and $script:VbrSession.AccessMode -ne 'ComprehensiveAdministrator' -and
@@ -345,6 +350,7 @@ function Invoke-VbrNativeValidation {
         $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
         $expectedFull['1003']='Passed';$expectedFull['4020']='Investigate'
         foreach($id in @('4030','4031','4032')){$expectedFull[$id]='Investigate'}
+        $expectedFull['4033']='Failed'
         foreach($id in $alwaysSkipped){$expectedFull[$id]='Skipped'}
         foreach ($row in $fullRows) {
             $key=$row.Id.Substring('MP.VBR.'.Length)
@@ -352,7 +358,9 @@ function Invoke-VbrNativeValidation {
             $expected=$expectedFull[$key]
             if ($row.Result -ne $expected -or $row.Product -ne 'Veeam Backup & Replication' -or -not $row.Area) { throw "Full native report mismatch: $($row.Id)" }
             if($row.Result -eq 'Skipped'){continue}
-            if ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state(?: / Required state)?\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
+            if ($key -eq '4033') {
+                if ($row.ResultDetail.TestResult -notmatch '\| Dimension \| Current \| Required \| Result \| Reason \|' -or $row.ResultDetail.TestResult -notmatch 'not independently verified' -or $row.ResultDetail.TestDescription -notmatch 'rfc8446') { throw 'Native PQC finding mismatch' }
+            } elseif ($row.ResultDetail.TestResult -match 'Assessment:|https?://|<br>|\| Item \|' -or $row.ResultDetail.TestResult -notmatch '\*\*Current state(?: / Required state)?\*\*' -or $row.ResultDetail.TestResult -notmatch '\*\*Required state\*\*' -or $row.ResultDetail.TestDescription -notmatch 'https://helpcenter.veeam.com/') { throw "Native finding presentation/Markdown references mismatch: $($row.Id)" }
         }
         $htmlReports = @(Get-ChildItem -LiteralPath $fullReportFolder -Filter '*.html' -File)
         if ($htmlReports.Count -ne 1 -or [IO.File]::ReadAllText($htmlReports[0].FullName) -notmatch 'data:image/svg\+xml;base64,') { throw 'Full native report product icon missing.' }
@@ -447,6 +455,7 @@ function Invoke-VbrNativeValidation {
         $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
         $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
         foreach($id in @('4030','4031','4032')){$expectedMinimum[$id]='Investigate'}
+        $expectedMinimum['4033']='Failed'
         foreach($id in $alwaysSkipped){$expectedMinimum[$id]='Skipped'}
         if($minimumRows.Count -ne $allControlIds.Count){throw 'Native no-config run omitted controls'}
         $noticePermissions=Get-Content -LiteralPath (Join-Path $Bundle 'catalog/permissions.json') -Raw|ConvertFrom-Json
@@ -485,7 +494,10 @@ function Invoke-VbrNativeValidation {
             NativeConnectionOptIns = $true; NativeConnectionLifecycleRequests = 8; StringOptInSentNoRequests = $true
             Artifacts = $run; LiveVerified = $false }
     } finally {
-        if ($module) { & $module { if ($script:VbrSession) { $script:VbrSession.Client.Dispose() }; $script:VbrSession = $null; Clear-VbrCache; $script:VbrScope = $null } }
+        if ($module) { & $module {
+            if ($script:qaOriginalPqcProbe) { Set-Item Function:script:Get-VbrPqcEndpointEvidence -Value $script:qaOriginalPqcProbe; $script:qaOriginalPqcProbe = $null }
+            if ($script:VbrSession) { $script:VbrSession.Client.Dispose() }; $script:VbrSession = $null; Clear-VbrCache; $script:VbrScope = $null
+        } }
         Clear-MtConnectionState -Service VBR.RestApi -ErrorAction SilentlyContinue
         $env:MAESTER_PACK_HOME = $oldHome; $env:MAESTER_DISABLE_TELEMETRY = $oldTelemetry
         Pop-Location

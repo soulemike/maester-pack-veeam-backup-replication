@@ -37,6 +37,7 @@ function Get-VbrControlPolicyText {
         '4030' { 'Review VBR users and groups, assigned roles, service-account flags and reported MFA. This advisory does not validate underlying account enablement or grant/revoke access.' }
         '4031' { 'Review registered VBR applications, ownership, roles and reported secret expiry. Inventory requires an authorized Backup Administrator and REST 1.3-rev3; no secret value is assessed or displayed.' }
         '4032' { 'Prefer application authentication for supported read-only automation. Administrator-only inventory requires a separate authorized user connection; review the actual connector-recorded method, endpoint, revision and TLS state.' }
+        '4033' { 'Require a fresh authenticated TLS 1.3 connection to the configured HTTPS listener with observed approved ML-KEM or ML-KEM hybrid key exchange, a verified client offer, approved AEAD record protection and a validated ML-DSA/SLH-DSA certificate path. Missing, invalid, non-PQC or unverifiable evidence fails. Revocation follows environment policy and is not independently verified; other connections and classical fallback are not assessed.' }
     }
 }
 

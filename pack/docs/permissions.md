@@ -2,7 +2,7 @@
 
 Generated from `catalog/permissions.json` and `catalog/endpoints.json`. Public schema verification is not a live RBAC probe. Custom permission IDs and edition/visibility behavior remain unverified.
 
-All assessment operations below are GET reads. Backup Administrator is nevertheless a privileged, writable account role; a GET-only pack does not make that account read-only. Connections automatically validate access with the supplied approved identity; no profile or administrator opt-in is required.
+Registered REST assessment operations below are GET reads. 4033 makes a separate fresh TLS handshake to the configured HTTPS listener without sending HTTP requests or credentials. Backup Administrator is nevertheless a privileged, writable account role; a GET-only REST pack does not make that account read-only. Connections automatically validate access with the supplied approved identity; no profile or administrator opt-in is required.
 
 | Test | Evidence access | GET operations | Required visibility |
 | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ All assessment operations below are GET reads. Backup Administrator is neverthel
 | MP.VBR.4030 | Privileged read | ViewAllUsers (`/api/v1/security/users`) | Complete bounded VBR users/groups inventory; advisory role, service-account and MFA review; no OS-account enablement inference. |
 | MP.VBR.4031 | Privileged read | ViewAllApplications (`/api/v1/security/applications`) | REST 1.3-rev3 application inventory; advisory ownership, roles and secret-expiry metadata review; no secret values collected. |
 | MP.VBR.4032 | Connection metadata |  | Connector-recorded authentication, endpoint, API revision, times, TLS, direct role discovery and collection-behavior flags; no displayed profile, token decoding or additional request. |
+| MP.VBR.4033 | TLS evidence |  | Configured HTTPS listener only: fresh unauthenticated TLS observation with authenticated peer, approved ML-KEM or ML-KEM hybrid key exchange and a validated ML-DSA/SLH-DSA certificate path. No REST request, credential, host OS inspection or independent revocation check. |
 | MP.VBR.5010 | Not collected (placeholder) |  | Always skipped: WDigest host validation not implemented; no OS instance inspected. |
 | MP.VBR.5011 | Not collected (placeholder) |  | Always skipped: LSA protected-process runtime validation not implemented; no OS instance inspected. |
 | MP.VBR.5012 | Not collected (placeholder) |  | Always skipped: Credential Guard runtime validation not implemented; no OS instance inspected. |

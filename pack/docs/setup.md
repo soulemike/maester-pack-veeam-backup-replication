@@ -56,10 +56,13 @@ helper loading is required. Maester uses its defaults and any saved
 configuration. `VBR.ScopeMode` defaults to **All**:
 job, repository-state and protected-object checks discover their API-visible
 supported scope automatically. The connector defaults to automatic access
-validation when `Profile` is omitted. Assessments include all **34 controls**: 27
-active VBR API checks and seven Windows-host placeholders that always return
+validation when `Profile` is omitted. Assessments include all **35 controls**: 28
+active VBR API/TLS/provenance checks and seven Windows-host placeholders that always return
 **Skipped**. Permission-denied administrator evidence returns **Investigate**;
 no account or role is elevated automatically.
+4033 independently observes the configured HTTPS listener's certificate and TLS
+handshake for [PQC readiness](pqc-readiness.md). Its strict policy Fails missing,
+unverifiable or non-PQC evidence; this exception does not change other controls.
 Site-specific tagging, service-class and catch-all policies remain unconfigured
 until you supply them. The analyzer controls read Veeam-reported metadata and
 findings; they do not directly validate Windows settings or establish that the

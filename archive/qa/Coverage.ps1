@@ -87,7 +87,7 @@ function Test-VbrCoverageCatalog {
         if ($control.Contains('EndpointIds') -or $control.Contains('Workloads')) { throw 'Coverage.DuplicatedPermissionEvidence' }
         $controls[$control.TestId]=$control
     }
-    foreach($id in @('MP.VBR.1003','MP.VBR.4020','MP.VBR.4030','MP.VBR.4031','MP.VBR.4032')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
+    foreach($id in @('MP.VBR.1003','MP.VBR.4020','MP.VBR.4030','MP.VBR.4031','MP.VBR.4032','MP.VBR.4033')+@(5010..5016|ForEach-Object{"MP.VBR.$_"})) {
         if(-not $controls.ContainsKey($id)){throw 'Coverage.MissingControl'}
     }
     if(@($Catalog.Controls|Where-Object Execution -CEQ AlwaysSkipped).Count -ne 7){throw 'Coverage.InvalidSkippedControl'}
@@ -191,6 +191,7 @@ function Get-VbrCoverageMarkdown {
     $lines.Add('- **NotAssessed:** required evidence is not collected; never infer a pass.')
     $lines.Add('- **NoDirectAlignment:** the VBR control remains useful but has no defensible direct match in this selected crosswalk.');$lines.Add('')
     $lines.Add('Seven Windows-host placeholders (5010–5016) always skip: no OS instance is inspected and none can pass. Their planned relationships are NotAssessed design metadata, not native Control mappings, scored evidence or executed checks. Analyzer 1003 and 4020 use only Veeam-reported API results at collection time; neither independently validates host or benchmark state.');$lines.Add('')
+    $lines.Add('4033 evaluates only the configured HTTPS listener using a fresh TLS handshake. Observed ML-KEM key exchange and PQ certificate-path algorithms do not establish all client capabilities or classical fallback; revocation follows environment TLS validation policy and is not independently verified. Unavailable observations fail rather than passing or certifying SC-13.');$lines.Add('')
     $lines.Add('2011 is conditionally Skipped when the complete, nonempty assessed job set has verified day-based retention modes; unknown modes or scope never justify a skip. Restore-point-based jobs Fail with migration guidance, regardless of quantity. This is pack policy, not a framework mandate. 2010 separately assesses the day-based minimum, and a 2011 skip is not evidence that the retention duration passed.');$lines.Add('')
     $lines.Add('Framework references follow Maester core: `Control` uses `<framework-key>:<requirement-id>`. NIST SP 800-53 references use Maester''s built-in `nist-800-53-r5` catalog, without a pack override. CSF 2.0 (`nist-csf-2.0`), SP 800-209 (`nist-800-209`) and SP 1339 (`nist-sp-1339`) use pack-supplied definitions because Maester 3.0.0 does not provide them. Their section/topic entries and mapped-subset limits remain explicit; these keys do not imply additional control coverage.');$lines.Add('')
     $lines.Add('## Source and version boundaries');$lines.Add('')

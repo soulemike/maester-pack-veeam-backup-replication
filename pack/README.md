@@ -2,7 +2,7 @@
 
 ![Veeam Backup & Replication — Security checks for stronger resilience](assets/banner.png)
 
-Read-only community Maester pack with **34 controls**. Not affiliated with or
+Read-only community Maester pack with **35 controls**. Not affiliated with or
 endorsed by Veeam Software.
 
 ## Quickstart
@@ -48,3 +48,4 @@ is protected or that a restore will succeed.
 - [Baseline and scope](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/baseline.md): policy, result interpretation, and scope options.
 - [Troubleshooting](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/troubleshooting.md).
 - [Compatibility and validated versions](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/compatibility.md).
+- [PQC readiness](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/pqc-readiness.md): observed certificate and TLS requirements.

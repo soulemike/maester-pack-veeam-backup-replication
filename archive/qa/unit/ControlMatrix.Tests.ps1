@@ -14,6 +14,8 @@ function InvokeVbrControlMatrixTests {
             . "$PSScriptRoot/../../../pack/helpers/26.AssessmentScope.ps1"
             . "$PSScriptRoot/../../../pack/helpers/27.SecurityAnalyzer.ps1"
             . "$PSScriptRoot/../../../pack/helpers/30.Controls.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/31.PqcAssessment.ps1"
+            . "$PSScriptRoot/../../../pack/helpers/32.PqcPresentation.ps1"
             . "$PSScriptRoot/../../../pack/helpers/35.Reporting.ps1"
             . "$PSScriptRoot/../../../pack/helpers/36.Presentation.ps1"
             . "$PSScriptRoot/../ControlScenarios.ps1"
@@ -34,6 +36,7 @@ function InvokeVbrControlMatrixTests {
                 [pscustomobject]@{ Data = $script:scenario.Operations[$OperationId]; Complete = $true
                     ApiRevision = '1.3-rev2'; AcquiredAt = $script:scenario.AcquiredAt; CompletedAt = $script:scenario.AcquiredAt }
             }
+            Mock Get-VbrPqcEndpointEvidence { if ($script:scenario.PSObject.Properties['PqcEvidence']) { $script:scenario.PqcEvidence } else { [pscustomobject]@{ ObservationSucceeded=$false; FailureCode='ObservationUnavailable' } } }
             Mock Add-MtTestResultDetail { $script:details += [pscustomobject]@{ Investigate = [bool]$Investigate; Result = $Result; SkippedBecause=$SkippedBecause; SkippedCustomReason=$SkippedCustomReason } }
         }
         It 'MP.VBR.<Control> yields <Outcome> through the real dispatcher and normalizers' -ForEach $cases {
@@ -219,7 +222,7 @@ function InvokeVbrControlMatrixTests {
             $script:details[-1].Result|Should -Match 'Assignment preference: \*\*Not configured\*\*'
             Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 0
         }
-        It 'rejects collection permission errors without leaking private error text' -ForEach @($cases | Where-Object {$_.Outcome -eq 'Pass' -and $_.Control -ne '4032'}) {
+        It 'rejects collection permission errors without leaking private error text' -ForEach @($cases | Where-Object {$_.Outcome -eq 'Pass' -and $_.Control -notin @('4032','4033')}) {
             $script:scenario = Get-VbrControlScenario -Control $Control -Outcome Pass
             Mock Get-VbrAssessmentEvidence { throw 'VBR.PermissionDenied' }
             { Invoke-VbrNativeControl $Control $script:scenario.Policy } | Should -Throw 'VBR.AssessmentError: VBR.PermissionDenied'

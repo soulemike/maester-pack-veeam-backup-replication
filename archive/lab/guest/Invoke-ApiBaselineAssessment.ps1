@@ -188,8 +188,12 @@ try {
     $postRunProof=Get-ApiBaselineConnectionProof -ExpectedVbrId $task.expectedVbrId -Origin $origin
     $expected=@((Get-Content (Join-Path $pack 'catalog/coverage.json') -Raw|ConvertFrom-Json).Controls.TestId)
     $actualIds=@($result.Tests.Id)
-    if($expected.Count -ne 34 -or @($expected|Select-Object -Unique).Count -ne 34 -or
-        $actualIds.Count -ne 34 -or @($actualIds|Select-Object -Unique).Count -ne 34 -or
+    $sourceIds=@(Get-ChildItem -LiteralPath (Join-Path $pack 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.'.Length)})
+    if($expected.Count -lt 35 -or $expected.Count -ne $sourceIds.Count -or
+        @($expected|Select-Object -Unique).Count -ne $expected.Count -or
+        @($sourceIds|Select-Object -Unique).Count -ne $expected.Count -or
+        @($sourceIds|Where-Object{$_ -cnotin $expected}).Count -or
+        $actualIds.Count -ne $expected.Count -or @($actualIds|Select-Object -Unique).Count -ne $expected.Count -or
         @($expected|Where-Object{$_ -cnotin $actualIds}).Count){throw 'Lab.ApiBaselineTestInventory'}
     $placeholders=@((Get-Content (Join-Path $pack 'catalog/coverage.json') -Raw|ConvertFrom-Json).Controls|
         Where-Object Execution -CEQ 'AlwaysSkipped'|ForEach-Object TestId)
@@ -200,6 +204,8 @@ try {
     }
     $errorCount=@($result.Tests|Where-Object Result -CEQ 'Error').Count
     if($errorCount -ne 0){throw 'Lab.ApiBaselineNativeErrors'}
+    $pqc=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.4033')
+    if($pqc.Count -ne 1 -or $pqc[0].Result -cnotin @('Passed','Failed')){throw 'Lab.ApiBaselinePqcOutcome'}
     $migration=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.2011')[0]
     if($migration.Result -ceq 'Passed' -or ($migration.Result -ceq 'Skipped' -and $migration.ResultDetail.TestResult -notmatch 'All assessed jobs use day-based retention')){throw 'Lab.ApiBaselineRetentionOutcome'}
     $phase='Report'

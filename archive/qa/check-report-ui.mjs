@@ -110,6 +110,16 @@ try {
       if (!(noticeText.includes('Administrator-only evidence collection was explicitly restricted for this run, so that evidence was not requested.') || noticeText.includes('HTTP 403')) || !noticeText.includes('approved identity authorized for the required endpoint') || !noticeText.includes('administrator opt-in') || !noticeText.includes('Backup Administrator')) throw new Error(`${test.Id}: access notice does not explain unavailable evidence and how to collect it`);
     }
     if (/<br>|Assessment:/.test(text) || !text.includes('Current state') || !text.includes('Required state')) throw new Error(`${test.Id}: invalid rendered finding`);
+    if (test.Id === 'MP.VBR.4033') {
+      if (!['Passed', 'Failed'].includes(test.Result) || test.Severity !== 'High' || test.Benchmark) throw new Error('4033: unsupported PQC verdict or classification');
+      if (await tables.count() !== 1 || (await tables.first().locator('thead th').allTextContents()).join(',') !== 'Dimension,Current,Required,Result,Reason') throw new Error('4033: PQC dimension table is missing');
+      const pqRows = await tables.first().locator('tbody tr').all();
+      const names = await Promise.all(pqRows.map(async row => (await row.locator('td').first().innerText()).trim()));
+      if (pqRows.length !== 7 || names.join(',') !== 'Required state,Observation,Trust,Protocol,RecordProtection,DataKeyExchange,CertificateSignatures') throw new Error('4033: six observed dimensions plus guidance required');
+      if (!text.includes('not independently verified') || !text.includes('Observed HTTPS listener TLS only') || !text.includes('Negotiated key exchange:')) throw new Error('4033: observation scope, revocation or key exchange missing');
+      const evidenceText = JSON.stringify(test.ResultDetail);
+      if (/CertificateRaw(?:Data|Bytes)?|PRIVATE_[A-Z_]+|(?:https?:\/\/)[^\s<>]+@|(?:Bearer\s+[A-Za-z0-9._-]+)/i.test(evidenceText)) throw new Error('4033: raw certificate or credential appeared in finding');
+    }
     if (['MP.VBR.2010', 'MP.VBR.2011'].includes(test.Id)) {
       const legacy = hasComparison ? tables.locator('tbody tr').filter({ hasText: 'Upgrade to day-based retention' }) : null;
       if ((legacy && await legacy.count()) || text.includes('Retention mode: Restore points')) {

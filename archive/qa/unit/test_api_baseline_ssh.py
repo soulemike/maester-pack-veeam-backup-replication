@@ -55,6 +55,14 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Outcomes'):
             self.validate_retention_fixture(other_skip=True)
 
+    def test_pqc_failed_observation_is_allowed_but_unknown_or_skipped_is_not(self):
+        self.validate_retention_fixture(change=lambda tests, proof: next(
+            t for t in tests if t['Id']=='MP.VBR.4033').update(Result='Failed'))
+        for result in ('Investigate', 'Skipped', 'Error'):
+            with self.subTest(result=result), self.assertRaisesRegex(RuntimeError,'Outcomes'):
+                self.validate_retention_fixture(change=lambda tests, proof, result=result: next(
+                    t for t in tests if t['Id']=='MP.VBR.4033').update(Result=result))
+
     def test_native_export_equivalence_preserves_findings_and_real_errors(self):
         a={'Tests':[{'Id':'test','Result':'Skipped','ErrorRecord':['native skip'],'ResultDetail':{'RelatedObjects':[],'TestResult':'Not assessed'}}]}
         b={'Tests':[{'Id':'test','Result':'Skipped','ResultDetail':{'RelatedObjects':None,'TestResult':'Not assessed'}}]}

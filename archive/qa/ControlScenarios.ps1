@@ -1,7 +1,7 @@
 function Get-VbrControlScenario {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('1001','1002','1003','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011','4020','4030','4031','4032')][string]$Control,
+        [Parameter(Mandatory)][ValidateSet('1001','1002','1003','2001','2002','2003','2010','2011','2012','2013','2014','2015','2016','3001','3002','3003','3004','3005','3006','3007','4001','4010','4011','4020','4030','4031','4032','4033')][string]$Control,
         [Parameter(Mandatory)][ValidateSet('Pass','Fail','Investigate')][string]$Outcome
     )
     # Each invocation owns fresh data; neither the source fixture nor another scenario is mutated.
@@ -140,8 +140,23 @@ function Get-VbrControlScenario {
     }
     if ($Control -eq '2015') { $operations.GetAllJobs = @([pscustomobject]@{id=$jobId;type=$job.type;name=$job.name},[pscustomobject]@{id=$secondJobId;type=$second.type;name=$second.name}) }
     $scenario = [pscustomobject]@{ Control = $Control; Id = "MP.VBR.$Control"; Outcome = $Outcome
-        ExpectedStatus = $(if ($Control -eq '2011' -and $Outcome -eq 'Pass') { 'Skipped' } elseif ($Control -in @('4011','4030','4031','4032') -or ($Control -eq '4020' -and $Outcome -eq 'Pass')) { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
+        ExpectedStatus = $(if ($Control -eq '4033' -and $Outcome -eq 'Investigate') { 'Fail' } elseif ($Control -eq '2011' -and $Outcome -eq 'Pass') { 'Skipped' } elseif ($Control -in @('4011','4030','4031','4032') -or ($Control -eq '4020' -and $Outcome -eq 'Pass')) { 'Investigate' } else { $Outcome }); Policy = $policy; Operations = $operations
         JobId = $jobId; ObjectId = $objectId; RepositoryId = $repositoryId; AcquiredAt = $now }
     if ($jobsById) { $scenario | Add-Member -NotePropertyName JobsById -NotePropertyValue $jobsById }
+    if ($Control -eq '4033') {
+        $cert = [pscustomobject]@{ PublicKeyOid='2.16.840.1.101.3.4.3.17'; PublicKeyParametersAbsent=$true
+            PublicKeyBytes=1312; PublicKeyUnusedBits=0; SignatureOid='2.16.840.1.101.3.4.3.17'
+            TbsSignatureOid='2.16.840.1.101.3.4.3.17'; SignatureParametersAbsent=$true
+            SignatureBytes=2420; SignatureUnusedBits=0; StructureValid=$true; FingerprintSha256=('a'*64) }
+        $pqc = [pscustomobject]@{ AcquiredAt=$now.ToString('o'); EndpointLabel='https://synthetic.invalid:443'
+            TransportSecurity='Verified'; ObservationSucceeded=$true; FailureCode='None'; TlsProtocol='Tls13'
+            CipherSuiteId=4866; CipherSuiteName='TLS_AES_256_GCM_SHA384'; ClientOfferedGroups=@(4588)
+            ClientCapabilitiesVerified=$true; KeyExchangeGroupId=4588; KeyExchangeGroupName='X25519MLKEM768'
+            FreshHandshake=$true; AuthenticatedPeer=$true; ValidatedPath=@($cert); LeafFingerprintSha256=('a'*64)
+            RevocationProvenance='EnvironmentPolicyNotIndependentlyVerified' }
+        if ($Outcome -eq 'Fail') { $pqc.KeyExchangeGroupId=29; $pqc.KeyExchangeGroupName='X25519' }
+        if ($Outcome -eq 'Investigate') { $pqc.ObservationSucceeded=$false; $pqc.FailureCode='ObservationUnavailable'; $pqc.ClientCapabilitiesVerified=$false }
+        $scenario | Add-Member -NotePropertyName PqcEvidence -NotePropertyValue $pqc
+    }
     return $scenario
 }

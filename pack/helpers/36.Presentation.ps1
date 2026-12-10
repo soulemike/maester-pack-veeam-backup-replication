@@ -29,6 +29,7 @@ function Get-VbrFindingItemLabel {
         '4030' { 'VBR users and groups review' }
         '4031' { 'VBR registered applications review' }
         '4032' { 'Current-run connection and authentication review' }
+        '4033' { 'Observed endpoint post-quantum readiness' }
         default { 'Expected protection scope' }
     }
 }
@@ -527,6 +528,7 @@ function ConvertTo-VbrReadableFindingCore {
     $names = Get-VbrField $Verdict @('JobNames')
     if ($control -in @('1003','4020')) { return ConvertTo-VbrAnalyzerFinding $Verdict $control }
     if ($control -in @('4030','4031','4032')) { return ConvertTo-VbrIdentityReviewFinding -Verdict $Verdict -Control $control }
+    if ($control -eq '4033') { return ConvertTo-VbrPqcEndpointFinding $Verdict }
     if ($control -in @('2014','2015','2016')) { return ConvertTo-VbrJobDesignFinding $control $Verdict $names }
     $rows = [collections.generic.List[object]]::new()
     $displayed = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
