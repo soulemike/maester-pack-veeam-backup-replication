@@ -21,6 +21,7 @@ def table(rows):
 
 SECTION = ['Veeam Backup & Replication 13 Releases']
 CURRENT = ['Veeam Backup & Replication 13.1.2', '13.1.2.57', '2026-10-27', 'KB4738']
+QUALIFIED_132 = ['Veeam Backup & Replication 13.2.0', '13.2.0.193', '2026-12-01', 'KB4738']
 
 
 class BuildRefreshTests(unittest.TestCase):
@@ -62,6 +63,48 @@ class BuildRefreshTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             refresh.SameOriginRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.example/kb2680')
 
+    def test_qualified_132_is_context_not_a_131_update_candidate(self):
+        current = refresh.baseline(ROOT)
+        qualified = {current['Family'], *(entry['Family'] for entry in current['SupportedFamilies'])}
+        html = table([SECTION, QUALIFIED_132, CURRENT])
+        self.assertEqual(refresh.parse(html, qualified), ('13.1.2.57', '2026-10-27'))
+        with self.assertRaisesRegex(ValueError, 'manual qualification'):
+            refresh.parse(html)
+        with self.assertRaisesRegex(ValueError, 'No qualifying 13.1'):
+            refresh.parse(table([SECTION, QUALIFIED_132]), qualified)
+        with self.assertRaisesRegex(ValueError, 'outside supported 13.1'):
+            refresh.version('13.2.0.193')
+
+    def test_unqualified_families_and_malformed_qualified_rows_still_fail_closed(self):
+        qualified = {'13.1', '13.2'}
+        for row in (
+            ['Veeam Backup & Replication 13.3.0', '13.3.0.1', '2026-12-01', 'KB'],
+            ['Veeam Backup & Replication 14 Releases'],
+            [QUALIFIED_132[0], '14.0.0.1', QUALIFIED_132[2], 'KB'],
+            [QUALIFIED_132[0], 'not-a-build', QUALIFIED_132[2], 'KB'],
+            [*QUALIFIED_132[:2], 'bad-date', 'KB'],
+        ):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                refresh.parse(table([SECTION, CURRENT, row]), qualified)
+        with self.assertRaisesRegex(ValueError, 'Conflicting dates'):
+            refresh.parse(table([SECTION, CURRENT, QUALIFIED_132,
+                                 [*QUALIFIED_132[:2], '2026-12-02', 'KB']]), qualified)
+        with self.assertRaisesRegex(ValueError, 'Unexpected qualified'):
+            refresh.parse(table([SECTION, CURRENT]), {'13.1', '13.2', '13.3'})
+
+    def test_check_uses_reviewed_qualification_without_writing_defaults(self):
+        names = (*refresh.DEFAULTS, refresh.BASELINE)
+        before = {name: (ROOT / name).read_bytes() for name in names}
+        stored = refresh.baseline(ROOT)
+        current_row = ['Veeam Backup & Replication ' + '.'.join(stored['MinimumVersion'].split('.')[:3]),
+                       stored['MinimumVersion'], stored['ReleaseDate'], 'KB']
+        with patch.object(sys, 'argv', ['refresh_build_baseline.py', '--root', str(ROOT), '--check']), \
+                patch.object(refresh, 'fetch', return_value=table([SECTION, QUALIFIED_132, current_row])), \
+                patch('builtins.print') as output:
+            refresh.main()
+        output.assert_not_called()
+        self.assertEqual({name: (ROOT / name).read_bytes() for name in names}, before)
+
     def test_lower_equal_and_higher_do_not_write_on_failed_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -88,8 +131,20 @@ class BuildRefreshTests(unittest.TestCase):
             (root / 'pack/tests/Test.MP.VBR.1001.ps1').write_bytes(before['pack/tests/Test.MP.VBR.1001.ps1'])
             refresh.apply(root, candidate, current['ReleaseDate'])
             self.assertEqual(refresh.baseline(root)['MinimumVersion'], candidate)
+            self.assertEqual(next(f for f in refresh.baseline(root)['SupportedFamilies'] if f['Family'] == '13.2'),
+                             next(f for f in current['SupportedFamilies'] if f['Family'] == '13.2'))
             self.assertEqual(json.loads((root / 'pack/maester-pack.json').read_text())['Version'], expected_pack)
             refresh.prepare(root)
+            updated = refresh.baseline(root)
+            current_row = ['Veeam Backup & Replication ' + '.'.join(candidate.split('.')[:3]),
+                           candidate, updated['ReleaseDate'], 'KB']
+            after = {name: (root / name).read_bytes() for name in (*refresh.DEFAULTS, refresh.BASELINE)}
+            with patch.object(sys, 'argv', ['refresh_build_baseline.py', '--root', str(root), '--check']), \
+                    patch.object(refresh, 'fetch', return_value=table([SECTION, QUALIFIED_132, current_row])), \
+                    patch('builtins.print') as output:
+                refresh.main()
+            output.assert_not_called()
+            self.assertEqual({name: (root / name).read_bytes() for name in after}, after)
 
 
 if __name__ == '__main__':

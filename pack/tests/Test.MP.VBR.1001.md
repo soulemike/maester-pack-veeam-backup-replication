@@ -4,11 +4,11 @@
 - Observed setting:
   - Installed VBR build.
   - Missing or uninterpretable evidence is **Investigate**.
-- Requirement/default: The pack default is **13.1.2.57** from the reviewed `catalog/build-baseline.json` (Veeam KB2680), not a Veeam requirement or patch-suitability recommendation. Outside the 13.1 family is **Investigate**, even above minimum.
+- Requirement/default: The pack default is **13.1.2.57** from the reviewed `catalog/build-baseline.json` (Veeam KB2680), not a Veeam requirement or patch-suitability recommendation. Supported family floors are **13.1.2.57** for VBR 13.1 and **13.2.0.193** for VBR 13.2. The higher of the family floor and configured minimum applies; unqualified families Investigate even above minimum.
 - Result:
   - **Pass:** At or above the minimum.
   - **Fail:** Below the minimum.
-  - **Investigate:** Evidence is missing, or the build is outside the 13.1 family.
+  - **Investigate:** Evidence is missing, or the build belongs to an unqualified family.
 - Not assessed: Licensing, live qualification, patch suitability, backup execution, or recoverability.
 
 ## Why this matters

@@ -22,11 +22,18 @@ DEFAULTS = ('pack/maester-pack.json', 'pack/tests/Test.MP.VBR.1001.ps1', 'pack/h
             'pack/docs/baseline.md', 'pack/tests/Test.MP.VBR.1001.md')
 
 
-def version(value):
+def build_parts(value):
     if not isinstance(value, str) or not BUILD.fullmatch(value):
         raise ValueError('Invalid four-part build')
     numbers = tuple(int(part) for part in value.split('.'))
-    if numbers[:2] != (13, 1) or any(part > 2147483647 for part in numbers):
+    if any(part > 2147483647 for part in numbers):
+        raise ValueError('Build component out of range')
+    return numbers
+
+
+def version(value):
+    numbers = build_parts(value)
+    if numbers[:2] != (13, 1):
         raise ValueError('Build outside supported 13.1 family')
     return numbers
 
@@ -109,7 +116,10 @@ class Tables(HTMLParser):
                 self.table = None
 
 
-def parse(html):
+def parse(html, qualified_families=('13.1',)):
+    qualified_families = set(qualified_families)
+    if '13.1' not in qualified_families or not qualified_families.issubset({'13.1', '13.2'}):
+        raise ValueError('Unexpected qualified product families')
     if len(html.encode('utf-8')) > MAX_BYTES:
         raise ValueError('KB response too large')
     parser = Tables()
@@ -123,6 +133,7 @@ def parse(html):
         raise ValueError('Expected exactly one KB build table')
     table, start = matches[0]
     releases = {}
+    observed = {}
     newer = set()
     section = False
     for row in table[start + 1:]:
@@ -151,17 +162,22 @@ def parse(html):
                 raise ValueError('Unrecognized product build row')
             continue
         family = label.group(1).split('.')[:2]
-        if family != ['13', '1']:
+        family_name = '.'.join(family)
+        if family_name not in qualified_families:
             if all(part.isdecimal() for part in family) and tuple(map(int, family)) > (13, 1):
                 newer.add('.'.join(family))
             continue
-        numbers = version(cells[1])
+        numbers = build_parts(cells[1])
         label_parts = tuple(int(part) for part in label.group(1).split('.'))
         if numbers[:len(label_parts)] != label_parts or (len(label_parts) == 2 and numbers[2] != 0):
             raise ValueError('Product label/build mismatch')
         released = date(cells[2]).isoformat()
-        if cells[1] in releases and releases[cells[1]] != released:
+        if cells[1] in observed and observed[cells[1]] != released:
             raise ValueError('Conflicting dates for build')
+        observed[cells[1]] = released
+        if family_name != '13.1':
+            # Already-qualified families are valid table context, not 13.1 candidates.
+            continue
         releases[cells[1]] = released
     if newer:
         raise ValueError('Newer product family requires manual qualification: ' + ','.join(sorted(newer)))
@@ -282,7 +298,8 @@ def main():
     root = args.root.resolve()
     current, _ = prepare(root)
     if args.check:
-        candidate, released = parse(fetch())
+        qualified = {current['Family'], *(entry['Family'] for entry in current.get('SupportedFamilies', []))}
+        candidate, released = parse(fetch(), qualified_families=qualified)
         if version(candidate) < version(current['MinimumVersion']):
             raise ValueError('KB latest build is below stored baseline')
         if candidate == current['MinimumVersion']:
