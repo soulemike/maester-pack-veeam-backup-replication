@@ -27,6 +27,8 @@ successfully completed eligible JSON evidence, return fresh copies, respect
 TTL and bypass, and invalidate on errors or authorization changes. Do not combine
 pages across authorization generations or parallelize reads through the same
 busy connection. `Get-VbrInventory` is a discovery aid, not a verdict.
+For TTL selection, fresh reads, and request-count tests, use the
+[REST client extension guide](api-client.md#choose-a-freshness-policy).
 
 **Authorization:** Auto mode records directly assigned roles when a unique
 inventory identity matches. Denied or unavailable identity inventory leads to an

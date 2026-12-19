@@ -14,6 +14,8 @@ reports describe earlier revisions.
   restore, analyzer start, host collection, or configuration changes in runtime
   controls. Extend the catalog and reviewed adapters, not the request loop, for
   new REST operations. Preserve origin, TLS, authorization, and cache boundaries.
+  Follow the [REST client extension guide](archive/docs/api-client.md) for cache
+  eligibility, freshness, and regression checks.
 - **Do not turn unknown into green.** Keep absent, denied, incomplete, malformed,
   and inapplicable evidence distinct. Preserve each control's explicit outcome
   contract, including strict-fail 4033 and the always-skipped host placeholders.
