@@ -125,8 +125,10 @@ public sealed class VbrConnectionTestServer : IDisposable {
         });
     }
     public void Dispose() {
-        cancellation.Cancel(); listener.Stop();
+        // Cancel the pending accept before closing the listener. Closing first
+        // can race with the next AcceptTcpClientAsync and throw "Not listening".
+        cancellation.Cancel();
         try { task.GetAwaiter().GetResult(); }
-        finally { certificate?.Dispose(); cancellation.Dispose(); }
+        finally { listener.Stop(); certificate?.Dispose(); cancellation.Dispose(); }
     }
 }

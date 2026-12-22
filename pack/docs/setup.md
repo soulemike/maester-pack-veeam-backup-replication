@@ -417,8 +417,10 @@ Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
 
 `Invoke-VbrAssessment` is not required. It adds the [Veeam icon](../helpers/assets/NOTICE.md)
 and shares read evidence within a run; direct `Invoke-Maester` remains supported.
-Both report paths include the separate [Environment Summary](environment-summary.md)
-when the inventory step is selected (included in a full run).
+Both report paths include [Environment Summary, Environment Topology, and
+Architecture Workshop](environment-summary.md) when the inventory step is
+selected (included in a full run). The wrapper applies theme synchronization to
+new HTML reports with the validated Maester 3.0.0 renderer.
 To use those extras:
 
 ```powershell

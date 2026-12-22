@@ -95,7 +95,8 @@ def bundle_bytes(remote_assets=True, maintenance=False):
                                ('docs', '*.md'), ('tests/frameworks', '*')):
         files.extend(sorted((pack / directory).glob(pattern)))
     files.extend([pack / x for x in ('helpers/assets/veeam-backup-replication.svg',
-                  'helpers/assets/NOTICE.md', 'assets/banner.png', 'assets/banner.svg')])
+                  'helpers/assets/NOTICE.md', 'helpers/assets/architecture-workshop.html',
+                  'helpers/assets/architecture-workshop.js', 'assets/banner.png', 'assets/banner.svg')])
     guest = ROOT / 'archive/lab/guest/Invoke-ApiBaselineAssessment.ps1'
     files.append(guest)
     allowed_guest={'Invoke-ApiBaselineAssessment.ps1'}

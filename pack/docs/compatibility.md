@@ -13,6 +13,12 @@ This community pack is not affiliated with or endorsed by Veeam Software. Compat
 
 The pack documents **35 controls**: 28 active VBR API/TLS/provenance checks and seven Windows-host validation placeholders that always return **Skipped**. The placeholders collect no OS or API evidence on any platform and are not Windows-host qualification. Active checks include Veeam-reported Security & Compliance Analyzer metadata and findings; these are not direct validation of Windows settings. Common-capability assessment can include VBR-managed agents, VMware, and Hyper-V without requiring a direct hypervisor connection. The opt-in tag-preference check qualifies VMware vCenter tags and Hyper-V SCVMM tags from REST job selectors. Other platforms' tagging capabilities are not inferred to be exposed by this API. Supported schema examples do not mean every environment, feature, or workload has been live-qualified. Linux appliance REST service guidance is included, but appliance behavior has not been live-qualified by this documentation.
 
+The separate, unscored inventory step `MP.VBR.0001` produces the three
+[environment report tabs](environment-summary.md). Maester 3.0.0 is the validated
+renderer for the wrapper’s theme adapter. The retained Windows VBR 13.2 lab
+exercised report collection and browser rendering; the workshop is not a live
+deployment or recovery test.
+
 Native framework references are limited evidence metadata: the 15 mapped controls describe supporting evidence for selected facets, not full-framework coverage or compliance. The seven host placeholders have planned relationships only; they are not `NativeControl` mappings. Planned framework references include NIST SP 800-53 CM-6, SC-7, SI-3, and AC-6, and an unassessed CSF PR.PS-01 gap; these are not compliance claims. The two analyzer controls have no direct native-control mapping. Existing restore, copy, and isolation gaps remain unassessed.
 
 VBR 12, VBR 13.0, and VBR builds or configurations outside the documented target are not claimed as qualified. Do not infer compatibility from a successful connection alone.

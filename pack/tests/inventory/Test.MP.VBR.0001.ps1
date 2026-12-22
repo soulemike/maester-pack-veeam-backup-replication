@@ -17,6 +17,9 @@ function Test-VbrEnvironmentSummary {
             Add-MtReportAttachment -Name 'Environment Topology' -Content $topology -ErrorAction Stop
             $reason = 'Inventory only — open Environment Summary or Environment Topology in the HTML report. No control was evaluated.'
         } catch { Write-Warning 'VBR Environment Topology could not be added to the report.' }
+        try {
+            Add-MtReportAttachment -Name 'Architecture Workshop' -Content (ConvertTo-VbrWorkshopHtml -Report $report -ErrorAction Stop) -ErrorAction Stop
+        } catch { Write-Warning 'VBR Architecture Workshop could not be added to the report.' }
     }
     Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason $reason -Result $reason
 }

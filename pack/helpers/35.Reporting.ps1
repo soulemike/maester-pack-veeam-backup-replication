@@ -141,7 +141,7 @@ function Set-VbrReportAttachmentTheme {
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file.LinkType -or $file.Extension -cne '.html' -or $file.Length -gt 16MB) { throw 'VBR.InvalidReportArtifact' }
     $html = [IO.File]::ReadAllText($file.FullName)
-    $themeFunction = 'function vbrInventoryTheme(e){return e?.TestId===`MP.VBR.0001`&&(e.Name===`Environment Summary`||e.Name===`Environment Topology`)}'
+    $themeFunction = 'function vbrInventoryTheme(e){return e?.TestId===`MP.VBR.0001`&&[`Environment Summary`,`Environment Topology`,`Architecture Workshop`].includes(e.Name)}'
     if ($html.Contains($themeFunction)) { return }
 
     # Maester 3.0.0 renders attachments in opaque sandboxed iframes. Inject only
@@ -159,7 +159,9 @@ function Set-VbrReportAttachmentTheme {
     }
     $frameThemed = $themeFunction + 'function vbrInventoryColor(e,t){return t==null?e:e.replace(`color-scheme:light dark`,`color-scheme:${t===`dark`?`dark`:`light`}`)}' +
         'async function vn(e,t,r){let n=await pn(e);t.setAttribute(`sandbox`,mn),t.srcdoc=_n(vbrInventoryColor(n,r))}'
-    $viewThemed = $view.Replace('[i,a]=I();', '[i,a]=I(),{resolvedTheme:s}=ma(),o=vbrInventoryTheme(n)?s:null;').Replace('vn(n,r.current)', 'vn(n,r.current,o)').Replace('[n?.Id]', '[n?.Id,o]')
+    # Reload static attachments on theme changes. Keep the workshop document alive
+    # so changing theme cannot destroy unsaved planning state. Send only the theme.
+    $viewThemed = $view.Replace('[i,a]=I();', '[i,a]=I(),{resolvedTheme:s}=ma(),w=vbrInventoryTheme(n)&&n.Name===`Architecture Workshop`,o=vbrInventoryTheme(n)&&!w?s:null;L(()=>{let e=r.current;if(!w||!e)return;let t=()=>e.contentWindow?.postMessage({vbrWorkshopTheme:s},`*`);e.addEventListener(`load`,t);t();return()=>e.removeEventListener(`load`,t)},[n?.Id,s,w]);').Replace('vn(n,r.current)', 'vn(n,r.current,o)').Replace('[n?.Id]', '[n?.Id,o]')
     $popupThemed = $popup.Replace('let t=window.open', 'let s=vbrInventoryTheme(e)?(document.documentElement.classList.contains(`dark`)?`dark`:`light`):null,t=window.open').Replace('hn(_n(n))', 'hn(_n(vbrInventoryColor(n,s)))')
     $updated = $html.Replace($frame, $frameThemed).Replace($view, $viewThemed).Replace($popup, $popupThemed)
     $temporary = $file.FullName + '.' + [guid]::NewGuid().ToString('N') + '.tmp'

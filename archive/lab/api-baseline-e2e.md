@@ -48,8 +48,10 @@ and requires their guest checksums to match. The managed-only diagnostic route
 reconstructs HTML from the native dataset only when its pinned template and full
 guest HTML checksum match exactly. No route manufactures or edits test results.
 Add `--include-environment-summary` to an SSH assessment to include and verify
-the unscored Environment Summary attachment. Its private inventory is not
-available through the managed-only diagnostic route.
+the unscored Environment Summary, Environment Topology, and Architecture Workshop
+attachments. Their private inventory is not available through the managed-only
+diagnostic route. With approval, `--reuse-running-vbr` leaves an already-running
+VBR VM running and still requires the Agent VM to be deallocated.
 Copies of HTML and decoded JSON stay under a task-specific `.tools/` folder and
 private receipts stay under `.private/e2e/<run>/`. Never commit those artifacts.
 

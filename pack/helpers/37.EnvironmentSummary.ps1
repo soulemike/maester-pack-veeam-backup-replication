@@ -168,5 +168,5 @@ $detail
 <p>Coverage is limited to the connected VBR REST API. Host-side, tape, Cloud Connect, and other PowerShell-only inventory are not included. Session and restore-point counts reflect only records exposed by the API.</p>
 </main></body></html>
 "@
-    [pscustomobject]@{ SummaryHtml=$html; Topology=$topology; Relationships=$relationships; RowLimit=$rowLimit; Endpoint=$script:VbrSession.EndpointLabel }
+    [pscustomobject]@{ SummaryHtml=$html; Topology=$topology; Relationships=$relationships; RowLimit=$rowLimit; Endpoint=$script:VbrSession.EndpointLabel; CollectedAt=$start.ToString('o') }
 }

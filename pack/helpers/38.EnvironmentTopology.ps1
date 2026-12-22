@@ -2,17 +2,26 @@ function Get-VbrTopologyRelationships {
     # View, source section, label, reference path, target section. Every arrow is
     # backed by an explicit ID reference, never a name match or an assumed data path.
     @(
-        @{ View='Backup and recovery'; From='Job states and targets'; Label='Configured target'; Path='repositoryId'; To='Repositories'; Alternate='Scale-out repositories' }
-        @{ View='Backup and recovery'; From='Job states and targets'; Label='Runs after'; Path='runAfterJob.jobId'; To='Jobs' }
+        @{ View='Backup and recovery'; From='Job states and targets'; Label='Configured target'; Path='repositoryId'; TargetNamePath='repositoryName'; To='Repositories'; Alternate='Scale-out repositories' }
+        @{ View='Backup and recovery'; From='Job states and targets'; Label='Runs after'; Path='runAfterJob.jobId'; TargetNamePath='runAfterJob.jobName'; To='Jobs' }
+        @{ View='Backup and recovery'; From='Jobs'; Label='Copy target'; Path='target.backupRepositoryId'; To='Repositories'; Alternate='Scale-out repositories' }
+        @{ View='Backup and recovery'; From='Jobs'; Label='Copies from job'; Path='sourceObjects.includes.jobs[].id'; To='Jobs' }
+        @{ View='Backup and recovery'; From='Jobs'; Label='Copies from job'; Path='primaryJobId'; To='Jobs' }
+        @{ View='Backup and recovery'; From='Jobs'; Label='Copy target'; Path='backupRepositoryId'; To='Repositories'; Alternate='Scale-out repositories' }
         @{ View='Backup and recovery'; From='Backups'; Label='Created by'; Path='jobId'; To='Jobs' }
         @{ View='Backup and recovery'; From='Backups'; Label='Stored in'; Path='repositoryId'; To='Repositories'; Alternate='Scale-out repositories' }
         @{ View='Backup and recovery'; From='Backup objects'; Label='Belongs to'; Path='backupId'; To='Backups' }
         @{ View='Backup and recovery'; From='Restore points'; Label='Belongs to'; Path='backupId'; To='Backups' }
         @{ View='Backup and recovery'; From='Replicas'; Label='Created by'; Path='jobId'; To='Jobs' }
         @{ View='Backup and recovery'; From='Configuration backup'; Label='Configured target'; Path='backupRepositoryId'; To='Repositories'; Alternate='Scale-out repositories' }
-        @{ View='Infrastructure and integrations'; From='Backup proxies'; Label='Runs on'; Path='server.hostId'; To='Managed servers' }
+        @{ View='Infrastructure and integrations'; From='Backup proxies'; Label='Runs on'; Path='server.hostId'; TargetNamePath='server.hostName'; To='Managed servers' }
+        @{ View='Infrastructure and integrations'; From='Jobs'; Label='Configured backup proxy'; Path='storage.backupProxies.proxyIds[]'; To='Backup proxies' }
+        @{ View='Infrastructure and integrations'; From='Jobs'; Label='Configured off-host proxy'; Path='storage.backupProxies.offHostSettings.proxyIds[]'; To='Backup proxies' }
+        @{ View='Infrastructure and integrations'; From='Jobs'; Label='Configured replica source proxy'; Path='dataTransfer.sourceProxies.proxyIds[]'; To='Backup proxies' }
+        @{ View='Infrastructure and integrations'; From='Jobs'; Label='Configured replica target proxy'; Path='dataTransfer.targetProxies.proxyIds[]'; To='Backup proxies' }
         @{ View='Infrastructure and integrations'; From='WAN accelerators'; Label='Runs on'; Path='server.hostId'; To='Managed servers' }
-        @{ View='Infrastructure and integrations'; From='Repository state and capacity'; Label='Hosted by'; Path='hostId'; To='Managed servers' }
+        @{ View='Infrastructure and integrations'; From='Repository state and capacity'; Label='Hosted by'; Path='hostId'; TargetNamePath='hostName'; To='Managed servers' }
+        @{ View='Infrastructure and integrations'; From='Repositories'; Label='Hosted by'; Path='hostId'; To='Managed servers' }
         @{ View='Infrastructure and integrations'; From='Scale-out repositories'; Label='Performance extent'; Path='performanceTier.performanceExtents[].id'; To='Repositories' }
         @{ View='Infrastructure and integrations'; From='Scale-out repositories'; Label='Capacity extent'; Path='capacityTier.extents[].id'; To='Repositories' }
         @{ View='Infrastructure and integrations'; From='Scale-out repositories'; Label='Archive extent'; Path='archiveTier.extentId'; To='Repositories' }
@@ -32,7 +41,7 @@ function Add-VbrTopologySource {
     $outgoing = @($Relationships | Where-Object From -EQ $Section)
     if (-not $outgoing.Count -and $Section -notin $Relationships.To -and $Section -notin $Relationships.Alternate) { return }
     $Snapshot[$Section] = @{
-        Names = @{}; Edges = @{}
+        Names = @{}; Edges = @{}; Types = @{}; BackupHosts = @{}
     }
     $entry = $Snapshot[$Section]
     foreach ($link in $outgoing) { $entry.Edges[$link.Path] = [collections.generic.List[object]]::new() }
@@ -41,18 +50,28 @@ function Add-VbrTopologySource {
         if (-not (Test-VbrTopologyId $id) -and $Section -ne 'Configuration backup') { continue }
         $name = Get-VbrEnvironmentDisplayValue $record 'name'
         if ($Section -eq 'Configuration backup') { $name = $Section; $id = $null }
-        else { $entry.Names[$id] = $name }
+        else {
+            $entry.Names[$id] = $name
+            $entry.Types[$id] = Get-VbrEnvironmentDisplayValue $record 'type'
+            if ($Section -eq 'Managed servers') {
+                $backupHost = Get-VbrEnvironmentField $record 'isBackupServer'
+                if ($backupHost -is [bool]) { $entry.BackupHosts[$id] = $backupHost }
+            }
+        }
         foreach ($link in $outgoing) {
             $path = $link.Path.Split('[]', 2, [StringSplitOptions]::None)
             $references = Get-VbrEnvironmentField $record $path[0]
             if ($path.Count -eq 2) {
                 if ($references -isnot [array]) { continue }
-                $references = @($references | Select-Object -First 12 | ForEach-Object { Get-VbrEnvironmentField $_ $path[1].Substring(1) })
+                $references = @($references | Select-Object -First 12 | ForEach-Object {
+                    if ($path[1]) { Get-VbrEnvironmentField $_ $path[1].Substring(1) } else { $_ }
+                })
             } elseif ($references -isnot [string]) { continue }
             $seen = [collections.generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($target in $references) {
                 if ((Test-VbrTopologyId $target) -and $seen.Add($target)) {
-                    $entry.Edges[$link.Path].Add(@{ Source = $name; SourceId = $id; TargetId = $target })
+                    $targetName = if ($link.TargetNamePath) { Get-VbrEnvironmentDisplayValue $record $link.TargetNamePath }
+                    $entry.Edges[$link.Path].Add(@{ Source = $name; SourceId = $id; TargetId = $target; TargetName = $targetName })
                 }
             }
         }

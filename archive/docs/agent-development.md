@@ -3,8 +3,9 @@
 Reviewed current code at `3ad61a1` against user decisions and selected
 checkpoint summaries from the original VBR build session.
 This guide carries forward decisions and regressions, not transcripts or lab
-approvals. Current baseline: pack `0.7.0`, 35 controls (28 active and seven
-unconditional Windows-host skips), PowerShell 7.4+, Maester 3+ with 3.0.0 pinned
+approvals. Current baseline: pack `0.8.0`, 35 controls (28 active and seven
+unconditional Windows-host skips) plus the unscored inventory step, PowerShell
+7.4+, Maester 3+ with 3.0.0 pinned
 for QA. See [compatibility](../../pack/docs/compatibility.md) for version floors
 and the evidence behind each live claim.
 
@@ -18,6 +19,7 @@ and the evidence behind each live claim.
 | Evaluation | `Test.MP.VBR.*.ps1` pairs dispatch to `30.Controls.ps1` and specialized `27`–`29` helpers | Keep wrappers thin. Evaluate typed evidence separately from policy inputs. Distinguish permission limits, unsupported/inapplicable state, and genuine failures. `Complete-VbrNativeResult` bridges verdicts to Maester. |
 | PQC boundary | `31.PqcAssessment.ps1`, `32.PqcPresentation.ps1`, control `4033` | Separate credential-free observation of the configured TLS endpoint, not a REST catalog operation. Require trusted TLS and approved observed key exchange and certificate evidence. Missing proof fails this control; an assessor that cannot offer PQ groups does not prove a classical-only server. |
 | Presentation and metadata | `35.Reporting.ps1`, `36.Presentation.ps1`, per-control Markdown, `pack/catalog/coverage.json` | Current vs. Required state, evaluator-derived item verdicts, visible permission/scope limits. Framework mappings are evidence contributions, not compliance. |
+| Inventory and workshop | `37.EnvironmentSummary.ps1`, `38.EnvironmentTopology.ps1`, `39.ArchitectureWorkshop.ps1`, inventory step `0001` | Collect once; render three attachments from that snapshot. Workshop drafts are local and never modify VBR or observed evidence. Treat attachment data and saved plans as private. |
 
 **Caching:** The optional `Invoke-VbrAssessment` wrapper binds to the native
 connector's private module and opens one assessment-scoped cache; direct native
@@ -105,6 +107,8 @@ the native step installs that same bundle into an isolated store and exercises
 the real loader. For UI work, pass the new `$native.FullReport` to
 `archive/qa/check-report-ui.mjs` explicitly, not an old default report pointer.
 Use `check-job-design-ui.mjs` and `check-long-table-ui.mjs` for those surfaces.
+Use `check-environment-summary-ui.mjs` and `check-architecture-workshop-ui.mjs`
+with the native `EnvironmentSummaryReport` output for the inventory surfaces.
 Keep browser tooling under `.tools/` and block outbound report requests.
 Public CI has no cloud identity, live VBR credentials, or live artifact upload.
 Native networking/dynamic-dispatch warnings are review items, not to be hidden.

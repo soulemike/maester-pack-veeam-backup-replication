@@ -37,7 +37,7 @@ protected objects by default. Saved scope or policy settings may change that.
 
 ## Review results
 
-[Download the interactive sample report](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html) and open the saved HTML file in your browser. It is a sanitized copy of the latest Azure lab run, with Environment Summary and Environment Topology tabs.
+[Download the interactive sample report](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html) and open the saved HTML file in your browser. It is derived from a sanitized Azure lab run and includes Environment Summary, Environment Topology, and Architecture Workshop.
 
 Open **Environment Summary** from the VBR pack navigation in the HTML report
 for API-visible inventory counts, versions, identifiers, and relationships. It

@@ -152,7 +152,14 @@ function Invoke-VbrNativeValidation {
                 } elseif ($operation.Id -eq 'GetServerInfo') {
                     $script:handler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.1.2.57","patches":["Patch 1"]}')
                 } elseif ($operation.Id -eq 'GetAllProxies') {
-                    $script:handler.Enqueue(200,'{"data":[{"id":"proxy-1","name":"Proxy 1","server":{"hostId":"server-1","maxTaskCount":0}},{"id":"proxy-2","name":"Proxy 2","server":{"hostId":"hidden-host"}},{"id":"proxy-3","name":"<synthetic-host>"}],"pagination":{"count":3,"total":3}}')
+                    $script:handler.Enqueue(200,'{"data":[{"id":"proxy-1","name":"Proxy 1","server":{"hostId":"server-1","maxTaskCount":0}},{"id":"proxy-2","name":"Proxy 2","server":{"hostId":"hidden-host","hostName":"Host named by proxy"}},{"id":"proxy-3","name":"<synthetic-host>"}],"pagination":{"count":3,"total":3}}')
+                } elseif ($operation.Id -eq 'GetAllJobsStates') {
+                    $jobStates = @(@{id='job-1';name='Long running business-critical nightly backup job';type='VSphereBackup';repositoryId='repo-1'}, @{id='job-copy';name='Observed backup copy';type='BackupCopy';repositoryId='repo-copy'})
+                    $script:handler.Enqueue(200,(ConvertTo-Json @{data=$jobStates;pagination=@{count=2;total=2}} -Compress))
+                } elseif ($operation.Id -eq 'GetAllJobs') {
+                    $script:handler.Enqueue(200,'{"data":[{"id":"job-1","type":"VSphereBackup","storage":{"backupProxies":{"proxyIds":["proxy-1"]}}}],"pagination":{"count":1,"total":1}}')
+                } elseif ($operation.Id -eq 'GetAllRepositories') {
+                    $script:handler.Enqueue(200,'{"data":[{"id":"repo-copy","name":"Observed recovery repository","type":"WinLocal"}],"pagination":{"count":1,"total":1}}')
                 } elseif ($operation.Id -eq 'GetAllScaleOutRepositories') {
                     $script:handler.Enqueue(200,'{"data":[{"id":"repo-1","name":"Synthetic SOBR","performanceTier":{"performanceExtents":[{"id":"extent-1"},{"id":"EXTENT-1"}]}}],"pagination":{"count":1,"total":1}}')
                 } elseif ($operation.Id -eq 'GetAllBackups') {
@@ -197,6 +204,9 @@ function Invoke-VbrNativeValidation {
             $topologyContent -notmatch '&lt;synthetic-host&gt;<br><code>server-1</code>' -or
             $topologyContent -notmatch 'hidden-host</code><br><small>Not in displayed inventory' -or
             $topologyContent -match 'proxy-3|PRIVATE_INVENTORY_SENTINEL|<synthetic-host>') { throw 'Native topology did not preserve evidence-only, bounded relationship links.' }
+        $workshop = @($inventory.Attachments | Where-Object Name -CEQ 'Architecture Workshop')
+        if ($workshop.Count -ne 1 -or $workshop[0].TestId -cne 'MP.VBR.0001' -or
+            $inventoryHtml -notmatch ('id="maester-attachment-' + $workshop[0].Id + '"')) { throw 'Native workshop is not a separate inventory tab.' }
         & $module {
             function script:Get-VbrEnvironmentEvidence {
                 # Later control scenarios do not exercise inventory transport.

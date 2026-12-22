@@ -556,7 +556,7 @@ def validate_reports(folder, result, credential, expected_vbr_id, include_enviro
     inventory_pages = []
     requested_pages = ['Environment Summary'] if include_environment_summary else []
     if require_topology:
-        requested_pages.append('Environment Topology')
+        requested_pages.extend(('Environment Topology', 'Architecture Workshop'))
     for page in requested_pages:
         entries = [a for a in embedded.get('Attachments', []) if a.get('Name') == page]
         if (len(entries) != 1 or entries[0].get('TestId') != 'MP.VBR.0001' or entries[0].get('ContentType') != 'text/html'
@@ -571,6 +571,14 @@ def validate_reports(folder, result, credential, expected_vbr_id, include_enviro
                 or ('<h1>'+page+'</h1>').encode() not in page_html):
             fail(page.replace(' ', ''))
         inventory_pages.append(page_html)
+        if page == 'Architecture Workshop':
+            baseline = re.search(rb'id="baseline" hidden data-fingerprint="([a-f0-9]{64})">([A-Za-z0-9+/=]+)</div>', page_html)
+            if not baseline:
+                fail('WorkshopBaseline')
+            snapshot = base64.b64decode(baseline[2], validate=True)
+            if digest(snapshot).encode() != baseline[1] or not json.loads(snapshot).get('nodes'):
+                fail('WorkshopBaseline')
+            inventory_pages.append(snapshot)
     dataset_rows = embedded.get('Tests', [])
     if len(dataset_rows) != len(expected) or len({x.get('Id') for x in dataset_rows}) != len(expected) or {x.get('Id'): x.get('Result') for x in dataset_rows} != {
             x['Id']: x['Result'] for x in outcomes}:
