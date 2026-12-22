@@ -1,5 +1,7 @@
 # Environment Summary
 
+[Download the interactive Azure lab sample](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html), save it as an `.html` file, and open it in your browser. Use the VBR pack navigation to switch between **Environment Summary** and **Environment Topology**. The public sample retains the lab’s counts, relationships, and control outcomes; resource names and IDs were replaced and private finding details omitted.
+
 Open **Environment Summary** under the VBR pack in the Maester HTML report. A
 normal `Invoke-Maester -Pack VBR -SkipBuiltIn` run includes it. To collect only
 the inventory, add `-TestId MP.VBR.0001`; to omit it, add
