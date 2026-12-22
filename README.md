@@ -35,6 +35,10 @@ protected objects by default. Saved scope or policy settings may change that.
 
 ## Review results
 
+Open **Environment Summary** from the VBR pack navigation in the HTML report
+for API-visible inventory counts, versions, identifiers, and relationships. It
+does not score the environment. [See coverage and limits](pack/docs/environment-summary.md).
+
 Open the generated HTML report and expand a control to compare **Current state**
 with **Required state**. Results reflect collected API evidence; assets never
 backed up may not be discoverable, and a passing rule does not prove every asset

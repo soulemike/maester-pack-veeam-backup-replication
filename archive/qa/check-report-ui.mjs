@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const input = process.argv[2] || JSON.parse(fs.readFileSync('.tools/report-validation-result.json', 'utf8')).Native.FullReport;
 const report = path.resolve(input);
 const native = JSON.parse(fs.readFileSync(report.replace(/\.html$/, '.json'), 'utf8'));
-const tests = native.Tests.filter(test => /^MP\.VBR\./.test(test.Id));
+const tests = native.Tests.filter(test => /^MP\.VBR\./.test(test.Id) && test.Id !== 'MP.VBR.0001');
 const coverage = JSON.parse(fs.readFileSync('pack/catalog/coverage.json', 'utf8'));
 const expectedIds = coverage.Controls.map(control => control.TestId);
 if (tests.length !== expectedIds.length || new Set(tests.map(test => test.Id)).size !== expectedIds.length || expectedIds.some(id => !tests.some(test => test.Id === id))) throw new Error('Expected every shipped classified native control');

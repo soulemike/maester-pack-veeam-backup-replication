@@ -417,6 +417,8 @@ Invoke-Maester -Pack VBR -SkipBuiltIn -Config $config -OutputFolder './reports'
 
 `Invoke-VbrAssessment` is not required. It adds the [Veeam icon](../helpers/assets/NOTICE.md)
 and shares read evidence within a run; direct `Invoke-Maester` remains supported.
+Both report paths include the separate [Environment Summary](environment-summary.md)
+when the inventory step is selected (included in a full run).
 To use those extras:
 
 ```powershell

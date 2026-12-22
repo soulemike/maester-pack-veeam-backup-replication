@@ -94,7 +94,8 @@ def report_bundle(path, revision=''):
         raise RuntimeError('Lab.BundleAlreadyExists')
     pack = lab.PACK_ROOT
     files = [pack / x for x in ('maester-pack.json','maester-pack.guide.json','README.md','LICENSE','tests/suite.json',
-                'connectors/Vbr.ps1','public/Get-VbrInventory.ps1','public/Invoke-VbrAssessment.ps1')]
+                'connectors/Vbr.ps1','public/Get-VbrInventory.ps1','public/Invoke-VbrAssessment.ps1',
+                'tests/inventory/Test.MP.VBR.0001.ps1','tests/inventory/Test.MP.VBR.0001.md')]
     for directory, glob_pattern in (('helpers','[0-9][0-9].*.ps1'),('tests','Test.MP.VBR.*.ps1'),('catalog','*.json')):
         files += sorted((pack / directory).glob(glob_pattern))
     files += sorted((pack / 'tests').glob('Test.MP.VBR.*.md'))

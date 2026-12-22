@@ -88,7 +88,8 @@ def bundle_bytes(remote_assets=True, maintenance=False):
     pack = ROOT / 'pack'
     files = [pack / x for x in ('maester-pack.json', 'maester-pack.guide.json', 'README.md',
              'LICENSE', 'tests/suite.json', 'connectors/Vbr.ps1',
-             'public/Get-VbrInventory.ps1', 'public/Invoke-VbrAssessment.ps1')]
+             'public/Get-VbrInventory.ps1', 'public/Invoke-VbrAssessment.ps1',
+             'tests/inventory/Test.MP.VBR.0001.ps1', 'tests/inventory/Test.MP.VBR.0001.md')]
     for directory, pattern in (('helpers', '*.ps1'), ('tests', 'Test.MP.VBR.*.ps1'),
                                ('tests', 'Test.MP.VBR.*.md'), ('catalog', '*.json'),
                                ('docs', '*.md'), ('tests/frameworks', '*')):

@@ -184,11 +184,21 @@ try {
     $connectProof=Get-ApiBaselineConnectionProof -ExpectedVbrId $task.expectedVbrId -Origin $origin
     $output=Join-Path $TaskFolder 'reports'
     $phase='Assess'
-    $result=Invoke-Maester -Pack VBR -SkipBuiltIn -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output
+    $includeSummary=$task.includeEnvironmentSummary -is [bool] -and $task.includeEnvironmentSummary
+    $selection=@{}
+    if(-not $includeSummary){$selection.ExcludeTestId='MP.VBR.0001'}
+    $result=Invoke-Maester -Pack VBR -SkipBuiltIn @selection -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output
     $postRunProof=Get-ApiBaselineConnectionProof -ExpectedVbrId $task.expectedVbrId -Origin $origin
     $expected=@((Get-Content (Join-Path $pack 'catalog/coverage.json') -Raw|ConvertFrom-Json).Controls.TestId)
     $actualIds=@($result.Tests.Id)
     $sourceIds=@(Get-ChildItem -LiteralPath (Join-Path $pack 'tests') -Filter 'Test.MP.VBR.*.ps1' -File|ForEach-Object{$_.BaseName.Substring('Test.'.Length)})
+    if($includeSummary){
+        $expected+='MP.VBR.0001'
+        if(Test-Path -LiteralPath (Join-Path $pack 'tests/inventory/Test.MP.VBR.0001.ps1') -PathType Leaf){$sourceIds+='MP.VBR.0001'}
+        $summary=@($result.Attachments|Where-Object {$_.Name -ceq 'Environment Summary' -and $_.TestId -ceq 'MP.VBR.0001' -and $_.ContentType -ceq 'text/html'})
+        $summaryRow=@($result.Tests|Where-Object Id -CEQ 'MP.VBR.0001')
+        if($summary.Count -ne 1 -or $summaryRow.Count -ne 1 -or $summaryRow[0].Result -cne 'Skipped' -or $summaryRow[0].Benchmark){throw 'Lab.ApiBaselineEnvironmentSummary'}
+    }
     if($expected.Count -lt 35 -or $expected.Count -ne $sourceIds.Count -or
         @($expected|Select-Object -Unique).Count -ne $expected.Count -or
         @($sourceIds|Select-Object -Unique).Count -ne $expected.Count -or
@@ -227,7 +237,7 @@ try {
     }finally{$stream.Dispose()}
     $receipt=[ordered]@{
         taskId=$task.taskId;runId=$task.runId;hostName=$env:COMPUTERNAME
-        engine=[string](Get-Module Maester).Version;testCount=$actualIds.Count;skippedCount=$placeholders.Count
+        engine=[string](Get-Module Maester).Version;testCount=$actualIds.Count;skippedCount=($placeholders.Count+[int]$includeSummary)
         errorCount=$errorCount;expectedVbrId=$task.expectedVbrId;actualVbrId=$postRunProof.vbrId
         presentedCertificateSha256=$presentedCertificateSha256;connectProof=$connectProof;postRunProof=$postRunProof
         outcomes=@($result.Tests|Select-Object Id,Result,Severity)

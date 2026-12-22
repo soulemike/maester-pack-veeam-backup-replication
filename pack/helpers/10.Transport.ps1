@@ -556,6 +556,8 @@ function Invoke-VbrScopedAssessment {
                 if ($report.FullName -notin $existingReports) {
                     try { Set-VbrReportProductIcon -Path $report.FullName }
                     catch { Write-Warning 'VBR product icon could not be applied. The completed assessment results and native report are retained unchanged.' }
+                    try { Set-VbrReportAttachmentTheme -Path $report.FullName }
+                    catch { Write-Warning 'VBR inventory theme could not be applied. Assessment results are unchanged.' }
                 }
             }
         }

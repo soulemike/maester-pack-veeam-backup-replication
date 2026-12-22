@@ -9,6 +9,7 @@ import argparse
 import base64
 import contextlib
 import datetime as dt
+import gzip
 import hashlib
 import html
 import ipaddress
@@ -506,7 +507,7 @@ def validate_connection_proof(proof, expected_id):
         fail('ConnectionProof')
 
 
-def validate_reports(folder, result, credential, expected_vbr_id):
+def validate_reports(folder, result, credential, expected_vbr_id, include_environment_summary=False, require_topology=False):
     for value in (result['htmlName'], result['jsonName']):
         if not re.fullmatch(r'TestResults-[A-Za-z0-9_.-]+\.(html|json)', value) or '/' in value:
             fail('ReportName')
@@ -527,6 +528,9 @@ def validate_reports(folder, result, credential, expected_vbr_id):
     if (len(expected) < 35 or len(expected) != len(catalog) or
             set(expected) != source_ids or placeholder_count != 7):
         fail('Catalog')
+    if include_environment_summary:
+        expected['MP.VBR.0001'] = 'AlwaysSkipped'  # Inventory is unscored.
+        placeholder_count += 1
     if (receipt.get('taskId') != result['taskId'] or receipt.get('runId') != shared.RUN or
         receipt.get('engine') != '3.0.0' or receipt.get('testCount') != len(expected) or receipt.get('skippedCount') != placeholder_count or
         type(receipt.get('errorCount')) is not int or receipt['errorCount'] != 0 or
@@ -546,9 +550,28 @@ def validate_reports(folder, result, credential, expected_vbr_id):
                 ('Passed', 'Failed') if x['Id'] == 'MP.VBR.4033' else ('Passed', 'Failed', 'Investigate')) for x in outcomes)):
         fail('Outcomes')
     dataset = shared.report_json_bytes(native_html)
-    if canonical_native_export(json.loads(native_json)) != canonical_native_export(json.loads(dataset)):
+    embedded = json.loads(dataset)
+    if canonical_native_export(json.loads(native_json)) != canonical_native_export(embedded):
         fail('HtmlJsonMismatch')
-    dataset_rows = json.loads(dataset).get('Tests', [])
+    inventory_pages = []
+    requested_pages = ['Environment Summary'] if include_environment_summary else []
+    if require_topology:
+        requested_pages.append('Environment Topology')
+    for page in requested_pages:
+        entries = [a for a in embedded.get('Attachments', []) if a.get('Name') == page]
+        if (len(entries) != 1 or entries[0].get('TestId') != 'MP.VBR.0001' or entries[0].get('ContentType') != 'text/html'
+                or not re.fullmatch('[a-f0-9]{32}', entries[0].get('Id', ''))):
+            fail(page.replace(' ', ''))
+        element = re.search(rb'id="maester-attachment-' + entries[0]['Id'].encode() + rb'"[^>]*>([A-Za-z0-9+/=]+)</script>', native_html)
+        if not element:
+            fail(page.replace(' ', ''))
+        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(element[1], validate=True))) as stream:
+            page_html = stream.read(10_000_001)
+        if (len(page_html) > 10_000_000 or len(page_html) != entries[0].get('Size')
+                or ('<h1>'+page+'</h1>').encode() not in page_html):
+            fail(page.replace(' ', ''))
+        inventory_pages.append(page_html)
+    dataset_rows = embedded.get('Tests', [])
     if len(dataset_rows) != len(expected) or len({x.get('Id') for x in dataset_rows}) != len(expected) or {x.get('Id'): x.get('Result') for x in dataset_rows} != {
             x['Id']: x['Result'] for x in outcomes}:
         fail('Dataset')
@@ -577,7 +600,7 @@ def validate_reports(folder, result, credential, expected_vbr_id):
                 html.escape(password, quote=True).encode(),
                 ''.join('\\u'+utf16[i:i+2].hex() for i in range(0, len(utf16), 2)).encode(),
                 ''.join('\\u'+utf16[i:i+2].hex().upper() for i in range(0, len(utf16), 2)).encode()}
-    if any(secret in content for secret in variants for content in (native_html, native_json, receipt_bytes, dataset)):
+    if any(secret in content for secret in variants for content in (native_html, native_json, receipt_bytes, dataset, *inventory_pages)):
         fail('SecretInReport')
     return native_html, native_json, outcomes
 
@@ -664,11 +687,14 @@ def retrieve_identity_reports(folder, status, ip, remote, credential):
 
 
 def launch(args, azure_factory=Azure):
-    if not all((args.authorize_start_deallocate, args.supervised_waiver, args.authorize_ssh)):
+    reuse_running = getattr(args,'reuse_running_vbr',False)
+    if not all((args.supervised_waiver, args.authorize_ssh)) or bool(args.authorize_start_deallocate) == reuse_running:
         fail('ExplicitAuthorizationRequired')
     if not args.credential:
         fail('CredentialRequired')
     operation=getattr(args,'operation','Assessment')
+    include_summary=getattr(args,'include_environment_summary',False)
+    if (include_summary or reuse_running) and operation!='Assessment':fail('EnvironmentSummaryScope')
     if operation not in ('Assessment','UpgradePrecheck','UpgradeExecution','IdentityValidation') or (operation=='UpgradePrecheck' and not getattr(args,'authorize_upgrade_precheck',False)):
         fail('MaintenanceAuthorizationRequired')
     if operation=='UpgradeExecution' and not all((getattr(args,'authorize_upgrade',False),getattr(args,'accept_irreversible_upgrade',False),getattr(args,'authorize_analyzer_quiescence',False),getattr(args,'iso',None))):fail('UpgradeAuthorizationRequired')
@@ -710,7 +736,8 @@ def launch(args, azure_factory=Azure):
             child=(GUEST/'Invoke-VbrIdentityValidation.ps1').read_bytes()
         bridge = (GUEST/'Invoke-ApiBaselineSshBridge.ps1').read_bytes()
         bootstrap = (GUEST/'Initialize-ApiBaselineSsh.ps1').read_text()
-        if az.vm(shared.VBR)[1] != 'PowerState/deallocated' or az.vm(shared.AGENT)[1] != 'PowerState/deallocated':
+        required_vbr_power = 'PowerState/running' if reuse_running else 'PowerState/deallocated'
+        if az.vm(shared.VBR)[1] != required_vbr_power or az.vm(shared.AGENT)[1] != 'PowerState/deallocated':
             fail('InitialPowerState')
         az.controller_ip = controller_ip()
         az.network()
@@ -726,11 +753,15 @@ def launch(args, azure_factory=Azure):
         written(folder, 'authorization.json', {'taskId': task, 'runId': shared.RUN,
             'supervisedNoIndependentShutdownTimerWaiver': True, 'completionDriven': True,
             'existingGuestFirewallException':cfg['acceptExistingGuestFirewall'],
-            'recovery': ('Upgrade: do NOT deallocate until a terminal worker receipt and absent installer processes are verified. Otherwise retain VM running and report. Target: '+shared.VBR if operation=='UpgradeExecution' else 'Verify exact VM ID and tags, deallocate ONLY '+shared.VBR),
-            'controllerCrashCanLeaveVmRunning': True})
+             'recovery': ('Leave the pre-existing VM running; remove only task-owned temporary access for '+shared.VBR if reuse_running else
+                          'Upgrade: do NOT deallocate until a terminal worker receipt and absent installer processes are verified. Otherwise retain VM running and report. Target: '+shared.VBR if operation=='UpgradeExecution' else
+                          'Verify exact VM ID and tags, deallocate ONLY '+shared.VBR),
+             'controllerCrashCanLeaveVmRunning': True, 'reuseRunningVbr': reuse_running})
         written(folder, 'local-intent.json', {'taskId': task, 'nonce': nonce, 'vmId': shared.VBR,
             'nsgId': az.nsg_id, 'publicIp': az.public_ip, 'privateIp': az.private_ip})
-        az.power('start');az.await_power('PowerState/running')
+        if not reuse_running:
+            az.power('start')
+        az.await_power('PowerState/running')
         az.effective_groups()
         result = az.legacy(bootstrap, cfg, 'OPEN')
         if result.get('journalState') != 'OPEN' or result.get('defaultShell', '').lower().rsplit('\\',1)[-1] not in (
@@ -753,6 +784,8 @@ def launch(args, azure_factory=Azure):
              authorizeApplicationValidation=operation=='IdentityValidation',sourceSha256=digest(child))
         if operation in ('IdentityValidation','Assessment'):
             meta['expectedVbrId']=args.expected_vbr_id.lower()
+        if include_summary:
+            meta['includeEnvironmentSummary']=True
         if operation=='IdentityValidation':
             meta['deadlineUtc']=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=75)).isoformat()
         if operation=='UpgradeExecution':
@@ -835,7 +868,7 @@ def launch(args, azure_factory=Azure):
                 'get '+remote+'reports/'+status['jsonName']+' '+str(folder/status['jsonName'])])
             if json.loads((folder/'ssh-receipt.json').read_text()) != status:
                 fail('ReceiptReplay')
-            native_html, native_json, outcomes = validate_reports(folder, status, args.credential, args.expected_vbr_id.lower())
+            native_html, native_json, outcomes = validate_reports(folder, status, args.credential, args.expected_vbr_id.lower(), include_summary, require_topology=include_summary)
             written(folder, 'result-summary.json', {'taskId': task, 'testCount': len(outcomes),
                 'skippedCount': sum(x['Result'] == 'Skipped' for x in outcomes),'errorCount':0})
     finally:
@@ -897,7 +930,8 @@ def launch(args, azure_factory=Azure):
             key_removed=not (folder/'id_ed25519').exists()
         except BaseException:problems.append('LocalKeyCleanupUnverified')
         written(folder, 'completion.json', {'taskId': task, 'issues': problems, 'agentNeverStarted': True,
-            'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and safe_to_deallocate and 'VbrDeallocationUnverified' not in problems,
+             'stringsNotFullyWipable': True, 'localSshKeyRemoved':key_removed,'deallocationVerified': az.started and safe_to_deallocate and 'VbrDeallocationUnverified' not in problems,
+             'powerPreserved': reuse_running,
             'installerMayBeRunning':not safe_to_deallocate,'installerActivity':installer_activity,
             'vmRetainedManualInterventionRequired':az.started and not safe_to_deallocate,
             'identityApplicationMayRemain':identity_may_remain})
@@ -918,8 +952,10 @@ def main(argv=None):
     parser.add_argument('--lab-manifest', type=Path, required=True)
     parser.add_argument('--credential', type=Path, required=True)
     parser.add_argument('--authorize-start-deallocate', action='store_true')
+    parser.add_argument('--reuse-running-vbr', action='store_true', help='Assessment only: require VBR already running and leave its power state unchanged')
     parser.add_argument('--supervised-waiver', action='store_true')
     parser.add_argument('--authorize-ssh', action='store_true')
+    parser.add_argument('--include-environment-summary', action='store_true', help='Include and validate the unscored Environment Summary attachment in the SSH-delivered HTML report')
     parser.add_argument('--accept-existing-guest-firewall',action='store_true',help='Explicit user approval to preserve existing Windows firewall rules and enforce public SSH source restriction at the Azure NSG')
     parser.add_argument('--authorize-veeam-services',action='store_true',help='Explicit user approval to start existing Backup and REST services without changing startup settings')
     parser.add_argument('--operation',choices=('Assessment','UpgradePrecheck','UpgradeExecution','IdentityValidation'),default='Assessment')

@@ -345,7 +345,7 @@ function Report([string]$Label,[string]$Method,[pscredential]$Credential,[string
         else{$settings.AuthenticationMethod='Application'}
         Connect-Maester -Service VBR.RestApi -ServiceSetting $settings -ErrorAction Stop|Out-Null
         $connected=$true
-        $result=Invoke-Maester -Pack VBR -SkipBuiltIn -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output -ErrorAction Stop
+        $result=Invoke-Maester -Pack VBR -SkipBuiltIn -ExcludeTestId MP.VBR.0001 -NonInteractive -PassThru -DisableTelemetry -SkipVersionCheck -OutputFolder $output -ErrorAction Stop
         $ids=@($result.Tests.Id)
         if($Expected.Count -lt 35 -or $ids.Count -ne $Expected.Count -or
             @($ids|Select-Object -Unique).Count -ne $Expected.Count -or

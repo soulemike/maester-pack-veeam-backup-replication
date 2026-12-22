@@ -50,6 +50,11 @@ try{
         @($sourceIds|Select-Object -Unique).Count -ne $sourceIds.Count -or
         @($sourceIds|Where-Object{$_ -cnotin $expectedIds}).Count -or
         $placeholderIds.Count -ne 7){StopLab 'TestInventory'}
+    if($operation -ceq 'Assessment' -and $task.includeEnvironmentSummary -is [bool] -and $task.includeEnvironmentSummary){
+        if(-not $zip.GetEntry('pack/tests/inventory/Test.MP.VBR.0001.ps1')){StopLab 'TestInventory'}
+        $expectedIds+='MP.VBR.0001'
+        $placeholderIds+='MP.VBR.0001'
+    }
     if($pins.Count -lt 3 -or $pins.Count -gt 3000){StopLab 'PinInventory'}
     $matched=$false
     foreach($dir in @(Get-ChildItem -LiteralPath 'C:/mpvbrstage' -Directory -Filter 'retained-*')){

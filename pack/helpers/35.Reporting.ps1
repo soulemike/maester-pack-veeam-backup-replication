@@ -133,3 +133,38 @@ function Set-VbrReportProductIcon {
         Move-Item -LiteralPath $temporary -Destination $file.FullName -Force -ErrorAction Stop
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
+
+function Set-VbrReportAttachmentTheme {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.LinkType -or $file.Extension -cne '.html' -or $file.Length -gt 16MB) { throw 'VBR.InvalidReportArtifact' }
+    $html = [IO.File]::ReadAllText($file.FullName)
+    $themeFunction = 'function vbrInventoryTheme(e){return e?.TestId===`MP.VBR.0001`&&(e.Name===`Environment Summary`||e.Name===`Environment Topology`)}'
+    if ($html.Contains($themeFunction)) { return }
+
+    # Maester 3.0.0 renders attachments in opaque sandboxed iframes. Inject only
+    # a fixed color-scheme declaration into our pages, without changing the
+    # sandbox, running child scripts, or touching compressed attachment data.
+    $frame = 'async function vn(e,t){let n=await pn(e);t.setAttribute(`sandbox`,mn),t.srcdoc=_n(n)}'
+    $view = 'function lh(){let{selectedTenant:e}=ni(),{pathname:t}=en(),n=un(e,t),r=R(null),[i,a]=I();return L(()=>{a(void 0),n&&r.current&&vn(n,r.current).catch(e=>a(e instanceof Error?e.message:String(e)))},[n?.Id])'
+    $popup = 'function yn(e){let t=window.open(``,`_blank`);t&&(t.opener=null,t.document.title=e.Name,t.document.body.textContent=`Opening ${e.Name}…`,pn(e).then(n=>{let r=`<!doctype html><html><head><meta charset="utf-8"><title>${hn(e.Name)}</title><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style></head><body><iframe sandbox="${mn}" srcdoc="${hn(_n(n))}"></iframe></body></html>`;t.location.replace(URL.createObjectURL(new Blob([r],{type:`text/html`})))},n=>{t.document.body.textContent=`${e.Name} could not be opened: ${n instanceof Error?n.message:String(n)}`}))}'
+    foreach ($marker in @($frame, $view, $popup)) {
+        $index = $html.IndexOf($marker, [StringComparison]::Ordinal)
+        if ($index -lt 0 -or $index -ne $html.LastIndexOf($marker, [StringComparison]::Ordinal)) {
+            Write-Warning 'VBR inventory theme was not applied: report renderer is not the supported pinned template.'
+            return
+        }
+    }
+    $frameThemed = $themeFunction + 'function vbrInventoryColor(e,t){return t==null?e:e.replace(`color-scheme:light dark`,`color-scheme:${t===`dark`?`dark`:`light`}`)}' +
+        'async function vn(e,t,r){let n=await pn(e);t.setAttribute(`sandbox`,mn),t.srcdoc=_n(vbrInventoryColor(n,r))}'
+    $viewThemed = $view.Replace('[i,a]=I();', '[i,a]=I(),{resolvedTheme:s}=ma(),o=vbrInventoryTheme(n)?s:null;').Replace('vn(n,r.current)', 'vn(n,r.current,o)').Replace('[n?.Id]', '[n?.Id,o]')
+    $popupThemed = $popup.Replace('let t=window.open', 'let s=vbrInventoryTheme(e)?(document.documentElement.classList.contains(`dark`)?`dark`:`light`):null,t=window.open').Replace('hn(_n(n))', 'hn(_n(vbrInventoryColor(n,s)))')
+    $updated = $html.Replace($frame, $frameThemed).Replace($view, $viewThemed).Replace($popup, $popupThemed)
+    $temporary = $file.FullName + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $file.FullName -Force -ErrorAction Stop
+    } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+}

@@ -142,6 +142,67 @@ function Invoke-VbrNativeValidation {
         $null = Invoke-MtTest -Id MP.VBR.2001 -Config @{}
         $null = Invoke-MtTest -Id MP.VBR.2001 -Config @{}
         if ((& $module { $script:handler.Requests.Count }) -ne 4) { throw 'Direct native calls used implicit caching.' }
+        # The inventory step goes through the native runner, real transport adapters,
+        # and Maester's HTML attachment writer, not through the report icon patcher.
+        & $module {
+            foreach ($definition in (Get-VbrEnvironmentSections).Values) {
+                $operation = $script:VbrOperations[$definition[0]]
+                if ($operation.Id -eq 'GetAllManagedServers') {
+                    $script:handler.Enqueue(200,'{"data":[{"id":"server-1","name":"<synthetic-host>","description":"PRIVATE_INVENTORY_SENTINEL"}],"pagination":{"count":1,"total":1}}')
+                } elseif ($operation.Id -eq 'GetServerInfo') {
+                    $script:handler.Enqueue(200,'{"vbrId":"11111111-1111-1111-1111-111111111111","buildVersion":"13.1.2.57","patches":["Patch 1"]}')
+                } elseif ($operation.Id -eq 'GetAllProxies') {
+                    $script:handler.Enqueue(200,'{"data":[{"id":"proxy-1","name":"Proxy 1","server":{"hostId":"server-1","maxTaskCount":0}},{"id":"proxy-2","name":"Proxy 2","server":{"hostId":"hidden-host"}},{"id":"proxy-3","name":"<synthetic-host>"}],"pagination":{"count":3,"total":3}}')
+                } elseif ($operation.Id -eq 'GetAllScaleOutRepositories') {
+                    $script:handler.Enqueue(200,'{"data":[{"id":"repo-1","name":"Synthetic SOBR","performanceTier":{"performanceExtents":[{"id":"extent-1"},{"id":"EXTENT-1"}]}}],"pagination":{"count":1,"total":1}}')
+                } elseif ($operation.Id -eq 'GetAllBackups') {
+                    $items = @(1..101 | ForEach-Object { @{id="backup-$_";jobId='job-1';repositoryId='repo-1'} })
+                    $script:handler.Enqueue(200, (ConvertTo-Json @{data=$items;pagination=@{count=101;total=101}} -Compress -Depth 5))
+                } elseif ($operation.Id -eq 'GetAllTrafficRules') {
+                    $script:handler.Enqueue(200,'{"trafficRules":[]}')
+                } elseif ($operation.Paged) {
+                    $script:handler.Enqueue(200,'{"data":[],"pagination":{"count":0,"total":0}}')
+                } else { $script:handler.Enqueue(403,'PRIVATE_INVENTORY_SENTINEL') }
+            }
+        }
+        $inventoryFolder = Join-Path $run 'inventory-report'
+        $inventoryInvoke = $invoke + @{}
+        $inventoryInvoke.OutputFolder = $inventoryFolder
+        $inventory = Invoke-Maester @inventoryInvoke -TestId MP.VBR.0001 -Config @{}
+        $attachment = @($inventory.Attachments | Where-Object Name -CEQ 'Environment Summary')
+        $inventoryRow = @($inventory.Tests | Where-Object Id -CEQ 'MP.VBR.0001')
+        if ($inventoryRow.Count -ne 1 -or $inventoryRow[0].Result -cne 'Skipped' -or $attachment.Count -ne 1 -or $attachment[0].TestId -cne 'MP.VBR.0001') { throw 'Native inventory step did not attach an unscored report page.' }
+        $inventoryFile = Get-ChildItem -LiteralPath $inventoryFolder -Filter '*.html' -File | Select-Object -First 1
+        $inventoryHtml = [IO.File]::ReadAllText($inventoryFile.FullName)
+        $encoded = [regex]::Match($inventoryHtml, ('id="maester-attachment-' + $attachment[0].Id + '"[^>]*>([A-Za-z0-9+/=]+)</script>')).Groups[1].Value
+        if (-not $encoded) { throw 'Native inventory attachment missing from HTML artifact.' }
+        $buffer = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+        $reader = [IO.StreamReader]::new([IO.Compression.GZipStream]::new($buffer, [IO.Compression.CompressionMode]::Decompress))
+        try { $inventoryContent = $reader.ReadToEnd() } finally { $reader.Dispose(); $buffer.Dispose() }
+        if ($inventoryContent -notmatch '&lt;synthetic-host&gt;' -or $inventoryContent -notmatch 'Access denied' -or
+            $inventoryContent -notmatch '<td>13\.1\.2\.57</td><td>Patch 1</td>' -or
+            $inventoryContent -notmatch '<td>server-1</td><td>—</td><td>—</td><td>0</td>' -or
+            $inventoryContent -notmatch '<th scope=''row''>Backups</th><td>101</td><td>Showing first 100 rows' -or
+            $inventoryContent -notmatch '<td>backup-1</td><td>job-1</td><td>—</td><td>repo-1</td>' -or
+            $inventoryContent -notmatch '<th scope=''row''>Traffic rules</th><td>0</td><td>Empty' -or
+            $inventoryContent -match 'PRIVATE_INVENTORY_SENTINEL|<synthetic-host>|backup-101') { throw 'Native inventory attachment contents did not match expected safe projection.' }
+        $topology = @($inventory.Attachments | Where-Object Name -CEQ 'Environment Topology')
+        if ($topology.Count -ne 1 -or $topology[0].TestId -cne 'MP.VBR.0001') { throw 'Native topology is not a separate inventory tab.' }
+        $topologyBytes = [regex]::Match($inventoryHtml, ('id="maester-attachment-' + $topology[0].Id + '"[^>]*>([A-Za-z0-9+/=]+)</script>')).Groups[1].Value
+        $topologyStream = [IO.MemoryStream]::new([Convert]::FromBase64String($topologyBytes))
+        $topologyReader = [IO.StreamReader]::new([IO.Compression.GZipStream]::new($topologyStream, [IO.Compression.CompressionMode]::Decompress))
+        try { $topologyContent = $topologyReader.ReadToEnd() } finally { $topologyReader.Dispose(); $topologyStream.Dispose() }
+        if ($topologyContent -notmatch 'Runs on · 2' -or $topologyContent -notmatch 'Stored in · 100' -or
+            $topologyContent -notmatch 'Performance extent · 1' -or $topologyContent -notmatch 'Synthetic SOBR<br><code>repo-1</code>' -or
+            $topologyContent -notmatch '&lt;synthetic-host&gt;<br><code>server-1</code>' -or
+            $topologyContent -notmatch 'hidden-host</code><br><small>Not in displayed inventory' -or
+            $topologyContent -match 'proxy-3|PRIVATE_INVENTORY_SENTINEL|<synthetic-host>') { throw 'Native topology did not preserve evidence-only, bounded relationship links.' }
+        & $module {
+            function script:Get-VbrEnvironmentEvidence {
+                # Later control scenarios do not exercise inventory transport.
+                throw 'VBR.HttpStatus.404'
+            }
+        }
         # QA-only evidence substitution in the installed private module: Invoke-MtTest,
         # the control dispatch, job normalization, and verdict mapping remain real.
         . (Join-Path $root 'archive/qa/ControlScenarios.ps1')
@@ -345,7 +406,8 @@ function Invoke-VbrNativeValidation {
         foreach ($key in $preview.Policy.Keys) { if ($key -ne 'MinimumVersion') { $settings["VBR.$key"] = $preview.Policy[$key] } }
         $fullReportFolder = Join-Path $run 'full-pack-preview'
         $full = Invoke-VbrAssessment -Config @{ GlobalSettings = $settings } -OutputFolder $fullReportFolder -PassThru
-        $fullRows = @($full.Tests | Where-Object Id -Like 'MP.VBR.*')
+        $fullRows = @($full.Tests | Where-Object { $_.Id -like 'MP.VBR.*' -and $_.Id -ne 'MP.VBR.0001' })
+        if (@($full.Attachments | Where-Object Name -CEQ 'Environment Summary').Count -ne 1) { throw 'Full pack report did not include exactly one environment summary.' }
         if ($fullRows.Count -ne $allControlIds.Count -or @($fullRows | Where-Object Result -In 'NotRun','Error').Count -or @($fullRows|Where-Object Result -eq 'Skipped').Count -ne 8) { throw 'Full native report must skip 2011 for all-day-based jobs and all 7 host placeholders.' }
         $expectedFull=@{'1001'='Passed';'1002'='Passed';'2001'='Passed';'2002'='Passed';'2003'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3005'='Passed';'3006'='Failed';'3007'='Failed';'4001'='Passed';'4010'='Failed';'4011'='Investigate'}
         $expectedFull['1003']='Passed';$expectedFull['4020']='Investigate'
@@ -452,7 +514,7 @@ function Invoke-VbrNativeValidation {
         & $module {$script:VbrSession.Profile='OperationalReader';$script:VbrSession.AccessMode='OperationalReader';$script:VbrSession.AccessValidation='ExplicitReaderRestriction';Set-VbrMaesterState}
         $minimumFolder=Join-Path $run 'minimum-reader-preview'
         $minimum=Invoke-Maester -Pack VBR -SkipBuiltIn -OutputFolder $minimumFolder -PassThru -NonInteractive -DisableTelemetry -SkipVersionCheck
-        $minimumRows=@($minimum.Tests|Where-Object Id -Like 'MP.VBR.*')
+        $minimumRows=@($minimum.Tests|Where-Object { $_.Id -like 'MP.VBR.*' -and $_.Id -ne 'MP.VBR.0001' })
         $expectedMinimum=@{'1002'='Passed';'2010'='Passed';'2011'='Skipped';'2012'='Passed';'2013'='Passed';'2014'='Investigate';'2015'='Investigate';'2016'='Investigate';'3001'='Passed';'3002'='Passed';'3003'='Passed';'3004'='Passed';'3006'='Failed';'3007'='Failed';'4010'='Failed';'4011'='Investigate'}
         foreach($id in @('4030','4031','4032')){$expectedMinimum[$id]='Investigate'}
         $expectedMinimum['4033']='Failed'
@@ -480,7 +542,7 @@ function Invoke-VbrNativeValidation {
         [pscustomobject]@{ NativeOutcomes = $actual; CacheRequestsAcrossTwoRuns = 2
             DirectCallsUncached = $true; NativePrecedence = $true; AllControlScenarios = $matrix.Count
             AllControlIds = @($allControlIds | ForEach-Object { "MP.VBR.$_" }); ControlMatrix = $matrix
-            FullReportControlCount = $fullRows.Count; FullReport = $htmlReports[0].FullName
+            FullReportControlCount = $fullRows.Count; FullReport = $htmlReports[0].FullName; EnvironmentSummaryReport = $inventoryFile.FullName
             KnownFailureReport = $adverseReport
             MultipleReport = $multipleReport
             LongTableReport = $longReport

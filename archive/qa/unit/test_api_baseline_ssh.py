@@ -1,5 +1,7 @@
 """Pure-mock SSH controller checks; these tests never connect to Azure or read private inputs."""
 import argparse
+import base64
+import gzip
 import importlib.util
 import json
 from pathlib import Path
@@ -17,7 +19,7 @@ spec.loader.exec_module(ssh)
 
 
 class OfflineTests(unittest.TestCase):
-    def validate_retention_fixture(self, retention_result='Skipped', reason='All assessed jobs use day-based retention', other_skip=False, change=None, provenance=None):
+    def validate_retention_fixture(self, retention_result='Skipped', reason='All assessed jobs use day-based retention', other_skip=False, change=None, provenance=None, summary=None, strip_summary_element=False):
         controls=json.loads((ssh.ROOT/'pack/catalog/coverage.json').read_text())['Controls']
         tests=[{'Id':c['TestId'],'Result':('Skipped' if c.get('Execution')=='AlwaysSkipped' else retention_result if c['TestId']=='MP.VBR.2011' else 'Passed'),'ResultDetail':{'TestResult':reason if c['TestId']=='MP.VBR.2011' else 'Synthetic evidence'}} for c in controls]
         expected_id='12345678-1234-1234-1234-123456789abc'
@@ -26,9 +28,15 @@ class OfflineTests(unittest.TestCase):
         next(t for t in tests if t['Id']=='MP.VBR.4032')['ResultDetail']['TestResult']=visible
         if other_skip:next(t for t in tests if t['Id']=='MP.VBR.2010')['Result']='Skipped'
         if change:change(tests,proof)
-        data=json.dumps({'Tests':tests}).encode()
         html=b'Synthetic report fixture'
-        receipt=dict(taskId='a'*16,runId=ssh.shared.RUN,engine='3.0.0',testCount=len(controls),skippedCount=7,errorCount=0,expectedVbrId=expected_id,actualVbrId=expected_id,presentedCertificateSha256=ssh.shared.PIN,connectProof=proof,postRunProof=proof.copy(),certificateBypass=False,analyzerStarted=False,backupOrRestoreCommandsIssued=False,htmlSha256=ssh.digest(html),outcomes=tests)
+        dataset={'Tests':tests}
+        if summary is not None:
+            tests.append({'Id':'MP.VBR.0001','Result':'Skipped'})
+            dataset['Attachments']=[{'Name':'Environment Summary','TestId':'MP.VBR.0001','ContentType':'text/html','Id':'a'*32,'Size':len(summary)}]
+            if not strip_summary_element:
+                html += b'<script id="maester-attachment-' + b'a'*32 + b'">' + base64.b64encode(gzip.compress(summary)) + b'</script>'
+        data=json.dumps(dataset).encode()
+        receipt=dict(taskId='a'*16,runId=ssh.shared.RUN,engine='3.0.0',testCount=len(tests),skippedCount=7+int(summary is not None),errorCount=0,expectedVbrId=expected_id,actualVbrId=expected_id,presentedCertificateSha256=ssh.shared.PIN,connectProof=proof,postRunProof=proof.copy(),certificateBypass=False,analyzerStarted=False,backupOrRestoreCommandsIssued=False,htmlSha256=ssh.digest(html),outcomes=tests)
         if change and hasattr(change,'receipt'):change.receipt(receipt)
         receipt_bytes=json.dumps(receipt).encode()
         result=dict(taskId='a'*16,htmlName='TestResults-synthetic.html',jsonName='TestResults-synthetic.json',receiptSha256=ssh.digest(receipt_bytes),htmlSha256=ssh.digest(html),jsonSha256=ssh.digest(data))
@@ -38,7 +46,15 @@ class OfflineTests(unittest.TestCase):
             (folder/result['htmlName']).write_bytes(html)
             (folder/result['jsonName']).write_bytes(data)
             with patch.object(ssh.shared,'report_json_bytes',return_value=data),patch.object(ssh.shared,'read_approved_credential',return_value=('synthetic-user','SYNTHETIC_PASSWORD')):
-                return ssh.validate_reports(folder,result,Path('never-read'),expected_id)
+                return ssh.validate_reports(folder,result,Path('never-read'),expected_id,include_environment_summary=summary is not None)
+
+    def test_inventory_attachment_must_exist_and_is_scanned_after_decompression(self):
+        summary=b'<h1>Environment Summary</h1>'
+        self.assertEqual(self.validate_retention_fixture(summary=summary)[2][-1]['Id'],'MP.VBR.0001')
+        with self.assertRaisesRegex(RuntimeError,'EnvironmentSummary'):
+            self.validate_retention_fixture(summary=summary,strip_summary_element=True)
+        with self.assertRaisesRegex(RuntimeError,'SecretInReport'):
+            self.validate_retention_fixture(summary=summary+b'SYNTHETIC_PASSWORD')
 
     def test_conditional_retention_skip_requires_visible_all_day_based_evidence(self):
         self.assertEqual(len(self.validate_retention_fixture()[2]),len(json.loads((ssh.ROOT/'pack/catalog/coverage.json').read_text())['Controls']))
