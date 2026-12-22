@@ -301,13 +301,26 @@ public static class Probe {
     return $type
 }
 
+function Get-VbrPqcGroupName {
+    param($Id)
+    if ($Id -isnot [int] -or $Id -lt 1 -or $Id -gt 65535) { return $null }
+    # Display names only; the evaluator's PQ allowlist remains separate.
+    switch ($Id) {
+        23 { 'secp256r1' } 24 { 'secp384r1' } 25 { 'secp521r1' } 29 { 'X25519' } 30 { 'X448' }
+        256 { 'ffdhe2048' } 257 { 'ffdhe3072' } 258 { 'ffdhe4096' } 259 { 'ffdhe6144' } 260 { 'ffdhe8192' }
+        512 { 'MLKEM512' } 513 { 'MLKEM768' } 514 { 'MLKEM1024' }
+        4587 { 'SecP256r1MLKEM768' } 4588 { 'X25519MLKEM768' } 4589 { 'SecP384r1MLKEM1024' }
+        default { "Unrecognized TLS group $Id" }
+    }
+}
+
 function Get-VbrPqcEndpointEvidence {
     [CmdletBinding()] param()
     $e = [ordered]@{ AcquiredAt = [DateTimeOffset]::UtcNow.ToString('o'); EndpointLabel = $null
         TransportSecurity = 'Unavailable'; ObservationSucceeded = $false; FailureCode = 'NoSession'
-        TlsProtocol = $null; CipherSuiteId = 0; CipherSuiteName = 'Unknown'
+         TlsProtocol = $null; CipherSuiteId = 0; CipherSuiteName = $null
         ClientOfferedGroups = @(); ClientCapabilitiesVerified = $false; KeyExchangeGroupId = 0
-        KeyExchangeGroupName = 'Unknown'; FreshHandshake = $false; AuthenticatedPeer = $false
+         KeyExchangeGroupName = $null; FreshHandshake = $false; AuthenticatedPeer = $false
         ValidatedPath = @(); LeafFingerprintSha256 = $null
         RevocationProvenance = 'EnvironmentPolicyNotIndependentlyVerified' }
     $s = $script:VbrSession
@@ -327,9 +340,8 @@ function Get-VbrPqcEndpointEvidence {
         $result = $type::Observe($s.Origin.IdnHost.Trim([char[]]@('[', ']')), $s.Origin.Port, $token)
         foreach ($key in @('ObservationSucceeded','FailureCode','TlsProtocol','CipherSuiteId','ClientOfferedGroups',
                 'ClientCapabilitiesVerified','KeyExchangeGroupId','FreshHandshake','AuthenticatedPeer','ValidatedPath')) { $e[$key] = $result.$key }
-        $e.CipherSuiteName = switch ($e.CipherSuiteId) { 4865 { 'TLS_AES_128_GCM_SHA256' } 4866 { 'TLS_AES_256_GCM_SHA384' } 4867 { 'TLS_CHACHA20_POLY1305_SHA256' } default { 'Unknown' } }
-        $e.KeyExchangeGroupName = switch ($e.KeyExchangeGroupId) { 512 { 'MLKEM512' } 513 { 'MLKEM768' } 514 { 'MLKEM1024' }
-            4587 { 'SecP256r1MLKEM768' } 4588 { 'X25519MLKEM768' } 4589 { 'SecP384r1MLKEM1024' } default { 'Unknown' } }
+        $e.CipherSuiteName = switch ($e.CipherSuiteId) { 4865 { 'TLS_AES_128_GCM_SHA256' } 4866 { 'TLS_AES_256_GCM_SHA384' } 4867 { 'TLS_CHACHA20_POLY1305_SHA256' } default { if ($e.CipherSuiteId -gt 0) { "Unrecognized TLS cipher suite $($e.CipherSuiteId)" } } }
+        $e.KeyExchangeGroupName = Get-VbrPqcGroupName $e.KeyExchangeGroupId
         if ($e.ValidatedPath.Count) { $e.LeafFingerprintSha256 = $e.ValidatedPath[0].FingerprintSha256 }
     } catch { $e.FailureCode = 'ObservationUnavailable'; $e.ObservationSucceeded = $false }
     return [pscustomobject]$e
@@ -348,7 +360,7 @@ function Test-VbrPqcEndpointReadiness {
             Result=$(if ($ok) { 'Pass' } else { 'Fail' }); Reason=$reason })
     }
     $observed = $e.ObservationSucceeded -is [bool] -and $e.ObservationSucceeded -eq $true -and $e.FailureCode -ceq 'None'
-    AddPqcRow 'Observation' $e.FailureCode 'Successful fresh validated TLS observation' $observed 'Unknown or unavailable observations fail closed.'
+    AddPqcRow 'Observation' $(if ($observed) { 'Observed' } else { $e.FailureCode }) 'Successful fresh validated TLS observation' $observed $(if ($observed) { 'The fresh handshake and transcript were verified.' } else { 'Unknown or unavailable observations fail closed.' })
     $path = @($e.ValidatedPath | Where-Object { $null -ne $_ } | Select-Object -First 9)
     $trust = $e.TransportSecurity -ceq 'Verified' -and $e.AuthenticatedPeer -is [bool] -and $e.AuthenticatedPeer -eq $true -and
         $path.Count -gt 0 -and $path.Count -le 8 -and
@@ -372,7 +384,8 @@ function Test-VbrPqcEndpointReadiness {
         elseif ($e.KeyExchangeGroupId -notin $groups) { 'ObservedClassicalOrUnapprovedGroup: the selected key exchange is not approved PQ; other endpoint capabilities are unassessed.' }
         elseif (-not $selectedOffered) { 'Selected PQ group was not offered by this client; transcript evidence is inconsistent.' }
         else { 'Observed approved PQ group for this connection only; classical fallback is unassessed.' }
-    AddPqcRow 'DataKeyExchange' $e.KeyExchangeGroupName 'Observed approved ML-KEM or hybrid selected group offered by this client' $data $groupReason
+    $groupName = Get-VbrPqcGroupName $e.KeyExchangeGroupId
+    AddPqcRow 'DataKeyExchange' $groupName 'Observed approved ML-KEM or hybrid selected group offered by this client' $data $groupReason
     $signature = $trust
     foreach ($cert in $path) {
         $oid = [string]$cert.PublicKeyOid; $sig = [string]$cert.SignatureOid
@@ -410,7 +423,11 @@ function Test-VbrPqcEndpointReadiness {
         $signature = $signature -and $path[$i].SignatureOid -is [string] -and
             $issuerKey -is [string] -and $path[$i].SignatureOid -ceq $issuerKey
     }
-    AddPqcRow 'CertificateSignatures' $path.Count 'All validated-path keys and signature algorithms PQ with valid DER structure' $signature 'Trust-anchor self-signature mathematics are not independently verified; direct certificate verify scheme ID is not claimed.'
+    $signatureReason = if (-not $trust) { 'No trusted certificate path was available for PQ signature evaluation.' }
+        elseif ($signature) { 'Validated path uses approved PQ algorithms. Trust-anchor self-signature was not independently verified.' }
+        elseif (@($path | Where-Object { $_.PublicKeyOid -cin @('1.2.840.113549.1.1.1','1.2.840.10045.2.1','1.3.101.112','1.3.101.113') }).Count) { 'The validated path contains a classical public key; it does not meet the PQ certificate requirement.' }
+        else { 'One or more certificate algorithms, structures, or issuer relationships did not meet the PQ policy.' }
+    AddPqcRow 'CertificateSignatures' $(if ($trust) { "Validated path: $($path.Count) certificates" } else { $null }) 'All validated-path keys and signature algorithms PQ with valid DER structure' $signature $signatureReason
     $pass = $observed -and $trust -and $protocol -and $record -and $data -and $signature
     $safePath = @($path | Select-Object -First 8 | ForEach-Object {
         [pscustomobject]@{ PublicKeyOid=(SafePqcScalar $_.PublicKeyOid)
@@ -426,8 +443,8 @@ function Test-VbrPqcEndpointReadiness {
         CipherSuiteId=(SafePqcScalar $e.CipherSuiteId); CipherSuiteName=(SafePqcScalar $e.CipherSuiteName)
         ClientOfferedGroups=@($offeredGroups | Where-Object { $_ -is [int] })
         ClientCapabilitiesVerified=(SafePqcScalar $e.ClientCapabilitiesVerified)
-        KeyExchangeGroupId=(SafePqcScalar $e.KeyExchangeGroupId)
-        KeyExchangeGroupName=(SafePqcScalar $e.KeyExchangeGroupName)
+        KeyExchangeGroupId=$(if ($groupName) { $e.KeyExchangeGroupId })
+        KeyExchangeGroupName=$groupName
         FreshHandshake=(SafePqcScalar $e.FreshHandshake); AuthenticatedPeer=(SafePqcScalar $e.AuthenticatedPeer)
         LeafFingerprintSha256=(SafePqcScalar $e.LeafFingerprintSha256)
         RevocationProvenance=(SafePqcScalar $e.RevocationProvenance)

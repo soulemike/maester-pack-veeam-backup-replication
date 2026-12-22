@@ -69,6 +69,9 @@ post-quantum certificate signature.
 The report records certificate signature OIDs, fingerprints and key/signature
 sizes, plus the negotiated group, cipher and observed client capability. It
 does not persist raw certificates, private keys, tokens or other credentials.
+Known classical groups are named in the report (for example, `secp384r1`,
+group 24); this is distinct from missing group evidence. If the client did
+not offer PQ groups, the endpoint's ability to negotiate PQ remains unassessed.
 
 ## Failures, prerequisites and limits
 

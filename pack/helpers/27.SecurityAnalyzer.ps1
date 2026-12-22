@@ -1,4 +1,13 @@
 # Security Analyzer evidence is Veeam-reported source data, never an OS probe.
+function Get-VbrAnalyzerRunEvidence {
+    try { Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache }
+    catch {
+        # Both analyzer checks can represent incomplete successful responses.
+        # Leave HTTP, invalid JSON, transport and authorization errors intact.
+        if ($_.Exception.Message -cnotin @('VBR.IncompleteSchema','VBR.InvalidSingleton')) { throw }
+    }
+}
+
 function ConvertTo-VbrAnalyzerSession {
     param($Session, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $id = Get-VbrField $Session @('id')
@@ -73,13 +82,13 @@ function Test-VbrAnalyzerFindings {
     $duplicates = 0; $conflicts = 0
     for ($i=0; $i -lt $items.Count; $i++) {
         $item = $items[$i]
-        if ($item -isnot [collections.IDictionary] -or -not $item.Contains('bestPractice') -or -not $item.Contains('status')) { throw 'VBR.IncompleteSchema' }
+        if ($item -isnot [collections.IDictionary]) { $item = @{} }
         # Pinned BestPracticesComplianceModel is flat. bestPractice is the
         # display string; item.id is the identity (never a nested object).
         $rawId = Get-VbrField $item @('id'); $rawName = Get-VbrField $item @('bestPractice')
         $id = if (Test-VbrGuid $rawId) { ([guid]$rawId).ToString('D') } else { $null }
         $name = if (Test-VbrAnalyzerFindingName $rawName) { [regex]::Replace($rawName.Trim(),'\s+',' ') } else { $null }
-        $status = $item.status
+        $status = Get-VbrField $item @('status')
         $known = $status -is [string] -and $status -cin @('OK','Violation','Suppressed','UnableToCheck','Analyzing','None')
         $note = Get-VbrField $item @('note')
         $validNote = $null -eq $note -or $note -is [string]

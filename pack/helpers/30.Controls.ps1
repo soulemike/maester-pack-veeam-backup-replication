@@ -560,11 +560,11 @@ function Test-VbrSessionPolicy {
         $safeResult = if ($last.Result -cin @('Success','Failed','Warning')) { $last.Result } else { 'Unknown' }
         $itemStatus = if ($last.Canceled -or $last.Result -ceq 'Failed' -or
             ($last.Result -ceq 'Warning' -and $WarningHandling -eq 'Fail')) { 'Fail' }
-            elseif ($last.Result -ceq 'Success') { 'Pass' } else { 'Investigate' }
+            elseif ($last.Result -ceq 'Success' -and $last.Canceled -is [bool] -and -not $last.Canceled) { 'Pass' } else { 'Investigate' }
         $measured += [pscustomobject]@{ Id = $jobId; SessionId = $last.Id; Result = $safeResult; EndTime = $last.End
             Canceled = $last.Canceled; ItemStatus = $itemStatus }
         switch -CaseSensitive ($last.Result) {
-            'Success' { }
+            'Success' { if ($null -eq $last.Canceled) { $unknown += $jobId } }
             'Failed' { $failed += $jobId; $failedResults += $jobId }
             'Warning' { $warnings += $jobId }
             default { $unknown += $jobId }
@@ -585,7 +585,7 @@ function Test-VbrSessionPolicy {
     if ($unknown.Count) {
         $reason = if ($Check -eq 'Outcome') {
             if ($missingHistory.Count) { 'An enabled job has no visible backup result; other backup results may also be ambiguous.' }
-            else { 'Latest backup result or retry history is ambiguous.' }
+            else { 'Latest backup result, cancellation status, or retry history is ambiguous.' }
         } elseif ($missingHistory.Count) { 'Expected job has no visible session history; other session chains or results may also be ambiguous.' }
             else { 'Session chain, result or inventory is ambiguous.' }
         return (New-VbrVerdict Investigate $reason $unknown $measured)
@@ -705,13 +705,18 @@ function Invoke-VbrNativeControl {
                 if ($Policy.MaximumSecurityAnalyzerAgeHours -isnot [int] -or $Policy.MaximumSecurityAnalyzerAgeHours -le 0) {
                     $v = New-VbrVerdict Investigate 'Security Analyzer age policy must be a positive whole number; no request was sent.'; break
                 }
-                $data = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
+                $data = Get-VbrAnalyzerRunEvidence
                 $v = Test-VbrAnalyzerHealth $data.Data $Policy.MaximumSecurityAnalyzerAgeHours $Policy.WarningHandling
             }
             '4020' {
-                $before = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
-                $findings = Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache
-                $after = Get-VbrAssessmentEvidence 'GetSecurityAnalyzerSession' -BypassCache
+                $before = Get-VbrAnalyzerRunEvidence
+                try { $findings = Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache }
+                catch {
+                    if ($_.Exception.Message -cne 'VBR.IncompleteSchema') { throw }
+                    $v = New-VbrVerdict Investigate 'The Security Analyzer best-practices response did not contain a usable findings list. No clean result was inferred. Review the analyzer findings in the Veeam console.'
+                    break
+                }
+                $after = Get-VbrAnalyzerRunEvidence
                 $v = Test-VbrAnalyzerFindings $before.Data $findings.Data $after.Data -RetrievedAt (Get-VbrTimestamp $findings.AcquiredAt)
             }
             '1001' { $data = Get-VbrAssessmentEvidence 'GetServerInfo'; $v = Test-VbrServerBuild $data.Data $Policy.MinimumVersion }

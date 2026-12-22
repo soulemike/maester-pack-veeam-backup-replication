@@ -110,6 +110,47 @@ function InvokeVbrControlMatrixTests {
             Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 2 -ParameterFilter{$OperationId -eq 'GetSecurityAnalyzerSession' -and $BypassCache}
             Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter{$OperationId -eq 'GetBestPracticesComplianceResult' -and $BypassCache}
         }
+        It 'reports an incomplete 4020 findings list as Investigate, not as zero findings' {
+            $script:scenario = Get-VbrControlScenario 4020 Fail
+            $script:details = @()
+            Mock Get-VbrAssessmentEvidence { throw 'VBR.IncompleteSchema' } -ParameterFilter { $OperationId -eq 'GetBestPracticesComplianceResult' }
+            Invoke-VbrNativeControl 4020 $script:scenario.Policy | Should -BeNullOrEmpty
+            $script:details[0].Investigate | Should -BeTrue
+            $script:details[0].Result | Should -Match 'number of findings is unknown'
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 1 -ParameterFilter { $OperationId -eq 'GetSecurityAnalyzerSession' -and $BypassCache }
+        }
+        It 'keeps 4020 findings visible when last-run metadata is incomplete without failing an unqualified violation' {
+            $script:scenario = Get-VbrControlScenario 4020 Fail
+            $script:details = @()
+            Mock Get-VbrAssessmentEvidence { throw 'VBR.IncompleteSchema' } -ParameterFilter { $OperationId -eq 'GetSecurityAnalyzerSession' }
+            Invoke-VbrNativeControl 4020 $script:scenario.Policy | Should -BeNullOrEmpty
+            $script:details[0].Investigate | Should -BeTrue
+            $script:details[0].Result | Should -Match 'last-run context is incomplete'
+            $script:details[0].Result | Should -Match 'Violation \| 🔎 Investigate'
+            Should -Invoke Get-VbrAssessmentEvidence -Exactly -Times 2 -ParameterFilter { $OperationId -eq 'GetSecurityAnalyzerSession' -and $BypassCache }
+        }
+        It 'does not suppress a 4020 HTTP error as incomplete evidence' {
+            $script:scenario = Get-VbrControlScenario 4020 Fail
+            Mock Get-VbrAssessmentEvidence { throw 'VBR.HttpStatus.404' } -ParameterFilter { $OperationId -eq 'GetBestPracticesComplianceResult' }
+            { Invoke-VbrNativeControl 4020 $script:scenario.Policy } | Should -Throw '*VBR.AssessmentError: VBR.HttpStatus.404*'
+        }
+        It 'reports incomplete 1003 last-run metadata as Investigate' {
+            $script:details = @()
+            Mock Get-VbrAssessmentEvidence { throw 'VBR.IncompleteSchema' } -ParameterFilter { $OperationId -eq 'GetSecurityAnalyzerSession' }
+            Invoke-VbrNativeControl 1003 @{MaximumSecurityAnalyzerAgeHours=48} | Should -BeNullOrEmpty
+            $script:details[0].Investigate | Should -BeTrue
+            $script:details[0].Result | Should -Match 'last-run metadata is incomplete'
+        }
+        It 'does not treat a successful 3002 result as proof of no cancellation' {
+            $s = Get-VbrControlScenario 3002 Pass
+            $sessions = @($s.Operations.GetAllSessions)
+            $sessions[0].result.isCanceled = $null
+            $v = Test-VbrSessionPolicy $sessions @($sessions[0].jobId) Outcome
+            $v.Status | Should -Be 'Investigate'
+            $v.Reason | Should -Match 'cancellation status'
+            $v.Measured[0].Result | Should -Be 'Success'
+            $v.Measured[0].ItemStatus | Should -Be 'Investigate'
+        }
         It 'normalizes 4020 duplicate GUIDs, preserves different GUIDs with same name and quarantines conflicts and malformed values' {
             $s=Get-VbrControlScenario 4020 Fail
             $original=$s.Operations.GetBestPracticesComplianceResult.items[0]

@@ -6,8 +6,8 @@
 - Sensitive data: Finding notes can contain sensitive content and are never displayed, hashed, measured, or partially exposed. Suppressed findings are identified by status only; review their details in the Veeam console.
 - Result:
   - **Fail:** A known, unconflicted Veeam-reported violation is present and both bracket reads show the same source ID and `SecurityComplianceAnalyzer` type, with a stopped run and valid offset-aware times (`creationTime <= stoppedTime <= now`), result `Success` or `Warning`, and typed `IsCanceled = false`. This means Veeam reported a violation in the retrieved findings; it does not mean Windows was independently validated.
-  - **Investigate:** Always used for an all-clear findings response because findings cannot be linked to a run. Also used for a changing or invalid run bracket, conflicting duplicate, unknown or suppressed status, or any uncheckable item. A known run older than the 1003 site-policy age limit is context here, not a separate failure; 1003 applies that age policy.
-  - **Error:** Required response keys are missing, an HTTP request fails (including not found), or the raw findings cap is exceeded.
+  - **Investigate:** Always used for an all-clear findings response because findings cannot be linked to a run. Also used when the findings list is missing or unusable, or when run context is incomplete, invalid, or changing. Incomplete, suppressed, unknown, and conflicting findings remain unresolved; a separate valid violation can still fail when the run context is qualified. A known run older than the 1003 site-policy age limit is context here, not a separate failure; 1003 applies that age policy.
+  - **Error:** HTTP and transport failures (including not found), invalid JSON, or exceeding the raw findings cap remain collection errors, subject to the normal administrator-permission handling.
 - Not assessed: Finding-to-run attribution, direct Windows validation, OS-instance identity, or full analyzer coverage. Reported group names may be localized or site-specific; no group-name-to-ID mapping is inferred.
 
 ## Why this matters

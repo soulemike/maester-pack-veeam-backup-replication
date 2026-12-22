@@ -380,7 +380,11 @@ function ConvertTo-VbrAnalyzerFinding {
             $count++
         }
         $lines.Add('');$lines.Add('**Source context**');$lines.Add('')
-        $lines.Add('- Returned '+(Format-VbrReportValue (Get-VbrField $m @('SourceItems')))+' source items; displayed '+(Format-VbrReportValue (Get-VbrField $m @('Unique')))+' rows after merging identical duplicates.')
+        if ($null -eq (Get-VbrField $m @('SourceItems'))) {
+            $lines.Add('- No usable findings list was available; the number of findings is unknown.')
+        } else {
+            $lines.Add('- Returned '+(Format-VbrReportValue (Get-VbrField $m @('SourceItems')))+' source items; displayed '+(Format-VbrReportValue (Get-VbrField $m @('Unique')))+' rows after merging identical duplicates.')
+        }
         foreach($entry in @(@('Duplicates','Identical duplicates merged'),@('Conflicts','Conflicting identities requiring review'),@('Unresolved','Malformed or incomplete items requiring review'))){
             if((Get-VbrField $m @($entry[0])) -gt 0){$lines.Add('- '+$entry[1]+': '+(Format-VbrReportValue (Get-VbrField $m @($entry[0])))+'.')}
         }

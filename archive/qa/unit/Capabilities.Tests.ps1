@@ -93,7 +93,7 @@ Describe 'Correlated operational evidence' {
         $original = '66666666-6666-6666-6666-666666666666'
         $sessions = @(
             @{ id = $original; originalSessionId = $original; jobId = $jobId; sessionType = 'BackupJob'; creationTime = '2026-11-26T09:00:00Z'; endTime = '2026-11-26T09:30:00Z'; state = 'Stopped'; result = @{ result = 'Failed' } },
-            @{ id = '77777777-7777-7777-7777-777777777777'; originalSessionId = $original; jobId = $jobId; sessionType = 'BackupJob'; creationTime = '2026-11-26T10:00:00Z'; endTime = '2026-11-26T10:30:00Z'; state = 'Stopped'; result = @{ result = 'Success' } }
+            @{ id = '77777777-7777-7777-7777-777777777777'; originalSessionId = $original; jobId = $jobId; sessionType = 'BackupJob'; creationTime = '2026-11-26T10:00:00Z'; endTime = '2026-11-26T10:30:00Z'; state = 'Stopped'; result = @{ result = 'Success'; isCanceled = $false } }
         )
         (Test-VbrSessionPolicy $sessions @($jobId) Outcome 12 Investigate $now).Status | Should -Be 'Pass'
         $sessions[1].result.result = 'Warning'

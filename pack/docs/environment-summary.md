@@ -1,6 +1,6 @@
 # Environment Summary
 
-[Download the interactive Azure lab sample](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html), save it as an `.html` file, and open it in your browser. Use the VBR pack navigation to open **Environment Summary**, **Environment Topology**, or **Architecture Workshop**. The public sample retains counts, relationships, and control outcomes; names and IDs were replaced and private finding details omitted. Drafts saved from the sample reopen only with that sample snapshot.
+[Download the interactive Azure lab sample](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html), save it as an `.html` file, and open it in your browser. Use the VBR pack navigation to open **Environment Summary**, **Environment Topology**, or **Architecture Workshop**. The public sample retains counts, relationships, and control outcomes; names and IDs were replaced and private finding details omitted. The PQC check shows a sanitized explanation without the endpoint or certificate fingerprint. Drafts saved from the sample reopen only with that sample snapshot.
 
 Open **Environment Summary** under the VBR pack in the Maester HTML report. A
 normal `Invoke-Maester -Pack VBR -SkipBuiltIn` run includes it. To collect only

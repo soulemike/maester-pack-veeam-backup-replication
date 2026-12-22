@@ -72,11 +72,18 @@ Describe 'Declarative transport safety' {
             $script:handler.Requests.Count | Should -Be 0
         }
     }
-    It 'rejects omitted best-practice and status keys, without inventing a no-run 404 response' {
+    It 'retains incomplete finding rows but rejects a missing or non-array findings list' {
         & $pack {
             $script:VbrSession.Profile='ComprehensiveAdministrator'
             $script:VbrSession.AccessMode='ComprehensiveAdministrator'
-            foreach($body in @('{"items":[{"id":"11111111-1111-1111-1111-111111111111","status":"OK"}]}','{"items":[{"id":"11111111-1111-1111-1111-111111111111","bestPractice":"Synthetic"}]}')){
+            $script:handler.Enqueue(200,'{"items":[{"id":"11111111-1111-1111-1111-111111111111","status":"OK"},{"id":"22222222-2222-2222-2222-222222222222","bestPractice":"Synthetic"},null]}')
+            $e = Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache
+            $v = Test-VbrAnalyzerFindings $null $e.Data $null
+            $v.Status | Should -Be 'Investigate'
+            $v.Measured.SourceItems | Should -Be 3
+            $v.Measured.Unresolved | Should -Be 3
+            $v.Measured.Items[1].ReportedStatus | Should -Be 'Unknown'
+            foreach($body in @('{}','{"items":null}','{"items":{}}')){
                 $script:handler.Enqueue(200,$body)
                 {Get-VbrAssessmentEvidence 'GetBestPracticesComplianceResult' -BypassCache} | Should -Throw 'VBR.IncompleteSchema'
             }

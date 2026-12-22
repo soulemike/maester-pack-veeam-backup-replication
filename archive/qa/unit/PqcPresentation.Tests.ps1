@@ -39,5 +39,25 @@ function Invoke-VbrPqcPresentationTests {
                 Format-VbrPqcFindingValue "unsafe`nheading"|Should -Be '_Not verifiable_'
             }
         }
+        It 'names the observed lab group without weakening the PQ requirement' {
+            & $pqcPresentationModule {
+                $e = [pscustomobject]@{
+                    EndpointLabel='https://example.invalid:9419'; ObservationSucceeded=$true; FailureCode='None'
+                    TransportSecurity='Verified'; AuthenticatedPeer=$true; FreshHandshake=$true; TlsProtocol='Tls13'
+                    CipherSuiteId=4866; CipherSuiteName='TLS_AES_256_GCM_SHA384'; ClientCapabilitiesVerified=$true
+                    ClientOfferedGroups=@(24); KeyExchangeGroupId=24; LeafFingerprintSha256=('a'*64)
+                    RevocationProvenance='EnvironmentPolicyNotIndependentlyVerified'
+                    ValidatedPath=@([pscustomobject]@{ PublicKeyOid='1.2.840.113549.1.1.1'; SignatureOid='1.2.840.113549.1.1.11'; FingerprintSha256=('a'*64); StructureValid=$true })
+                }
+                $v = Test-VbrPqcEndpointReadiness $e
+                $v.Status | Should -Be 'Fail'
+                $text = ConvertTo-VbrPqcEndpointFinding $v
+                $text | Should -Match 'Negotiated key exchange: secp384r1'
+                $text | Should -Match 'server PQ support is unassessed'
+                $text | Should -Match 'validated path contains a classical public key'
+                (Get-VbrPqcGroupName 0) | Should -BeNullOrEmpty
+                (Get-VbrPqcGroupName 9999) | Should -Be 'Unrecognized TLS group 9999'
+            }
+        }
     }
 }

@@ -10,7 +10,7 @@
 - Result:
   - **Pass:** All assessed enabled jobs have a latest completed backup result that succeeds without cancellation.
   - **Fail:** Any assessed enabled job's latest completed backup failed or was cancelled, even if `Result=Success`, or warnings are configured to fail.
-  - **Investigate:** There are no enabled jobs, warnings use the default policy, or history/result evidence is missing or unknown, including when a newer attempt is still running.
+  - **Investigate:** There are no enabled jobs, warnings use the default policy, or history/result evidence is missing or unknown, including an otherwise successful session with no cancellation flag or a newer attempt that is still running.
 - Not assessed: Backup freshness, running-attempt duration, disabled-job history, or recoverability.
 
 ## Why this matters

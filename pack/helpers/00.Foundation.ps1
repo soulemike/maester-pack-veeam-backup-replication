@@ -135,9 +135,8 @@ function ConvertFrom-VbrSkipLimit {
 function ConvertFrom-VbrBestPractices {
     param($Payload, $Definition, [int] $Offset)
     if ($Payload -isnot [System.Collections.IDictionary] -or $Payload.items -isnot [array]) { throw 'VBR.IncompleteSchema' }
-    foreach ($item in $Payload.items) {
-        if ($item -isnot [System.Collections.IDictionary] -or -not $item.Contains('bestPractice') -or -not $item.Contains('status')) { throw 'VBR.IncompleteSchema' }
-    }
+    # Validate the envelope here. The analyzer evaluates incomplete rows as
+    # unresolved evidence without losing their source indices or valid peers.
     # Keep the collection envelope intact: an empty items array must not become
     # null (or an unwrapped scalar) at the transport/evidence boundary.
     @{ Data = $Payload; Done = $true; Total = $Payload.items.Count; NextState = $null }
