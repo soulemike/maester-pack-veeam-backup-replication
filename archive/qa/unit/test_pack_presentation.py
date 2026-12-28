@@ -70,21 +70,25 @@ class PackPresentationTests(unittest.TestCase):
         published_link = '[Setup](' + prefix + 'setup.md)\n'
         self.assertEqual(normalize_readme_presentation(root_link), normalize_readme_presentation(published_link))
 
-    def test_primary_connection_examples_explain_target_server(self):
+    def test_primary_examples_match_the_maester_guide(self):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
         command = guide['Connect']['Steps'][0]['Command']
-        self.assertIn('Replace this with your target Veeam Backup & Replication', command)
         self.assertNotIn('Profile =', active_example_lines(command))
         self.assertNotIn('AllowAdministrator', command)
-        self.assertIn('Veeam credentials', guide['Connect']['Steps'][0]['Text'])
+        intro = (ROOT / 'README.md').read_text().split('\n\n')[1]
+        self.assertEqual(guide['Summary'], ' '.join(intro.split()).replace('**', ''))
         for path in (ROOT / 'README.md', PACK / 'README.md', PACK / 'docs/setup.md'):
             with self.subTest(path=path.relative_to(ROOT)):
-                block = re.findall(r'```powershell\n(.*?)```', path.read_text(), re.S)[0]
-                connection = re.search(
-                    r'Connect-Maester -Service VBR.RestApi -ServiceSetting @\{.*?\n\}',
-                    block, re.S)
-                self.assertIsNotNone(connection)
-                self.assertEqual(active_example_lines(connection.group()), active_example_lines(command))
+                text = path.read_text()
+                prose = ' '.join(text.split())
+                self.assertIn(guide['Connect']['Steps'][0]['Text'], prose)
+                block = re.findall(r'```powershell\n(.*?)```', text, re.S)[0]
+                self.assertIn(guide['Prerequisites'][0]['Command'], block)
+                self.assertIn(command, block)
+                self.assertIn(guide['Run']['Commands'][0]['Command'], block)
+        readme_prose = ' '.join((ROOT / 'README.md').read_text().split()).replace('**', '')
+        for note in guide['Run']['Notes']:
+            self.assertIn(note, readme_prose)
 
     def test_certificate_bypass_is_documented_as_optional_not_default(self):
         guide = json.loads((PACK / 'maester-pack.guide.json').read_text())
@@ -98,7 +102,7 @@ class PackPresentationTests(unittest.TestCase):
                 block = re.findall(r'```powershell\n(.*?)```', text, re.S)[0]
                 self.assertNotIn('SkipCertificateCheck', active_example_lines(block))
                 self.assertIn('explicitly approved temporary first run', text)
-                self.assertIn('server-identity verification', text)
+                self.assertIn('server-identity verification', ' '.join(text.split()))
                 self.assertIn('docs/setup.md', text)
         full_setup = (PACK / 'docs/setup.md').read_text()
         block = re.findall(r'```powershell\n(.*?)```', full_setup, re.S)[0]

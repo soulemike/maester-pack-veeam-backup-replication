@@ -1,32 +1,22 @@
 # Setup
 
-Use PowerShell **7.4+** and the documented VBR REST API. Password authentication
-uses REST **1.3-rev2** by default; application authentication requires VBR
-**13.2.0.193 / REST 1.3-rev3**. Install the latest stable Maester;
-[compatibility](compatibility.md) lists supported minimum builds and validation
-status.
+Use a fresh **PowerShell 7.4 or later** session, **Maester 3 or later**, and a
+supported **VBR 13.1 or 13.2** server. See [compatibility](compatibility.md) for
+minimum builds and what was tested.
 
 ## Install, connect and run
 
-In a fresh PowerShell session, install Maester and the repository's `pack`
-subfolder, connect to the approved endpoint, and run the assessment. This
-quickstart automatically validates API read access using the supplied identity.
-No profile or administrator opt-in is required. Use only an approved Veeam
-identity: a Backup Administrator account can modify VBR even though this pack
-only reads evidence. The connector does not grant roles. See
-[VBR identity](#vbr-identity) for access detection and optional restrictions.
+Use an [approved VBR account](#vbr-identity) and a trusted HTTPS address. A
+Backup Administrator can change VBR settings even though the pack only reads evidence.
 
-**For new connections, omit `Profile` and `AllowAdministrator`.** Connection
-details display discovered roles or an explicit reader assumption, not the former
-profile names. Keep only `Server` and any needed credential/authentication or TLS
-settings in the standard connection hashtable below.
+Skip either install command if you already installed that item. Review the
+pack before you approve it in Maester. Replace the example HTTPS address. When
+Maester prompts you, enter your VBR username and password.
 
 ```powershell
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
-# Use an approved Veeam identity with the intended evidence access.
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
-    # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     # Uncomment only for an approved temporary first run without certificate trust.
     # SkipCertificateCheck = $true
@@ -44,32 +34,14 @@ impersonated server. Prefer [configuring certificate trust](#rest-endpoint-and-t
 remove the bypass and reconnect once trust is configured. Do not persist it as
 your normal setup. The example above keeps certificate validation enabled.
 
-The first command installs the latest stable Maester for your user account.
-The second downloads and checks the pack; review its approval prompt. The third
-connects to the VBR API and prompts for credentials. The last creates the report.
-If the pack is blocked by cooldown, use the instructions below before continuing.
+If Maester blocks installation, see [installation cooldown](#pack-installation-and-cooldown).
+The connector checks the account's read access automatically. For a new connection,
+omit `Profile` and `AllowAdministrator`. You do not need a config variable or a
+wrapper for the first run.
 
-On a fresh connection, `Connect-Maester` prompts for the **VBR account username
-and password** when `Credential` is omitted. You do not need to define a
-credential variable for this interactive run. No `$config` variable, wrapper or
-helper loading is required. Maester uses its defaults and any saved
-configuration. `VBR.ScopeMode` defaults to **All**:
-job, repository-state and protected-object checks discover their API-visible
-supported scope automatically. The connector defaults to automatic access
-validation when `Profile` is omitted. Assessments include all **35 controls**: 28
-active VBR API/TLS/provenance checks and seven Windows-host placeholders that always return
-**Skipped**. Permission-denied administrator evidence returns **Investigate**;
-no account or role is elevated automatically.
-4033 independently observes the configured HTTPS listener's certificate and TLS
-handshake for [PQC readiness](pqc-readiness.md). Its strict policy Fails missing,
-unverifiable or non-PQC evidence; this exception does not change other controls.
-Site-specific tagging, service-class and catch-all policies remain unconfigured
-until you supply them. The analyzer controls read Veeam-reported metadata and
-findings; they do not directly validate Windows settings or establish that the
-operating system is protected. Incomplete or over-limit collection is not
-evaluated as a clean pass. The seven Windows-host placeholders do not collect OS
-evidence, even when Maester runs on Windows VBR; they make no Windows, network, or
-WinRM requests.
+By default, the pack checks supported jobs, repository state records, and
+protected objects that the API can show. Saved settings can change the scope or rules.
+See [how to read the report](baseline.md#reading-the-report) and what the results mean.
 
 ## Upgrades and existing installations
 
@@ -97,17 +69,10 @@ using the repository root would include the archive and miss the manifest.
 **Why omit `@main`?** With no branch or version specified, Maester chooses a
 stable release when available, otherwise the repository's default branch.
 
-The repository has a published stable [`v0.5` release](https://github.com/soulemike/maester-pack-veeam-backup-replication/releases/tag/v0.5).
-It is currently mutable, so a fresh computer still uses the first-seen cooldown
-rather than its publication age. Wait through cooldown or use a deliberately
-reviewed exception. This is a distribution-policy constraint,
-not an API or credential problem. An immutable release older than the cooldown
-would allow immediate first installation without `-IncludeRecent`.
-
-An unqualified install can therefore contain the release's older documentation,
-not the latest `main` documentation. Updating this repository's guide does not
-automatically update an existing installed pack or a previously published release;
-check the installed version/commit with `Get-MtPack` when comparing pages.
+See [GitHub releases](https://github.com/soulemike/maester-pack-veeam-backup-replication/releases)
+for available versions. The installed pack can differ from `main`. Use `Get-MtPack`
+to check the installed version and commit before comparing instructions. Changes
+to the repository do not update an installed pack.
 
 **If Maester reports a cooldown:** do not treat it as a connection failure.
 The default policy waits 72 hours. For a branch or a mutable release, that clock

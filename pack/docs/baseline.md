@@ -1,13 +1,14 @@
 # Baseline and overrides
 
-Thresholds, expected inventory, application classification, warning handling,
-and required schedule days are configurable where they change policy scope or
-limits. Required enablement, online/current repository state, encryption, and
-health-check enablement are the purposes of their controls, not configurable
-switches for treating disabled protection as compliant. Use explicit per-test
-scope/selection for documented exceptions; missing evidence remains Investigate.
+Use this page to [read the report](#reading-the-report) and
+[choose what to assess](#first-run-scope-selection). You can change scope,
+thresholds, application classification, warning handling, and required schedule
+days. You cannot make a control pass by accepting disabled protection as compliant.
+Use per-test selection for approved exceptions.
 
-Baseline `VBR.v0.1` is a recommendation, not proof of recoverability or framework compliance. Passed satisfies only the individual configured rule; Error, Investigate, Skipped and NotRun do not. See the [coverage crosswalk and explicit benchmark gaps](coverage.md) for evidence contributions and limitations.
+Baseline `VBR.v0.1` is a recommendation. A pass means the assessed items met one
+rule. It does not prove that a restore will succeed or that the environment meets
+a framework. See [framework coverage and gaps](coverage.md).
 
 | Setting (`VBR.` prefix) | Default | Meaning |
 | --- | --- | --- |
@@ -63,10 +64,9 @@ reports or configuration.
 
 ## Reading the report
 
-Open the generated HTML report and expand a control. Compare **Current state**
-(the collected Veeam-reported evidence) with **Required state** (the configured
-requirement). Required-state rows precede evidence; long tables repeat their
-column headers so each group of rows remains readable.
+Open the HTML report and expand a control. Compare **Current state**
+(the evidence) with **Required state** (the rule). Use the unscored
+[Environment Summary](environment-summary.md) for inventory and relationships.
 
 - **Passed:** the assessed items meet that individual rule.
 - **Failed:** known evidence is below the configured requirement.

@@ -3,6 +3,7 @@
 This folder preserves the lab harness, regression tests, and historical design
 and validation notes. It is **not part of the installable Maester Pack**.
 Install from the repository's `pack/` subfolder, not the repository root.
+For a normal assessment, start with the [pack quickstart](../README.md#quickstart).
 
 - `qa/`: pinned offline checks, fixtures, native Maester and browser validation.
 - `lab/`: explicitly authorized lab automation; never needed for normal use.

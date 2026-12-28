@@ -1,23 +1,28 @@
 {
   "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
-  "Summary": "Install the VBR checks, connect to your server over trusted HTTPS, and generate a read-only Maester report. See the full documentation for connection options, policy and qualification limits.",
+  "Summary": "This read-only community Maester pack checks Veeam Backup & Replication (VBR) backup settings, jobs, and recovery evidence. It includes 35 controls. Veeam Software does not endorse this pack and is not affiliated with it.",
   "Prerequisites": [
-    {"Text":"PowerShell 7.4+ and Maester 3+.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"},
-    {"Text":"A supported VBR 13.1 or 13.2 server, an approved Veeam REST identity, and a trusted HTTPS endpoint.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#vbr-identity"}
+    {"Text":"Use a fresh PowerShell 7.4 or later session and Maester 3 or later. Skip the command if Maester is already installed.","Command":"Install-PSResource -Name Maester -Scope CurrentUser"},
+    {"Text":"Use a supported VBR 13.1 or 13.2 server, an approved VBR account, and a trusted HTTPS address. A Backup Administrator can change VBR settings even though the pack only reads evidence.","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/compatibility.md"}
   ],
   "Connect": {
-    "Steps":[{"Text":"Replace Server with your VBR server's HTTPS address, then enter your Veeam credentials when prompted.","Command":"Connect-Maester -Service VBR.RestApi -ServiceSetting @{\n    # Replace this with your target Veeam Backup & Replication server's HTTPS address.\n    Server = 'https://vbr.example.net'\n    # Uncomment only for an approved temporary first run without certificate trust.\n    # SkipCertificateCheck = $true\n}"}],
+    "Steps":[{"Text":"Replace the example HTTPS address. When Maester prompts you, enter your VBR username and password.","Command":"Connect-Maester -Service VBR.RestApi -ServiceSetting @{\n    Server = 'https://vbr.example.net'\n    # Uncomment only for an approved temporary first run without certificate trust.\n    # SkipCertificateCheck = $true\n}"}],
     "Notes":[
-      "Review Maester's pack approval prompt. Keep certificate validation enabled normally; the commented bypass is only for an explicitly approved temporary first run and disables server-identity verification.",
-      "For certificate setup and risks, authentication options, permissions and installation help, follow the full setup documentation."
+      "Review the pack before you approve it in Maester. If Maester reports an installation cooldown, follow the setup guide.",
+      "Keep certificate validation on. The optional bypass disables server-identity verification. Read the certificate setup and risks before using it for an explicitly approved temporary first run."
     ],
     "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md"
   },
   "Run": {
-    "Commands":[{"Text":"Generate the first VBR report; no wrapper or config variable is required.","Command":"Invoke-Maester -Pack VBR -SkipBuiltIn"}],
-    "Notes":["Open the generated HTML report and compare Current state with Required state. Default checks use API-visible supported inventory.","Read the policy and results documentation for scope overrides and outcome explanations. Findings are supporting evidence, not OS validation or proof of a successful restore."],
+    "Commands":[{"Text":"Generate the VBR report.","Command":"Invoke-Maester -Pack VBR -SkipBuiltIn"}],
+    "Notes":["By default, the pack checks supported jobs, repository state records, and protected objects that the API can show. Saved settings can change the scope or rules.","Open the HTML report and expand a control. Compare Current state with Required state. The API may not show assets that have never been backed up. A pass does not prove that every asset is protected or that a restore will succeed."],
     "More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/baseline.md"
   },
-  "AppOnly":{"Supported":true,"Text":"Optional application authentication is covered in the full setup documentation: https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#application-authentication"},
+  "AppOnly":{"Supported":true,"Text":"For unattended runs, use an approved VBR application credential on VBR 13.2.0.193 or later with REST 1.3-rev3.","More":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#application-authentication"},
+  "Links":[
+    {"Text":"Quickstart and sample report","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication#quickstart"},
+    {"Text":"Inventory coverage and limits","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/environment-summary.md"},
+    {"Text":"Troubleshooting","Url":"https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/troubleshooting.md"}
+  ],
   "Support":{"Pack":"https://github.com/soulemike/maester-pack-veeam-backup-replication/issues"}
 }

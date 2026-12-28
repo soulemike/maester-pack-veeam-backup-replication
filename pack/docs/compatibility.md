@@ -235,19 +235,10 @@ This pack targets the VBR REST API. It does not target Veeam Backup Enterprise M
 
 ## Installing from this repository
 
-The pack is in the repository's `pack` subfolder. For a new project, use the documented source:
-
-```powershell
-Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack' -Scope Project
-```
-
-With no ref specified, Maester selects a stable release when available, otherwise
-the default branch. This does not pin a previously validated commit. If cooldown
-blocks installation, follow [install help](setup.md#pack-installation-and-cooldown);
-`-IncludeRecent` is an explicit exception, not the normal command. Use `Install-MtPack`
-to migrate old root-level sources to `/pack`, rather than editing lock files by hand.
-
-See [setup](setup.md) for installation, identity, and connection steps and [troubleshooting](troubleshooting.md) for first-line checks.
+Follow [setup](setup.md#install-connect-and-run) to install the pack from the
+`pack` subfolder. An unpinned install does not guarantee the same commit as any
+of the tests listed here. If installation is blocked, see
+[installation cooldown](setup.md#pack-installation-and-cooldown).
 
 ## Veeam references
 

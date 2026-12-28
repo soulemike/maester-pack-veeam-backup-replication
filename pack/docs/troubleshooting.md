@@ -1,6 +1,14 @@
 # Troubleshooting
 
-Start with the specific warning or failed control, then check the relevant step in [setup](setup.md). Do not widen assessment scope, disable security controls, or lower policy thresholds just to obtain a pass.
+Start with the warning or failed control. Check the matching step in
+[setup](setup.md). Do not change the scope, disable security controls, or lower
+policy thresholds just to get a pass.
+
+## Installation is blocked
+
+If Maester reports a cooldown, follow the [installation cooldown steps](setup.md#pack-installation-and-cooldown).
+A cooldown is not a connection failure. If your installed instructions differ
+from this site, use `Get-MtPack` to check the installed version and commit.
 
 ## Inventory is empty or incomplete
 
@@ -48,10 +56,10 @@ The notice does not elevate permissions, change results or affect skipped host c
 
 ## Connection fails
 
-Confirm that the loaded engine is **Maester 3.0.0 GA**, not an already-imported
-prerelease. A `Disconnect-Maester -Service ...` parameter error is a GA command
-signature issue, not a VBR outage: GA's disconnect command has no `-Service`
-parameter. Prefer a fresh VBR-only assessment session when changing identities.
+Check the version loaded in your session with `Get-Module Maester`. Use a stable
+Maester 3 or later. To reproduce the tested setup, use **3.0.0 GA**. That version
+does not accept `Disconnect-Maester -Service`. Start a fresh VBR-only session
+when you need to use a different account.
 
 `VBR.ConnectionFailed` deliberately hides potentially secret-bearing error
 bodies. Diagnose in this order rather than pasting credential errors into an

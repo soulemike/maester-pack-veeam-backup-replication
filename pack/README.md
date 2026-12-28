@@ -2,25 +2,25 @@
 
 ![Veeam Backup & Replication — Security checks for stronger resilience](assets/banner.png)
 
-Read-only community Maester pack with **35 controls**. Not affiliated with or
-endorsed by Veeam Software.
+This read-only community Maester pack checks Veeam Backup & Replication (VBR)
+backup settings, jobs, and recovery evidence. It includes **35 controls**. Veeam
+Software does not endorse this pack and is not affiliated with it.
 
 ## Quickstart
 
-Use a fresh **PowerShell 7.4+** session with VBR **13.1 or 13.2**, an approved
-VBR REST identity, and a trusted HTTPS endpoint. A Backup Administrator identity
-can modify VBR even though this assessment only reads evidence.
+Use a fresh **PowerShell 7.4 or later** session, **Maester 3 or later**, and a
+supported **VBR 13.1 or 13.2** server. Use an approved VBR account and a
+trusted HTTPS address. A Backup Administrator can change VBR settings even
+though the pack only reads evidence.
 
-Install once; skip the install commands if Maester and the pack are already
-installed. Review Maester's pack approval prompt before allowing its code to run.
-Replace the example server address with your target VBR HTTPS address. The
-connection prompts for your VBR username and password.
+Skip either install command if you already installed that item. Review the
+pack before you approve it in Maester. Replace the example HTTPS address. When
+Maester prompts you, enter your VBR username and password.
 
 ```powershell
 Install-PSResource -Name Maester -Scope CurrentUser
 Install-MtPack -Source 'soulemike/maester-pack-veeam-backup-replication/pack'
 Connect-Maester -Service VBR.RestApi -ServiceSetting @{
-    # Replace this with your target Veeam Backup & Replication server's HTTPS address.
     Server = 'https://vbr.example.net'
     # Uncomment only for an approved temporary first run without certificate trust.
     # SkipCertificateCheck = $true
@@ -28,25 +28,23 @@ Connect-Maester -Service VBR.RestApi -ServiceSetting @{
 Invoke-Maester -Pack VBR -SkipBuiltIn
 ```
 
-For an explicitly approved temporary first run, the commented certificate-check
-bypass is available above. It disables server-identity verification; see
-[certificate setup and risks](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#rest-endpoint-and-tls) before using it.
+Keep certificate validation on. The optional bypass disables server-identity
+verification. Read [certificate setup and risks](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/setup.md#rest-endpoint-and-tls)
+before using it for an explicitly approved temporary first run.
 
-The run checks all API-visible supported jobs, repository state records, and
-protected objects by default. Saved scope or policy settings may change that.
+By default, the pack checks supported jobs, repository state records, and
+protected objects that the API can show. Saved settings can change the scope or rules.
 
 ## Review results
 
-[Download the interactive sample report](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html) and open the saved HTML file in your browser. It is derived from a sanitized Azure lab run and includes Environment Summary, Environment Topology, and Architecture Workshop.
+Open the HTML report and expand a control. Compare **Current state** with
+**Required state**. The API may not show assets that have never been backed up.
+A pass does not prove that every asset is protected or that a restore will succeed.
 
-Open **Environment Summary** from the VBR pack navigation in the HTML report
-for API-visible inventory counts, versions, identifiers, and relationships. It
-does not score the environment. [See coverage and limits](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/environment-summary.md).
-
-Open the generated HTML report and expand a control to compare **Current state**
-with **Required state**. Results reflect collected API evidence; assets never
-backed up may not be discoverable, and a passing rule does not prove every asset
-is protected or that a restore will succeed.
+Use **Environment Summary** to review inventory without scoring it. See
+[inventory coverage and limits](https://github.com/soulemike/maester-pack-veeam-backup-replication/blob/main/pack/docs/environment-summary.md) for all three
+inventory tabs, or [download the sanitized sample report](https://raw.githubusercontent.com/soulemike/maester-pack-veeam-backup-replication/main/samples/veeam-lab-sample.html)
+and open the saved HTML file in your browser.
 
 ## More information
 
